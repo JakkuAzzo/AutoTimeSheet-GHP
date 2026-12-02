@@ -48,6 +48,9 @@
   var recordSearchRevision = 0;
   var recordSearchTimer = null;
   var registerState = window.GMTInvoiceRegisterState;
+  var retryState = window.GMTReceivablesLoading;
+  var loadRevision = 0;
+  var displayedTenant = "";
   var invoiceCacheKey = function () { return "gmt-xero-invoice-index:" + selectedTenant(); };
 
   function initViewportEffects(root) {
@@ -346,71 +349,83 @@
     return '<strong>Related GMT records</strong><p class="small-text">These records may share the same work even when Xero invoice numbers change or more than one invoice is used.</p><ul class="xero-related-record-list">' + cards + estimateCards + jobCardCards + emails + '</ul>';
   }
 
-  async function loadInvoices(refreshFromXero) {
-    if (!loadButton || !api.xeroInvoices) return;
+  async function loadInvoices(refreshFromXero, revision) {
+    if (!loadButton || !api.xeroInvoices) return false;
     var list = connectionList();
-    if (!list.length) { renderInvoices([]); if (listStatus) listStatus.textContent = "Connect Xero to load the invoice register."; return; }
-    tenantId = selectedTenant() || tenantId || String(list[0].tenant_id || "");
-    loadButton.disabled = true;
+    if (!list.length) { renderInvoices([]); if (listStatus) listStatus.textContent = "Connect Xero to load the invoice register."; return false; }
+    var targetTenant = selectedTenant() || String(list[0].tenant_id || "");
+    tenantId = targetTenant;
     var cached = readInvoiceCache();
-    if (cached) {
-      invoiceRows = cached.invoices;
-      renderInvoices(invoiceRows);
-      renderInvoiceProvenance(cached, cached.saved_at, "Saved complete snapshot; loading source pages");
-      if (listStatus) listStatus.textContent = cached.invoices.length + " cached invoice" + (cached.invoices.length === 1 ? "" : "s") + " shown · refreshing from Xero…";
+    if (cached && !refreshFromXero) {
+      invoiceRows = cached.invoices; renderInvoices(invoiceRows);
+      renderInvoiceProvenance(cached, cached.saved_at, "Saved complete snapshot");
+      if (listStatus) listStatus.textContent = cached.invoices.length + " cached invoices shown; checking Xero for changes next.";
+      return true;
     }
     if (progress) { progress.hidden = false; progress.removeAttribute("value"); }
-    if (listStatus) listStatus.textContent = refreshFromXero ? "Refreshing invoice history from Xero and updating the SharePoint archive…" : "Loading invoice history from the SharePoint archive…";
+    var all = [], page = 1, pages = [], seen = new Set(), complete = false, hadComplete = !!cached || (refreshFromXero && invoiceRows.length > 0);
     try {
-      var all = [], page = 1, batch = [], pageLimit = 1000, hasMore = false, complete = false;
-      var pages = [];
+      var hasMore;
       do {
-        var result = await api.xeroInvoices(tenantId, 100, page, "", refreshFromXero === true);
-        batch = result && Array.isArray(result.invoices) ? result.invoices : [];
-        pages.push(result || {});
-        all = all.concat(batch);
-        invoiceRows = all;
-        renderInvoices(all);
-        if (progress) progress.value = page;
-        if (listStatus) listStatus.textContent = all.length + " invoice" + (all.length === 1 ? "" : "s") + " loaded…";
-        pageLimit = Math.max(1, Number(result && result.pagination && result.pagination.page_limit) || 1000);
-        hasMore = result && result.pagination ? result.pagination.has_more === true : batch.length >= 100;
+        if (revision !== loadRevision) return false;
+        if (listStatus) listStatus.textContent = (refreshFromXero ? "Checking Xero for new and amended invoices" : "Loading invoice history from the SharePoint archive") + " · page " + page + " · " + all.length + " invoices checked…";
+        var result = await retryState.fetchWithRetry(function () {
+          return refreshFromXero ? api.xeroReceivablesPage(page, targetTenant) : api.xeroInvoices(targetTenant, 100, page, "", false);
+        }, function (attempt) { if (listStatus) listStatus.textContent = "Xero is refreshing its authorisation; retrying page " + page + " (" + attempt + "/4)…"; });
+        if (revision !== loadRevision || targetTenant !== selectedTenant()) return false;
+        var batch = registerState.validatePage(result, targetTenant, seen);
+        pages.push(result); all = all.concat(batch);
+        if (!hadComplete && !refreshFromXero) { invoiceRows = all; renderInvoices(all); }
+        if (progress) progress.removeAttribute("value");
+        hasMore = result.pagination.has_more === true;
         if (!hasMore) complete = true;
-        if (page >= pageLimit && hasMore) break;
-        page += 1;
+        if (page >= (Number(result.pagination.page_limit) || 1000) && hasMore) throw new Error("Invoice page limit reached");
+        page++;
       } while (hasMore);
-      if (progress) { progress.hidden = true; progress.removeAttribute("value"); }
-      if (accessGate) accessGate.hidden = true;
-      renderConnections();
-      var pageSummary = registerState ? registerState.summarizePages(pages) : null;
-      var snapshotSaved = complete && writeInvoiceCache(pages, all, true);
-      renderInvoiceProvenance(pageSummary, snapshotSaved ? new Date().toISOString() : "", complete ? "Complete register" : "Partial register");
-      if (listStatus) {
-        if (!complete) listStatus.textContent = all.length + " invoices shown; the register reached the page limit and may be incomplete. The previous complete snapshot is preserved.";
-        else if (pageSummary && pageSummary.source_counts.unarchived) listStatus.textContent = all.length + " invoices loaded; " + pageSummary.source_counts.unarchived + " page(s) could not be saved to the SharePoint archive. Retry refresh to archive them.";
-        else if (pageSummary && pageSummary.source_counts.xero) listStatus.textContent = all.length + " invoices loaded; " + pageSummary.source_counts.xero + " page(s) fetched from Xero and " + pageSummary.source_counts.sharepoint + " page(s) served from the SharePoint archive.";
-        else if (pageSummary && pageSummary.source_counts.sharepoint) listStatus.textContent = all.length + " invoices loaded from the SharePoint archive.";
-        else listStatus.textContent = all.length + " invoices loaded; archive status is unavailable from the portal service.";
-      }
+      if (!complete) throw new Error("Invoice data is incomplete");
+      invoiceRows = all; renderInvoices(all);
+      var saved = writeInvoiceCache(pages, all, true);
+      var summary = registerState.summarizePages(pages);
+      renderInvoiceProvenance(summary, saved ? new Date().toISOString() : "", refreshFromXero ? "Complete live Xero register" : "Complete archive register");
+      if (listStatus) listStatus.textContent = all.length + (refreshFromXero ? " invoices checked against Xero. The SharePoint archive is not updated by this check." : " invoices loaded from archive; checking Xero for changes next.");
+      return true;
     } catch (error) {
-      // Keep the pages already received visible. Xero can throttle a long
-      // all-time walk, and clearing the register makes a recoverable partial
-      // result look like a portal failure.
-      renderInvoices(invoiceRows);
-      if (invoiceRows.length) {
-        if (listStatus) listStatus.textContent = invoiceRows.length + " invoices shown; more could not be fetched right now. The previous complete snapshot is preserved. Try Refresh to continue.";
-        if (registerState && pages.length) renderInvoiceProvenance(registerState.summarizePages(pages), "", "Partial register");
-      } else if (listStatus) {
-        listStatus.textContent = error && error.message ? error.message : "The Xero invoice register could not be loaded.";
-      }
-      if (progress) progress.hidden = true;
-    } finally { loadButton.disabled = false; }
+      if (revision !== loadRevision) return false;
+      if (listStatus) listStatus.textContent = (hadComplete ? "Showing the previous complete register. " : "The displayed register may be incomplete. ") + "Could not " + (refreshFromXero ? "check Xero for updates: " : "load all archive pages: ") + (error.message || "Please try again.");
+      return false;
+    } finally { if (revision === loadRevision && progress) { progress.hidden = true; progress.removeAttribute("value"); } }
+  }
+
+  async function verifyConnection(revision) {
+    try {
+      var body = await retryState.fetchWithRetry(async function () {
+        var value = await api.xeroStatus();
+        var busy = value && value.connections && value.connections.some(function (item) { return item.health_error === "Xero authorisation is being refreshed. Retry shortly."; });
+        if (busy) throw Object.assign(new Error("Xero authorisation is being refreshed. Retry shortly."), {status:503});
+        return value;
+      }, function () { if (chip) chip.textContent = "Checking Xero connection…"; });
+      if (revision === loadRevision) { xeroBody = body; renderConnections(); }
+    } catch (error) {
+      if (revision === loadRevision && chip) chip.textContent = "Verification unavailable";
+    }
   }
 
   async function refreshTenantData() {
-    lookupsPromise = loadLookups();
-    await lookupsPromise;
-    await loadInvoices();
+    var revision = ++loadRevision;
+    var currentTenant = selectedTenant();
+    if (displayedTenant !== currentTenant) { displayedTenant = currentTenant; invoiceRows = []; renderInvoices([]); if (provenance) provenance.textContent = ""; }
+    if (loadButton) loadButton.disabled = true;
+    if (refresh) refresh.disabled = true;
+    try {
+      await loadInvoices(false, revision);
+      if (revision !== loadRevision) return;
+      await loadInvoices(true, revision);
+      if (revision !== loadRevision) return;
+      await verifyConnection(revision);
+      if (revision === loadRevision) lookupsPromise = loadLookups();
+    } finally {
+      if (revision === loadRevision) { if (loadButton) loadButton.disabled = false; if (refresh) refresh.disabled = false; }
+    }
   }
 
   function accountOptions(selected) {
@@ -572,7 +587,7 @@
       return;
     }
     try {
-      xeroBody = await api.xeroStatus();
+      xeroBody = await api.xeroStatus(false);
       if (invoiceMain) {
         invoiceMain.hidden = false;
         invoiceMain.removeAttribute("aria-hidden");
@@ -599,8 +614,8 @@
     try { var result = await api.xeroConnect(); if (result && result.authorization_url) window.location.assign(result.authorization_url); else if (status) status.textContent = "Xero authorisation URL was not returned."; }
     catch (error) { if (status) status.textContent = error && error.message ? error.message : "Xero could not be connected."; connect.disabled = false; }
   });
-  if (refresh) refresh.addEventListener("click", function () { loadInvoices(true); });
-  if (loadButton) loadButton.addEventListener("click", loadInvoices);
+  if (refresh) refresh.addEventListener("click", function () { refreshTenantData(); });
+  if (loadButton) loadButton.addEventListener("click", function () { refreshTenantData(); });
   if (statusFilter) statusFilter.addEventListener("change", function () { renderInvoices(invoiceRows); });
   if (invoiceSearch) invoiceSearch.addEventListener("input", function () { renderInvoices(invoiceRows); });
   if (customerFilter) customerFilter.addEventListener("change", function () { renderInvoices(invoiceRows); });
@@ -628,7 +643,7 @@
       var result = editingInvoiceId ? await api.xeroUpdateInvoice(editingInvoiceId, requestBody) : await api.xeroCreateInvoice(requestBody);
       editingInvoiceId = result && result.invoice ? result.invoice.invoice_id : editingInvoiceId;
       if (editorStatus) editorStatus.textContent = "Draft saved in Xero. The GMT audit trail has been updated.";
-      await loadInvoices(true);
+      await refreshTenantData();
       if (editingInvoiceId) await openInvoice(editingInvoiceId);
     } catch (error) { if (editorStatus) editorStatus.textContent = error && error.message ? error.message : "Invoice could not be saved to Xero."; }
     finally { if (saveButton) saveButton.disabled = false; }
@@ -638,7 +653,7 @@
     if (!editingInvoiceId || !window.confirm("Approve this draft invoice if needed and send it to the customer using Xero?")) return;
     sendButton.disabled = true;
     if (editorStatus) editorStatus.textContent = "Approving and sending through Xero…";
-    try { await api.xeroSendInvoice(editingInvoiceId, selectedTenant()); if (editorStatus) editorStatus.textContent = "Invoice sent through Xero."; await loadInvoices(true); await openInvoice(editingInvoiceId); }
+    try { await api.xeroSendInvoice(editingInvoiceId, selectedTenant()); if (editorStatus) editorStatus.textContent = "Invoice sent through Xero."; await refreshTenantData(); await openInvoice(editingInvoiceId); }
     catch (error) { if (editorStatus) editorStatus.textContent = error && error.message ? error.message : "Invoice was not sent."; }
     finally { sendButton.disabled = false; }
   });
@@ -656,7 +671,7 @@
     if (!editingInvoiceId || !window.confirm("Delete this draft invoice in Xero? Authorised invoices are voided instead. Paid or part-paid invoices are protected.")) return;
     deleteButton.disabled = true;
     if (editorStatus) editorStatus.textContent = "Updating invoice in Xero…";
-    try { await api.xeroDeleteInvoice(editingInvoiceId, selectedTenant()); if (editorStatus) editorStatus.textContent = "Invoice removal recorded in Xero and GMT."; resetEditor(); await loadInvoices(true); }
+    try { await api.xeroDeleteInvoice(editingInvoiceId, selectedTenant()); if (editorStatus) editorStatus.textContent = "Invoice removal recorded in Xero and GMT."; resetEditor(); await refreshTenantData(); }
     catch (error) { if (editorStatus) editorStatus.textContent = error && error.message ? error.message : "Invoice could not be removed."; }
     finally { deleteButton.disabled = false; }
   });
