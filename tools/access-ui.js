@@ -42,6 +42,7 @@
     setCardVisible("job-cards", false);
     setCardVisible("tasks", false);
     setCardVisible("invoices", false);
+    setCardVisible("receivables", false);
     syncToolGroups();
   }
 
@@ -59,6 +60,7 @@
     setCardVisible("job-cards", canSeeJobCards);
     setCardVisible("tasks", canSeeTasks);
     setCardVisible("invoices", isXeroAdmin);
+    setCardVisible("receivables", isXeroAdmin);
     setDescription("job-cards", isJobCardAdmin
       ? "Manage job cards and review the scanned job-card archive."
       : "Create EC or MTA cards, preview their layout, and review submitted job history.");
