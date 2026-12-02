@@ -3,7 +3,7 @@
   var api = window.GMTPortalApi, model = window.GMTReceivables, loading = window.GMTReceivablesLoading;
   var $ = function (id) { return document.getElementById(id); };
   var owner = '', tenantId = '', rows = [], followups = {}, followupsLoaded = false, hasSnapshot = false, isPartial = false, editing = null, sharedSnapshot = null;
-  var chartData = {};
+  var chartData = {}, selectedRange = null, dragSide = null;
   var today = new Intl.DateTimeFormat('en-CA', {timeZone:'Europe/London',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
   function esc(value) { return String(value == null ? '' : value).replace(/[&<>"']/g, function (c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
   function money(value, currency) { try { return new Intl.NumberFormat('en-GB',{style:'currency',currency:currency}).format(value); } catch (_) { return esc(currency) + ' ' + Number(value).toFixed(2); } }
@@ -24,23 +24,26 @@
   function chart(items) {
     var monthly = model.monthlyTotals(items, $('currency').value), old = $('period').value;
     options('period', monthly.map(function (r) { return {value:r.month,label:monthLabel(r.month)}; }), 'All months');
-    if (!isPartial && old && !monthly.some(function (r) { return r.month === old; })) $('period').value = '';
+    if (selectedRange && selectedRange.start !== selectedRange.end) { var custom = new Option('Custom range', '__range__'); custom.disabled = true; $('period').add(custom); $('period').value = '__range__'; }
+    else if (!isPartial && old && old !== '__range__' && !monthly.some(function (r) { return r.month === old; })) $('period').value = '';
     var max = model.axisScale(monthly.flatMap(function (r) { return [r.due,r.paid]; }));
     var width = Math.max(0, ($('chart').clientWidth || 600) - 92);
     var every = Math.max(1, Math.ceil(monthly.length / Math.max(2, Math.floor(width / 90))));
     chartData = Object.fromEntries(monthly.map(function (r) { return [r.month,r]; }));
-    var chosen = $('period').value;
-    $('selection-status').textContent = chosen ? 'Showing ' + monthLabel(chosen) : 'Showing all months';
+    var chosen = selectedRange;
+    $('selection-status').textContent = chosen ? 'Showing ' + monthLabel(chosen.start) + (chosen.start === chosen.end ? '' : ' – ' + monthLabel(chosen.end)) : 'Showing all months';
     $('clear-period').hidden = !chosen;
     if (!monthly.length) { $('chart').innerHTML = '<p>No dated invoices match the filters.</p>'; return; }
+    var selectedMonths = chosen ? monthly.filter(function (r) { return r.month >= chosen.start && r.month <= chosen.end; }) : [];
+    var firstSelected = selectedMonths.length && selectedMonths[0].month, lastSelected = selectedMonths.length && selectedMonths[selectedMonths.length - 1].month;
     var ticks = [1, .75, .5, .25, 0].map(function (n) { return '<span>' + money(max*n,$('currency').value) + '</span>'; }).join('');
     var bars = monthly.map(function (r, index) {
-      var selected = r.month === chosen, name = monthLabel(r.month);
+      var selected = !!(chosen && r.month >= chosen.start && r.month <= chosen.end), name = monthLabel(r.month);
       var label = name + ': outstanding ' + money(r.due,$('currency').value) + ', paid ' + money(r.paid,$('currency').value);
       var buttons = ['due','paid'].map(function (kind) {
         return '<button type="button" class="' + kind + '" data-month="' + esc(r.month) + '" aria-pressed="' + selected + '" aria-label="' + esc(label) + '" aria-describedby="chart-tooltip"><span class="bar-fill" style="height:' + model.barPercent(r[kind],max) + '%"></span></button>';
       }).join('');
-      return '<div class="receivable-month' + (selected ? ' selected' : '') + '">' + buttons + '<span class="month-label">' + ((index % every === 0 && (index === 0 || index + every / 2 < monthly.length - 1)) || index === monthly.length - 1 ? esc(name) : '') + '</span></div>';
+      return '<div class="receivable-month' + (selected ? ' selected' : '') + '">' + buttons + (chosen && r.month === firstSelected ? '<button type="button" class="range-handle range-start" data-range-handle="start" data-handle-month="' + esc(r.month) + '" aria-label="Adjust start month, ' + esc(name) + '" title="Drag to adjust start month"></button>' : '') + (chosen && r.month === lastSelected ? '<button type="button" class="range-handle range-end" data-range-handle="end" data-handle-month="' + esc(r.month) + '" aria-label="Adjust end month, ' + esc(name) + '" title="Drag to adjust end month"></button>' : '') + '<span class="month-label">' + ((index % every === 0 && (index === 0 || index + every / 2 < monthly.length - 1)) || index === monthly.length - 1 ? esc(name) : '') + '</span></div>';
     }).join('');
     $('chart').innerHTML = '<div class="chart-axis" aria-label="Amount axis">' + ticks + '</div><div class="receivable-plot">' + bars + '</div>';
   }
@@ -60,8 +63,7 @@
     if (from && to && from > to) { $('chart').innerHTML = ''; $('results').textContent = 'The start month must be before the end month.'; return; }
     var filtered = model.filterInvoices(rows,{company:$('company').value,query:$('search').value,from:from,to:to}).filter(function (r) {return r.currency === $('currency').value;});
     chart(filtered);
-    var period = $('period').value;
-    var selected = filtered.filter(function (r) { return !period || String(r.due_date || '').slice(0,7) === period; });
+    var selected = filtered.filter(function (r) { var month = String(r.due_date || '').slice(0,7); return !selectedRange || (month >= selectedRange.start && month <= selectedRange.end); });
     $('results').innerHTML = table(isPartial ? 'Amount outstanding (incomplete)' : 'Amount outstanding',selected.filter(function (r) {return r.amount_due > 0;}),'amount_due') + table(isPartial ? 'Amount paid (incomplete)' : 'Amount paid',selected.filter(function (r) {return r.amount_paid > 0;}),'amount_paid');
   }
   async function loadFollowups() {
@@ -142,8 +144,15 @@
       if (hasSnapshot) { setupFilters(); render(); }
     } finally { $('progress').hidden = true; $('refresh').disabled = false; }
   }
-  $('chart').addEventListener('click',function (e) {var button = e.target.closest('[data-month]'); if (button) { $('period').value = model.togglePeriod($('period').value, button.dataset.month); $('chart-tooltip').hidden = true; render(); }});
-  $('clear-period').addEventListener('click', function () { $('period').value = ''; $('chart-tooltip').hidden = true; render(); });
+  $('chart').addEventListener('click',function (e) {var button = e.target.closest('[data-month]'); if (button) { var month = button.dataset.month; selectedRange = selectedRange && selectedRange.start === month && selectedRange.end === month ? null : {start:month,end:month}; $('period').value = selectedRange ? month : ''; $('chart-tooltip').hidden = true; render(); }});
+  $('clear-period').addEventListener('click', function () { selectedRange = null; $('period').value = ''; $('chart-tooltip').hidden = true; render(); });
+  function resizeRange(side, month, focus) { if (!selectedRange || !month) return; selectedRange = model.resizePeriod(selectedRange, side, month); $('period').value = selectedRange.start === selectedRange.end ? selectedRange.start : ''; render(); if (focus) { var handle = $('chart').querySelector('[data-range-handle="' + side + '"]'); if (handle) handle.focus(); } }
+  $('chart').addEventListener('pointerdown', function (event) { var handle = event.target.closest('[data-range-handle]'); if (!handle || event.button !== 0) return; event.preventDefault(); dragSide = handle.dataset.rangeHandle; $('chart').setPointerCapture(event.pointerId); $('chart-tooltip').hidden = true; });
+  document.addEventListener('pointermove', function (event) { if (!dragSide) return; var plot = $('chart').querySelector('.receivable-plot'), months = Object.keys(chartData); if (!plot || !months.length) return; var box = plot.getBoundingClientRect(); var index = Math.max(0, Math.min(months.length - 1, Math.floor((event.clientX - box.left) / box.width * months.length))); resizeRange(dragSide, months[index], false); });
+  document.addEventListener('pointerup', function () { dragSide = null; });
+  document.addEventListener('pointercancel', function () { dragSide = null; });
+  window.addEventListener('blur', function () { dragSide = null; });
+  $('chart').addEventListener('keydown', function (event) { var handle = event.target.closest('[data-range-handle]'); if (!handle || !['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) return; event.preventDefault(); var months = Object.keys(chartData), side = handle.dataset.rangeHandle, index = months.indexOf(handle.dataset.handleMonth); var next = event.key === 'Home' ? 0 : event.key === 'End' ? months.length - 1 : Math.max(0, Math.min(months.length - 1, index + (event.key === 'ArrowLeft' ? -1 : 1))); resizeRange(side, months[next], true); });
   function showTooltip(event) {
     var button = event.target.closest('[data-month]');
     if (!button || !chartData[button.dataset.month]) return;
@@ -174,7 +183,7 @@
     catch (error) { $('edit-status').textContent = (error.message || 'Save failed') + ' Your edits remain here.'; }
     finally {button.disabled = false;}
   });
-  ['company','search','from','to','currency','period'].forEach(function (id) {$(id).addEventListener('input',function () {if (id === 'currency') $('currency').dataset.selected = '1'; render();});});
+  ['company','search','from','to','currency','period'].forEach(function (id) {$(id).addEventListener('input',function () {if (id === 'currency') $('currency').dataset.selected = '1'; if (id === 'period') selectedRange = $('period').value ? {start:$('period').value,end:$('period').value} : null; render();});});
   $('refresh').addEventListener('click',load);
   var resizeTimer; window.addEventListener('resize', function () { clearTimeout(resizeTimer); resizeTimer = setTimeout(render, 120); });
   (async function () {
