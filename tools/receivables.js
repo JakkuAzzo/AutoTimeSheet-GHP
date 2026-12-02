@@ -2,7 +2,7 @@
   'use strict';
   var api = window.GMTPortalApi, model = window.GMTReceivables, loading = window.GMTReceivablesLoading;
   var $ = function (id) { return document.getElementById(id); };
-  var owner = '', tenantId = '', rows = [], followups = {}, followupsLoaded = false, hasSnapshot = false, editing = null;
+  var owner = '', tenantId = '', rows = [], followups = {}, followupsLoaded = false, hasSnapshot = false, isPartial = false, editing = null;
   var today = new Intl.DateTimeFormat('en-CA', {timeZone:'Europe/London',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
   function esc(value) { return String(value == null ? '' : value).replace(/[&<>"']/g, function (c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
   function money(value, currency) { try { return new Intl.NumberFormat('en-GB',{style:'currency',currency:currency}).format(value); } catch (_) { return esc(currency) + ' ' + Number(value).toFixed(2); } }
@@ -12,6 +12,7 @@
     node.replaceChildren();
     if (allLabel) node.add(new Option(allLabel, ''));
     values.forEach(function (v) { node.add(new Option(v.label || v, v.value || v)); });
+    if (previous && isPartial && !Array.from(node.options).some(function (o) { return o.value === previous; })) node.add(new Option(previous, previous));
     if (Array.from(node.options).some(function (o) { return o.value === previous; })) node.value = previous;
   }
   function setupFilters() {
@@ -22,10 +23,11 @@
   function chart(items) {
     var monthly = model.monthlyTotals(items, $('currency').value), old = $('period').value;
     options('period', monthly.map(function (r) { return {value:r.month,label:monthLabel(r.month)}; }), 'All months');
-    if (old && !monthly.some(function (r) { return r.month === old; })) $('period').value = '';
+    if (!isPartial && old && !monthly.some(function (r) { return r.month === old; })) $('period').value = '';
     var max = Math.max.apply(null, [1].concat(monthly.map(function (r) { return Math.max(r.due,r.paid); })));
-    $('chart').innerHTML = monthly.length ? monthly.map(function (r) {
-      return '<div class="receivable-month"><button type="button" class="due" data-month="' + esc(r.month) + '" style="height:' + Math.max(4,Math.round(r.due/max*100)) + '%" aria-label="' + esc(monthLabel(r.month) + ' outstanding ' + money(r.due,$('currency').value)) + '" title="Outstanding ' + money(r.due,$('currency').value) + '"></button><button type="button" class="paid" data-month="' + esc(r.month) + '" style="height:' + Math.max(4,Math.round(r.paid/max*100)) + '%" aria-label="' + esc(monthLabel(r.month) + ' paid ' + money(r.paid,$('currency').value)) + '" title="Paid ' + money(r.paid,$('currency').value) + '"></button><span>' + esc(monthLabel(r.month)) + '<br>Outstanding ' + money(r.due,$('currency').value) + '<br>Paid ' + money(r.paid,$('currency').value) + '</span></div>';
+    var every = Math.max(1, Math.ceil(monthly.length / Math.max(2, Math.floor(($('chart').clientWidth || 600) / 90))));
+    $('chart').innerHTML = monthly.length ? monthly.map(function (r, index) {
+      return '<div class="receivable-month"><button type="button" class="due" data-month="' + esc(r.month) + '" style="height:' + Math.max(4,Math.round(r.due/max*100)) + '%" aria-label="' + esc(monthLabel(r.month) + ' outstanding ' + money(r.due,$('currency').value)) + '" title="Outstanding ' + money(r.due,$('currency').value) + '"></button><button type="button" class="paid" data-month="' + esc(r.month) + '" style="height:' + Math.max(4,Math.round(r.paid/max*100)) + '%" aria-label="' + esc(monthLabel(r.month) + ' paid ' + money(r.paid,$('currency').value)) + '" title="Paid ' + money(r.paid,$('currency').value) + '"></button><span>' + ((index % every === 0 && (index === 0 || index + every / 2 < monthly.length - 1)) || index === monthly.length - 1 ? esc(monthLabel(r.month)) : '') + '</span></div>';
     }).join('') : '<p>No dated invoices match the filters.</p>';
   }
   function table(title, items, amount) {
@@ -37,13 +39,15 @@
   }
   function render() {
     if (!hasSnapshot) return;
+    $('partial-notice').hidden = !isPartial;
+    $('chart-title').textContent = isPartial ? 'Amounts by due month (incomplete)' : 'Amounts by due month';
     var from = $('from').value, to = $('to').value;
     if (from && to && from > to) { $('chart').innerHTML = ''; $('results').textContent = 'The start month must be before the end month.'; return; }
     var filtered = model.filterInvoices(rows,{company:$('company').value,query:$('search').value,from:from,to:to}).filter(function (r) {return r.currency === $('currency').value;});
     chart(filtered);
     var period = $('period').value;
     var selected = filtered.filter(function (r) { return !period || String(r.due_date || '').slice(0,7) === period; });
-    $('results').innerHTML = table('Amount outstanding',selected.filter(function (r) {return r.amount_due > 0;}),'amount_due') + table('Amount paid',selected.filter(function (r) {return r.amount_paid > 0;}),'amount_paid');
+    $('results').innerHTML = table(isPartial ? 'Amount outstanding (incomplete)' : 'Amount outstanding',selected.filter(function (r) {return r.amount_due > 0;}),'amount_due') + table(isPartial ? 'Amount paid (incomplete)' : 'Amount paid',selected.filter(function (r) {return r.amount_paid > 0;}),'amount_paid');
   }
   async function loadFollowups() {
     followupsLoaded = false; followups = {}; $('followup-status').textContent = 'Loading shared follow-up notes…'; render();
@@ -56,33 +60,37 @@
   }
   async function load() {
     $('refresh').disabled = true; $('progress').hidden = false;
-    var nextRows = [], cachedRows = rows, cachedStatus = $('cache-status').textContent;
+    var cachedRows = rows, cachedStatus = $('cache-status').textContent, cachedTenant = tenantId;
+    var hadComplete = hasSnapshot && !isPartial, cachedFollowups = followups, cachedFollowupsLoaded = followupsLoaded;
+    var tracker = loading.createPageAccumulator(), partial = null;
     try {
-      var page = 1, result, seen = new Set(), started = new Date(), tenant = null;
+      var page = 1, result, started = new Date();
       do {
         $('status').textContent = 'Loading live Xero invoices: ' + (page - 1) + ' pages loaded, requesting page ' + page + '…';
         result = await loading.fetchWithRetry(function () { return api.xeroReceivablesPage(page); }, function (attempt) { $('status').textContent = 'Xero is refreshing its authorisation. Retrying page ' + page + ' (attempt ' + attempt + ' of 4)…'; });
-        if (!result || !Array.isArray(result.invoices) || !result.pagination || !result.archive || result.archive.source !== 'xero' || !result.tenant || !result.tenant.tenant_id) throw new Error('Invalid Xero page response');
-        if (tenant && tenant.tenant_id !== result.tenant.tenant_id) throw new Error('Xero organisation changed during loading');
-        tenant = result.tenant;
-        result.invoices.forEach(function (r) {
-          if (!r.invoice_id || seen.has(r.invoice_id)) throw new Error('Duplicate or missing invoice ID; refresh and try again');
-          seen.add(r.invoice_id);
-          if (r.type === 'ACCREC' && ['AUTHORISED','PAID'].includes(r.status) && (r.amount_due == null || r.amount_paid == null || !Number.isFinite(r.amount_due) || !Number.isFinite(r.amount_paid) || !r.currency)) throw new Error('An invoice is missing an amount or currency');
-          if (r.type === 'ACCREC' && ['AUTHORISED','PAID'].includes(r.status)) nextRows.push(r);
-        });
-        if (result.pagination.has_more && page >= result.pagination.page_limit) throw new Error('Invoice page limit reached; totals are incomplete');
+        partial = tracker.add(result, page);
+        if (tenantId !== partial.tenant.tenant_id) { tenantId = partial.tenant.tenant_id; followups = {}; followupsLoaded = false; }
+        rows = partial.invoices; hasSnapshot = true; isPartial = !partial.complete;
+        $('cache-status').textContent = isPartial ? 'Loading in progress: displayed values are incomplete and will change as more invoices arrive.' : '';
+        setupFilters(); render();
+        if (page === 1 && !followupsLoaded) await loadFollowups();
         page++;
-      } while (result.pagination.has_more);
-      rows = nextRows; hasSnapshot = true; tenantId = tenant.tenant_id;
-      var snapshot = {complete:true,tenant_id:tenantId,tenant_name:tenant.tenant_name || 'Xero organisation',saved_at:started.toISOString(),invoices:rows};
+      } while (!partial.complete);
+      var snapshot = {complete:true,tenant_id:tenantId,tenant_name:partial.tenant.tenant_name || 'Xero organisation',saved_at:started.toISOString(),invoices:rows};
       var saved = loading.saveSnapshot(sessionStorage,owner,snapshot);
       $('cache-status').textContent = 'Xero organisation: ' + snapshot.tenant_name + '. Data retrieved from ' + started.toLocaleString('en-GB') + '.' + (saved ? ' Available in this browser tab for this session.' : ' Browser session cache unavailable.');
       $('status').textContent = 'Live Xero invoices loaded (' + (page-1) + ' pages).'; setupFilters(); render(); await loadFollowups();
     } catch (error) {
-      rows = cachedRows; $('status').textContent = 'Could not refresh complete receivables: ' + (error.message || 'Please try again.');
-      $('cache-status').textContent = cachedStatus ? 'Showing previously loaded data. ' + cachedStatus : 'No complete cached snapshot is available yet.';
-      if (hasSnapshot) render();
+      $('status').textContent = 'Could not refresh complete receivables: ' + (error.message || 'Please try again.');
+      if (hadComplete) {
+        rows = cachedRows; tenantId = cachedTenant; followups = cachedFollowups; followupsLoaded = cachedFollowupsLoaded; hasSnapshot = true; isPartial = false;
+        $('cache-status').textContent = 'Showing previously loaded data. ' + cachedStatus;
+      } else if (partial) {
+        hasSnapshot = true; isPartial = true; $('cache-status').textContent = 'Loading stopped. Displayed values are incomplete; retry to load the full register.';
+      } else {
+        hasSnapshot = false; isPartial = false; $('cache-status').textContent = 'No complete cached snapshot is available yet.';
+      }
+      if (hasSnapshot) { setupFilters(); render(); }
     } finally { $('progress').hidden = true; $('refresh').disabled = false; }
   }
   $('chart').addEventListener('click',function (e) {var button = e.target.closest('[data-month]'); if (button) { $('period').value = button.dataset.month; render(); }});
@@ -104,5 +112,6 @@
   });
   ['company','search','from','to','currency','period'].forEach(function (id) {$(id).addEventListener('input',function () {if (id === 'currency') $('currency').dataset.selected = '1'; render();});});
   $('refresh').addEventListener('click',load);
+  var resizeTimer; window.addEventListener('resize', function () { clearTimeout(resizeTimer); resizeTimer = setTimeout(render, 120); });
   (async function () {try {var access = await api.access(); if (!access || (!access.isAdmin && !access.isXeroAdmin)) throw new Error('Accounts or administrator access is required.'); owner = access.cacheOwner || ''; $('gate').hidden = true; $('content').hidden = false; var snapshot = loading.loadSnapshot(sessionStorage,owner); if (snapshot) {rows = snapshot.invoices; tenantId = snapshot.tenant_id; hasSnapshot = true; $('cache-status').textContent = 'Cached snapshot for ' + snapshot.tenant_name + ', retrieved from ' + new Date(snapshot.saved_at).toLocaleString('en-GB') + '. Values may be out of date.'; setupFilters(); render(); await loadFollowups();} await load();} catch (e) {$('gate').textContent = e.message || 'Unable to check Accounts access.';}}());
 }());

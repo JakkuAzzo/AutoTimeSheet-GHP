@@ -18,5 +18,26 @@
       }
     }
   }
-  return { saveSnapshot:saveSnapshot, loadSnapshot:loadSnapshot, fetchWithRetry:fetchWithRetry };
+  function createPageAccumulator() {
+    var seen = new Set(), invoices = [], tenant = null, complete = false;
+    function snapshot() { return {invoices:invoices.slice(),tenant:tenant,complete:complete}; }
+    function add(result, page) {
+      if (complete || !result || !Array.isArray(result.invoices) || !result.pagination || typeof result.pagination.has_more !== 'boolean' || !result.archive || result.archive.source !== 'xero' || !result.tenant || !result.tenant.tenant_id) throw new Error('Invalid Xero page response');
+      if (tenant && tenant.tenant_id !== result.tenant.tenant_id) throw new Error('Xero organisation changed during loading');
+      var nextSeen = new Set(seen), nextInvoices = [];
+      result.invoices.forEach(function (r) {
+        if (!r || !r.invoice_id || nextSeen.has(r.invoice_id)) throw new Error('Duplicate or missing invoice ID; refresh and try again');
+        nextSeen.add(r.invoice_id);
+        if (r.type === 'ACCREC' && ['AUTHORISED','PAID'].includes(r.status)) {
+          if (!Number.isFinite(r.amount_due) || !Number.isFinite(r.amount_paid) || !r.currency) throw new Error('An invoice is missing an amount or currency');
+          nextInvoices.push(r);
+        }
+      });
+      if (result.pagination.has_more && page >= (Number(result.pagination.page_limit) || 1000)) throw new Error('Invoice page limit reached; totals are incomplete');
+      seen = nextSeen; invoices = invoices.concat(nextInvoices); tenant = result.tenant; complete = !result.pagination.has_more;
+      return snapshot();
+    }
+    return {add:add,snapshot:snapshot};
+  }
+  return { saveSnapshot:saveSnapshot, loadSnapshot:loadSnapshot, fetchWithRetry:fetchWithRetry, createPageAccumulator:createPageAccumulator };
 }));

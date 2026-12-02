@@ -1,11 +1,12 @@
 .receivable-filters { display:flex; flex-wrap:wrap; gap:1rem; align-items:end; }
 .receivable-filters label { display:grid; gap:.35rem; min-width:10rem; }
-.receivable-chart { display:flex; align-items:end; gap:1rem; overflow-x:auto; padding:1rem .25rem; min-height:16rem; border-bottom:1px solid #9da8a0; }
-.receivable-month { display:grid; grid-template-columns:1fr 1fr; align-items:end; gap:.25rem; min-width:7.5rem; height:15rem; grid-template-rows:12rem auto; }
-.receivable-month button { min-width:2.5rem; border:0; border-radius:.3rem .3rem 0 0; color:white; font-weight:700; padding:.3rem; cursor:pointer; }
+.receivable-chart { display:flex; align-items:end; gap:0; width:100%; overflow:hidden; padding:1rem .25rem; min-height:16rem; border-bottom:1px solid #9da8a0; }
+.receivable-month { position:relative; display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); flex:1 1 0; align-items:end; gap:0; min-width:0; height:15rem; grid-template-rows:12rem auto; }
+.receivable-month button { min-width:0; width:100%; border:0; border-radius:.3rem .3rem 0 0; color:white; font-weight:700; padding:0; cursor:pointer; }
 .receivable-month button:focus-visible { outline:3px solid #af8211; outline-offset:3px; }
 .receivable-month .due { background:#a5481e; } .receivable-month .paid { background:#285e3a; }
-.receivable-month span { grid-column:1 / -1; text-align:center; font-size:.9rem; }
+.receivable-month span { position:absolute; top:12.3rem; left:50%; transform:translateX(-50%); text-align:center; font-size:.75rem; white-space:nowrap; }
+.receivable-month:first-child span { left:0; transform:none; } .receivable-month:last-child span { left:auto; right:0; transform:none; }
 .chart-key { display:inline-block; width:.9rem; height:.9rem; border-radius:.15rem; } .due-key { background:#a5481e; } .paid-key { background:#285e3a; }
 .receivable-table { margin-top:2rem; } .receivable-table td { vertical-align:top; white-space:normal; min-width:7rem; }
 #followup-dialog { width:min(44rem, 94vw); max-height:90vh; overflow:auto; border:0; border-radius:.75rem; padding:1.5rem; }
