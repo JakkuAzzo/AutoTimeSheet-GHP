@@ -1,0 +1,3 @@
+# Receivables implementation
+
+Use the existing Xero role and server-side connection. Add a read-only live invoice page endpoint without archive writes, project actual payment and credit values, and require complete pagination before showing totals. Group authorised and paid sales invoices by due month with overdue separated by today's London date; label payments as cumulative against invoices due in each group. Keep currencies separate, expose filters and sort, and test calculations, access and page build. Reconcile with Xero before production use; invoice balances are not the complete aged receivables ledger where unallocated credits or other transactions exist.

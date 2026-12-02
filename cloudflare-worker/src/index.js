@@ -519,7 +519,7 @@ function xeroErrorMessage(body, fallback) {
 function xeroInvoiceProjection(invoice) {
   const contact = invoice && invoice.Contact && typeof invoice.Contact === 'object' ? invoice.Contact : {};
   const total = Number(invoice?.Total);
-  const amountDue = Number(invoice?.AmountDue);
+  const amountDue = invoice?.AmountDue == null ? NaN : Number(invoice.AmountDue);
   const status = text(invoice?.Status, '', 80).toUpperCase();
   const sent = invoice?.SentToContact === true;
   const paid = status === 'PAID' || (Number.isFinite(amountDue) && amountDue <= 0 && Number(invoice?.AmountPaid) > 0);
@@ -539,6 +539,8 @@ function xeroInvoiceProjection(invoice) {
     due_date: text(invoice?.DueDateString || invoice?.DueDate, '', 80),
     total: Number.isFinite(total) ? total : null,
     amount_due: Number.isFinite(amountDue) ? amountDue : null,
+    amount_paid: invoice?.AmountPaid == null ? null : Number(invoice.AmountPaid),
+    reference: text(invoice?.Reference, '', 500),
     currency: text(invoice?.CurrencyCode, '', 20),
     url: httpUrl(invoice?.Url, 2000)
   };
@@ -4569,7 +4571,7 @@ async function listXeroInvoices(env, tenantId = '', options = {}) {
   }
   const status = text(options.status, '', 40);
   const cachePath = xeroInvoiceArchivePagePath(connection.tenant_id, page, limit, status);
-  if (options.refresh !== true) {
+  if (options.refresh !== true && options.live !== true) {
     const cached = await readXeroInvoiceArchivePage(env, connection, page, limit, status);
     if (cached) {
       return {
@@ -4601,7 +4603,7 @@ async function listXeroInvoices(env, tenantId = '', options = {}) {
   const cachedAt = now();
   let stored = false;
   try {
-    await writeXeroInvoiceArchivePage(env, cachePath, {
+    if (options.live !== true) await writeXeroInvoiceArchivePage(env, cachePath, {
       schema_version: 1,
       tenant_id: connection.tenant_id,
       page,
@@ -4610,7 +4612,7 @@ async function listXeroInvoices(env, tenantId = '', options = {}) {
       cached_at: cachedAt,
       invoices: invoices.slice(0, limit).map(xeroInvoiceProjection)
     });
-    stored = true;
+    stored = options.live !== true;
   } catch (_) {
     // Keep the Accounts register usable when SharePoint is temporarily
     // unavailable, while making it clear that this page is not archived yet.
@@ -4665,7 +4667,8 @@ async function listXeroInvoicesEndpoint(request, env, identity, origin) {
     limit: url.searchParams.get('limit') || 50,
     page: url.searchParams.get('page') || 1,
     status: url.searchParams.get('status') || '',
-    refresh: url.searchParams.get('refresh') === '1'
+    refresh: url.searchParams.get('refresh') === '1',
+    live: url.searchParams.get('live') === '1'
   }), 200, origin || '');
 }
 

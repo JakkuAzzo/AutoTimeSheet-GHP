@@ -490,6 +490,10 @@
     return request("/api/xero/invoices" + (params.toString() ? "?" + params.toString() : ""), { method: "GET" });
   }
 
+  function xeroReceivablesPage(page) {
+    return request("/api/xero/invoices?live=1&limit=100&page=" + encodeURIComponent(page), { method: "GET" });
+  }
+
   function xeroSetupData(tenantId) {
     var params = new URLSearchParams();
     if (tenantId) params.set("tenantId", tenantId);
@@ -608,6 +612,7 @@
     xeroConnect: xeroConnect,
     xeroStatus: xeroStatus,
     xeroInvoices: xeroInvoices,
+    xeroReceivablesPage: xeroReceivablesPage,
     xeroSetupData: xeroSetupData,
     xeroRecords: xeroRecords,
     xeroInvoice: xeroInvoice,
