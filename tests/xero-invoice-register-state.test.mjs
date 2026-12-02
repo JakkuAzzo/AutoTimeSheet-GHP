@@ -31,3 +31,7 @@ assert.equal(state.save(storage, 'register', partial, 'tenant-a'), false, 'parti
 assert.deepEqual(state.load(storage, 'register', 'tenant-a'), saved, 'rejected partial data cannot replace the prior complete snapshot');
 
 console.log('Xero invoice register snapshot state: PASS');
+assert.throws(() => state.validatePage({ invoices: [{invoice_id:'same'}, {invoice_id:'same'}], tenant: {tenant_id:'tenant-a'}, pagination:{has_more:false,page_limit:1000} }, 'tenant-a', new Set()), /Duplicate/);
+assert.throws(() => state.validatePage({ invoices: [], tenant: {tenant_id:'tenant-b'}, pagination:{has_more:false,page_limit:1000} }, 'tenant-a', new Set()), /organisation/);
+const seen = new Set();
+assert.deepEqual(state.validatePage({ invoices: [{invoice_id:'1'}], tenant: {tenant_id:'tenant-a'}, pagination:{has_more:false,page_limit:1000} }, 'tenant-a', seen), [{invoice_id:'1'}]);

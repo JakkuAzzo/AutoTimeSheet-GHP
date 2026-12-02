@@ -476,8 +476,8 @@
     return request("/api/xero/connect", { method: "POST", body: {} });
   }
 
-  function xeroStatus() {
-    return request("/api/xero/status", { method: "GET" });
+  function xeroStatus(verify) {
+    return request("/api/xero/status" + (verify === false ? "?verify=0" : ""), { method: "GET" });
   }
 
   function xeroInvoices(tenantId, limit, page, status, refresh) {
@@ -490,8 +490,8 @@
     return request("/api/xero/invoices" + (params.toString() ? "?" + params.toString() : ""), { method: "GET" });
   }
 
-  function xeroReceivablesPage(page) {
-    return request("/api/xero/invoices?live=1&limit=100&page=" + encodeURIComponent(page), { method: "GET" });
+  function xeroReceivablesPage(page, tenantId) {
+    return request("/api/xero/invoices?live=1&limit=100&page=" + encodeURIComponent(page) + (tenantId ? "&tenantId=" + encodeURIComponent(tenantId) : ""), { method: "GET" });
   }
 
   function xeroSetupData(tenantId) {

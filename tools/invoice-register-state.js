@@ -63,5 +63,14 @@
     }
   }
 
-  return { summarizePages: summarizePages, makeSnapshot: makeSnapshot, save: save, load: load };
+  function validatePage(result, tenant, seen) {
+    if (!result || !Array.isArray(result.invoices) || !result.pagination || !result.tenant || result.tenant.tenant_id !== tenant) throw new Error('Invalid page or Xero organisation changed');
+    result.invoices.forEach(function (row) {
+      if (!row || !row.invoice_id || seen.has(row.invoice_id)) throw new Error('Duplicate or missing invoice ID');
+      seen.add(row.invoice_id);
+    });
+    return result.invoices;
+  }
+
+  return { validatePage: validatePage, summarizePages: summarizePages, makeSnapshot: makeSnapshot, save: save, load: load };
 });

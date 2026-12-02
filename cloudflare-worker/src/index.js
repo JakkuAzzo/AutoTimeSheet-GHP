@@ -4309,7 +4309,7 @@ async function xeroConnectionRows(env) {
   return result.results || [];
 }
 
-async function xeroStatus(env, identity, origin, fetchImpl = fetch) {
+async function xeroStatus(env, identity, origin, fetchImpl = fetch, verify = true) {
   requireXeroAdmin(identity);
   const settings = xeroSettings(env);
   const connections = await xeroConnectionRows(env);
@@ -4323,7 +4323,9 @@ async function xeroStatus(env, identity, origin, fetchImpl = fetch) {
     let healthError = '';
     let lastError = text(connection.last_error, '', 1000);
 
-    if (settings.configured) {
+    if (!verify) {
+      refreshHealth = 'unverified';
+    } else if (settings.configured) {
       try {
         const savedRefreshToken = await decryptXeroSecret(connection.refresh_token_ciphertext, connection.refresh_token_iv, settings);
         let refreshResult = refreshResults.get(savedRefreshToken);
@@ -5472,7 +5474,7 @@ async function handle(request, env, ctx) {
   if (archiveDetailMatch && request.method === 'GET') { requireEstimateArchiveAccess(identity); return estimateArchiveDetailEndpoint(env, origin || '', decodeURIComponent(archiveDetailMatch[1])); }
 
   if (url.pathname === '/api/xero/connect' && request.method === 'POST') return startXeroConnection(request, env, identity, origin || '');
-  if (url.pathname === '/api/xero/status' && request.method === 'GET') return xeroStatus(env, identity, origin || '');
+  if (url.pathname === '/api/xero/status' && request.method === 'GET') return xeroStatus(env, identity, origin || '', fetch, url.searchParams.get('verify') !== '0');
   if (url.pathname === '/api/estimates/index' && ['GET', 'POST'].includes(request.method)) { requireEstimateArchiveAccess(identity); return request.method === 'GET' ? estimateIndexListEndpoint(request, env, identity, origin || '') : estimateIndexUpsertEndpoint(request, env, identity, origin || ''); }
   if (url.pathname === '/api/xero/setup-data' && request.method === 'GET') return xeroSetupDataEndpoint(request, env, identity, origin || '');
   if (url.pathname === '/api/xero/records' && request.method === 'GET') return xeroInvoiceRecords(request, env, identity, origin || '');

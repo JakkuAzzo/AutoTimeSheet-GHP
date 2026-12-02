@@ -189,7 +189,7 @@ async function runStatus(mode, rows = [connection], requestCount = 1) {
     throw new Error(`Unexpected test request: ${url}`);
   };
   try {
-    const requests = Array.from({ length: requestCount }, () => worker.fetch(new Request('https://gmt-services.co.uk/api/xero/status', {
+    const requests = Array.from({ length: requestCount }, () => worker.fetch(new Request('https://gmt-services.co.uk/api/xero/status' + (mode === 'metadata' ? '?verify=0' : ''), {
       method: 'GET',
       headers: { Authorization: `Bearer ${bearer}`, Origin: 'https://gmt-services.co.uk' }
     }), env));
@@ -281,4 +281,12 @@ test('never returns token material in the status response', async () => {
   for (const secret of ['refresh-token-secret', 'next-refresh-token', 'test-access-token', encrypted.ciphertext]) {
     assert.equal(serialized.includes(secret), false);
   }
+});
+
+test('metadata loads the saved tenant without refreshing Xero', async () => {
+  const { response, body, calls } = await runStatus('metadata');
+  assert.equal(response.status, 200);
+  assert.equal(body.connections[0].refresh_health, 'unverified');
+  assert.equal(body.connections[0].tenant_id, 'xero-tenant-1');
+  assert.equal(calls.some((call) => call.url === settings.XERO_TOKEN_URL), false);
 });
