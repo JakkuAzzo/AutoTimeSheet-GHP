@@ -4734,6 +4734,15 @@ async function readReceivablesXeroPage(settings, token, connection, cutoff, scop
   if (!Number.isInteger(actualPage) || actualPage !== page || !Number.isInteger(actualSize) || actualSize < 1 || actualSize > pageSize || !Number.isInteger(pageCount) || pageCount < 0 || (pageCount < page && data.Invoices.length > 0) || data.Invoices.length > actualSize || (pageCount > page && data.Invoices.length !== actualSize)) throw new Error('Xero invoice pagination metadata is missing or inconsistent');
   return {invoices:data.Invoices.map(xeroInvoiceProjection),has_more:page < pageCount,page_count:pageCount};
 }
+function receivablesRefreshError(error) {
+  const detail = String(error?.message || '');
+  const message = /safe limit/i.test(detail)
+    ? 'The Xero refresh exceeds the safe page limit. The previous shared snapshot is preserved.'
+    : /changed during|page count changed/i.test(detail)
+      ? 'Xero invoices changed while being checked. The previous shared snapshot is preserved; retry shortly.'
+      : 'Xero could not provide a complete consistent refresh. The previous shared snapshot is preserved.';
+  return Object.assign(new Error(message), {status:503,publicMessage:message});
+}
 async function sharedReceivablesEndpoint(request, env, identity, origin) {
   requireXeroAdmin(identity);
   const url = new URL(request.url);
@@ -4750,13 +4759,16 @@ async function sharedReceivablesEndpoint(request, env, identity, origin) {
     const settings = xeroSettings(env), key = await receivablesProofKey(settings);
     const invoices = await verifyPages(key,body.pages,connection.tenant_id);
     const token = await refreshXeroAccessToken(env,connection);
-    await checkBaselineFromXero(invoices, page => readReceivablesXeroPage(settings,token,connection,'','baseline',page));
+    try { await checkBaselineFromXero(invoices, page => readReceivablesXeroPage(settings,token,connection,'','baseline',page)); }
+    catch (error) { throw receivablesRefreshError(error); }
     const timestamp = body.pages[0].captured_at;
     return json(await publishReceivablesSharedSnapshot(env,connection,{schema_version:1,complete:true,tenant_id:connection.tenant_id,tenant_name:connection.tenant_name,refreshed_at:timestamp,older_paid_as_of:timestamp,cutoff:fiveYearCutoff(timestamp),invoices},0),200,origin || '');
   }
   if (body.mode !== 'refresh' || !current.snapshot) throw Object.assign(new Error('A complete shared snapshot is required before refreshing'),{status:400});
   const settings = xeroSettings(env), token = await refreshXeroAccessToken(env,connection), timestamp = now(), cutoff = fiveYearCutoff(timestamp);
-  const invoices = await refreshFromXero({baseline:current.snapshot.invoices,cutoff,fetchPage:(scope,page,ids) => readReceivablesXeroPage(settings,token,connection,cutoff,scope,page,ids)});
+  let invoices;
+  try { invoices = await refreshFromXero({baseline:current.snapshot.invoices,cutoff,fetchPage:(scope,page,ids) => readReceivablesXeroPage(settings,token,connection,cutoff,scope,page,ids)}); }
+  catch (error) { throw receivablesRefreshError(error); }
   const snapshot = {schema_version:1,complete:true,tenant_id:connection.tenant_id,tenant_name:connection.tenant_name,refreshed_at:timestamp,older_paid_as_of:current.snapshot.older_paid_as_of,cutoff,invoices};
   return json(await publishReceivablesSharedSnapshot(env,connection,snapshot,current.version),200,origin || '');
 }

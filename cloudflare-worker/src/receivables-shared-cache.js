@@ -8,7 +8,7 @@ export function fiveYearCutoff(value) {
   const maxDay = new Date(Date.UTC(y, month + 1, 0)).getUTCDate();
   return new Date(Date.UTC(y, month, Math.min(day, maxDay))).toISOString().slice(0,10);
 }
-function dateOf(row) { const value = String(row?.date || '').slice(0,10); if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new Error('Invoice is missing a valid invoice date'); return value; }
+function dateOf(row) { const value = String(row?.date || '').slice(0,10), date = new Date(value + 'T00:00:00Z'); if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || !Number.isFinite(date.getTime()) || date.toISOString().slice(0,10) !== value) throw new Error('Invoice is missing a valid invoice date'); return value; }
 function eligible(row) { return row.type === 'ACCREC' && ['AUTHORISED','PAID'].includes(row.status); }
 function validate(row) {
   if (!row || typeof row.invoice_id !== 'string' || !row.invoice_id) throw new Error('Invoice ID missing');
@@ -79,14 +79,19 @@ export async function refreshFromXero({baseline,cutoff,fetchPage,maxCalls=35}) {
   if (recent.some(r=>r.type !== 'ACCREC' || dateOf(r) < cutoff)) throw new Error('Xero returned an invoice outside the recent refresh range');
   if (olderOpen.some(r=>r.type !== 'ACCREC' || dateOf(r) >= cutoff || r.status !== 'AUTHORISED')) throw new Error('Xero returned an invoice outside the older outstanding range');
   const missing = missingInvoiceIds(baseline,recent,olderOpen,cutoff);
-  const resolved = [];
-  for (let offset=0;offset<missing.length;offset+=100) {
-    const requested = missing.slice(offset,offset+100);
-    const batch = await get('ids',1,requested);
-    if (batch.invoices.some(r=>!requested.includes(r.invoice_id))) throw new Error('Xero returned an unexpected invoice');
-    if (batch.has_more) throw new Error('Invoice ID lookup was incomplete');
-    resolved.push(...batch.invoices);
+  async function resolveMissing() {
+    const resolved = [];
+    for (let offset=0;offset<missing.length;offset+=100) {
+      const requested = missing.slice(offset,offset+100);
+      const batch = await get('ids',1,requested);
+      if (batch.invoices.some(r=>!requested.includes(r.invoice_id))) throw new Error('Xero returned an unexpected invoice');
+      if (batch.has_more) throw new Error('Invoice ID lookup was incomplete');
+      resolved.push(...batch.invoices);
+    }
+    return resolved;
   }
+  const resolved = await resolveMissing();
+  assertStableSnapshots(resolved,await resolveMissing());
   return reconcileInvoices({baseline,recent,olderOpen,resolved,cutoff});
 }
 function canonicalPage(p) { return {run:p.run,tenant_id:p.tenant_id,page:p.page,has_more:p.has_more,invoices:p.invoices,captured_at:p.captured_at}; }

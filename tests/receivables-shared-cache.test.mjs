@@ -21,8 +21,10 @@ const calls=[];
 const provider=async (scope,page,ids) => {calls.push({scope,page,ids}); if(scope==='recent') return {invoices:[{...recent,amount_due:20,amount_paid:30}],has_more:false}; if(scope==='older_open') return {invoices:[],has_more:false}; if(scope==='ids') return {invoices:[{...oldOpen,status:'PAID',amount_due:0,amount_paid:50}],has_more:false}; throw new Error('unexpected');};
 const refreshed=await refreshFromXero({baseline,cutoff:'2021-12-02',fetchPage:provider});
 assert.equal(refreshed.find(r=>r.invoice_id==='old-open').status,'PAID');
-assert.deepEqual(calls.map(c=>c.scope),['recent','older_open','recent','older_open','ids']);
+assert.deepEqual(calls.map(c=>c.scope),['recent','older_open','recent','older_open','ids','ids']);
 await assert.rejects(()=>refreshFromXero({baseline,cutoff:'2021-12-02',fetchPage:async()=>{throw new Error('Xero failed')}}),/Xero failed/);
+let idPass=0;
+await assert.rejects(()=>refreshFromXero({baseline,cutoff:'2021-12-02',fetchPage:async scope=>scope==='recent'?{invoices:[recent],has_more:false}:scope==='older_open'?{invoices:[],has_more:false}:{invoices:[{...oldOpen,amount_due:++idPass}],has_more:false}}),/changed during/i);
 const { signPage, verifyPages, publishPointer } = await import('../cloudflare-worker/src/receivables-shared-cache.js');
 const key = new Uint8Array(32).fill(7), tenant='tenant-1', run='2f9fc829-0cc8-407c-bfc4-842f15a65e09';
 const p1={run,tenant_id:tenant,page:1,has_more:true,invoices:[oldPaid],captured_at:new Date().toISOString()};
@@ -60,3 +62,4 @@ let pageReads=0;
 await assert.rejects(()=>checkBaselineFromXero([oldOpen,recent],async()=>{
  pageReads++; return pageReads===1?{invoices:[oldOpen],has_more:true,page_count:2}:{invoices:[recent],has_more:false,page_count:1};
 }),/page count changed/i);
+assert.throws(()=>reconcileInvoices({baseline:[row('bad','2020-99-99')],recent:[],olderOpen:[],resolved:[],cutoff:'2021-12-02'}),/valid invoice date/);
