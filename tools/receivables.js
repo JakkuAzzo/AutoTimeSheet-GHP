@@ -3,6 +3,7 @@
   var api = window.GMTPortalApi, model = window.GMTReceivables, loading = window.GMTReceivablesLoading;
   var $ = function (id) { return document.getElementById(id); };
   var owner = '', tenantId = '', rows = [], followups = {}, followupsLoaded = false, hasSnapshot = false, isPartial = false, editing = null;
+  var chartData = {};
   var today = new Intl.DateTimeFormat('en-CA', {timeZone:'Europe/London',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
   function esc(value) { return String(value == null ? '' : value).replace(/[&<>"']/g, function (c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
   function money(value, currency) { try { return new Intl.NumberFormat('en-GB',{style:'currency',currency:currency}).format(value); } catch (_) { return esc(currency) + ' ' + Number(value).toFixed(2); } }
@@ -24,12 +25,26 @@
     var monthly = model.monthlyTotals(items, $('currency').value), old = $('period').value;
     options('period', monthly.map(function (r) { return {value:r.month,label:monthLabel(r.month)}; }), 'All months');
     if (!isPartial && old && !monthly.some(function (r) { return r.month === old; })) $('period').value = '';
-    var max = Math.max.apply(null, [1].concat(monthly.map(function (r) { return Math.max(r.due,r.paid); })));
-    var every = Math.max(1, Math.ceil(monthly.length / Math.max(2, Math.floor(($('chart').clientWidth || 600) / 90))));
-    $('chart').innerHTML = monthly.length ? monthly.map(function (r, index) {
-      return '<div class="receivable-month"><button type="button" class="due" data-month="' + esc(r.month) + '" style="height:' + Math.max(4,Math.round(r.due/max*100)) + '%" aria-label="' + esc(monthLabel(r.month) + ' outstanding ' + money(r.due,$('currency').value)) + '" title="Outstanding ' + money(r.due,$('currency').value) + '"></button><button type="button" class="paid" data-month="' + esc(r.month) + '" style="height:' + Math.max(4,Math.round(r.paid/max*100)) + '%" aria-label="' + esc(monthLabel(r.month) + ' paid ' + money(r.paid,$('currency').value)) + '" title="Paid ' + money(r.paid,$('currency').value) + '"></button><span>' + ((index % every === 0 && (index === 0 || index + every / 2 < monthly.length - 1)) || index === monthly.length - 1 ? esc(monthLabel(r.month)) : '') + '</span></div>';
-    }).join('') : '<p>No dated invoices match the filters.</p>';
+    var max = model.axisScale(monthly.flatMap(function (r) { return [r.due,r.paid]; }));
+    var width = Math.max(0, ($('chart').clientWidth || 600) - 92);
+    var every = Math.max(1, Math.ceil(monthly.length / Math.max(2, Math.floor(width / 90))));
+    chartData = Object.fromEntries(monthly.map(function (r) { return [r.month,r]; }));
+    var chosen = $('period').value;
+    $('selection-status').textContent = chosen ? 'Showing ' + monthLabel(chosen) : 'Showing all months';
+    $('clear-period').hidden = !chosen;
+    if (!monthly.length) { $('chart').innerHTML = '<p>No dated invoices match the filters.</p>'; return; }
+    var ticks = [1, .75, .5, .25, 0].map(function (n) { return '<span>' + money(max*n,$('currency').value) + '</span>'; }).join('');
+    var bars = monthly.map(function (r, index) {
+      var selected = r.month === chosen, name = monthLabel(r.month);
+      var label = name + ': outstanding ' + money(r.due,$('currency').value) + ', paid ' + money(r.paid,$('currency').value);
+      var buttons = ['due','paid'].map(function (kind) {
+        return '<button type="button" class="' + kind + '" data-month="' + esc(r.month) + '" aria-pressed="' + selected + '" aria-label="' + esc(label) + '" aria-describedby="chart-tooltip"><span class="bar-fill" style="height:' + model.barPercent(r[kind],max) + '%"></span></button>';
+      }).join('');
+      return '<div class="receivable-month' + (selected ? ' selected' : '') + '">' + buttons + '<span class="month-label">' + ((index % every === 0 && (index === 0 || index + every / 2 < monthly.length - 1)) || index === monthly.length - 1 ? esc(name) : '') + '</span></div>';
+    }).join('');
+    $('chart').innerHTML = '<div class="chart-axis" aria-label="Amount axis">' + ticks + '</div><div class="receivable-plot">' + bars + '</div>';
   }
+
   function table(title, items, amount) {
     var total = items.reduce(function (sum,r) { return sum + Math.round(r[amount]*100); },0)/100;
     return '<section class="receivable-table"><h2>' + esc(title) + ' · ' + money(total,$('currency').value) + '</h2><div class="table-scroll"><table class="portal-table"><thead><tr><th>Due date</th><th>Company</th><th>Invoice</th><th>Reference</th><th>Payment status</th><th>Amount</th><th>Notes / chasing history</th><th>Correspondence / follow-up</th><th>Follow-up status</th><th>Next-action date</th><th>Responsible owner</th><th>Promised-payment date</th><th>Actions</th></tr></thead><tbody>' + (items.length ? items.map(function (r) {
@@ -93,7 +108,22 @@
       if (hasSnapshot) { setupFilters(); render(); }
     } finally { $('progress').hidden = true; $('refresh').disabled = false; }
   }
-  $('chart').addEventListener('click',function (e) {var button = e.target.closest('[data-month]'); if (button) { $('period').value = button.dataset.month; render(); }});
+  $('chart').addEventListener('click',function (e) {var button = e.target.closest('[data-month]'); if (button) { $('period').value = model.togglePeriod($('period').value, button.dataset.month); $('chart-tooltip').hidden = true; render(); }});
+  $('clear-period').addEventListener('click', function () { $('period').value = ''; $('chart-tooltip').hidden = true; render(); });
+  function showTooltip(event) {
+    var button = event.target.closest('[data-month]');
+    if (!button || !chartData[button.dataset.month]) return;
+    var item = chartData[button.dataset.month], tip = $('chart-tooltip'), shell = document.querySelector('.chart-shell');
+    tip.textContent = monthLabel(item.month) + ' · Outstanding ' + money(item.due,$('currency').value) + ' · Paid ' + money(item.paid,$('currency').value);
+    tip.hidden = false;
+    var box = button.getBoundingClientRect(), parent = shell.getBoundingClientRect();
+    tip.style.left = Math.max(0, Math.min(parent.width - tip.offsetWidth, box.left - parent.left + box.width / 2 - tip.offsetWidth / 2)) + 'px';
+    tip.style.top = Math.max(0, box.top - parent.top - tip.offsetHeight - 6) + 'px';
+  }
+  $('chart').addEventListener('pointerover', showTooltip);
+  $('chart').addEventListener('focusin', showTooltip);
+  $('chart').addEventListener('pointerout', function (event) { if (!event.relatedTarget || !event.relatedTarget.closest('[data-month]')) $('chart-tooltip').hidden = true; });
+  $('chart').addEventListener('focusout', function () { $('chart-tooltip').hidden = true; });
   $('results').addEventListener('click',function (e) {
     var button = e.target.closest('[data-edit]'); if (!button || !followupsLoaded) return;
     editing = button.dataset.edit; var item = rows.find(function (r) {return r.invoice_id === editing;}); var f = followups[editing] || {};

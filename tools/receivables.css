@@ -1,12 +1,18 @@
 .receivable-filters { display:flex; flex-wrap:wrap; gap:1rem; align-items:end; }
 .receivable-filters label { display:grid; gap:.35rem; min-width:10rem; }
-.receivable-chart { display:flex; align-items:end; gap:0; width:100%; overflow:hidden; padding:1rem .25rem; min-height:16rem; border-bottom:1px solid #9da8a0; }
-.receivable-month { position:relative; display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); flex:1 1 0; align-items:end; gap:0; min-width:0; height:15rem; grid-template-rows:12rem auto; }
-.receivable-month button { min-width:0; width:100%; border:0; border-radius:.3rem .3rem 0 0; color:white; font-weight:700; padding:0; cursor:pointer; }
-.receivable-month button:focus-visible { outline:3px solid #af8211; outline-offset:3px; }
-.receivable-month .due { background:#a5481e; } .receivable-month .paid { background:#285e3a; }
-.receivable-month span { position:absolute; top:12.3rem; left:50%; transform:translateX(-50%); text-align:center; font-size:.75rem; white-space:nowrap; }
-.receivable-month:first-child span { left:0; transform:none; } .receivable-month:last-child span { left:auto; right:0; transform:none; }
+.chart-shell { position:relative; }
+.receivable-chart { display:flex; width:100%; padding:1rem .25rem 0; min-height:13rem; }
+.chart-axis { flex:0 0 5.5rem; display:flex; flex-direction:column; justify-content:space-between; height:9rem; text-align:right; padding-right:.5rem; font-size:.75rem; color:#39483c; }
+.receivable-plot { display:flex; align-items:start; flex:1 1 0; min-width:0; height:12rem; border-left:1px solid #71806f; background:repeating-linear-gradient(to bottom, #d9dfda 0, #d9dfda 1px, transparent 1px, transparent 2.25rem); }
+.receivable-month { position:relative; display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); grid-template-rows:9rem; flex:1 1 0; min-width:0; height:9rem; }
+.receivable-month.selected { background:rgba(175,130,17,.22); outline:2px solid #af8211; outline-offset:-2px; }
+.receivable-month button { position:relative; display:flex; align-items:end; min-width:0; min-height:0; width:100%; height:100%; padding:0; border:0; border-radius:0; background:transparent; cursor:pointer; }
+.receivable-month button:focus-visible { outline:3px solid #af8211; outline-offset:-3px; z-index:2; }
+.receivable-month .bar-fill { display:block; width:100%; min-height:0; }
+.receivable-month .due .bar-fill { background:#a5481e; } .receivable-month .paid .bar-fill { background:#285e3a; }
+.receivable-month .month-label { position:absolute; top:9.25rem; left:50%; transform:translateX(-50%); text-align:center; font-size:.75rem; white-space:nowrap; }
+.receivable-month:first-child .month-label { left:0; transform:none; } .receivable-month:last-child .month-label { left:auto; right:0; transform:none; }
+.chart-tooltip { position:absolute; z-index:5; max-width:min(28rem,95%); background:#102c18; color:#fff; padding:.55rem .75rem; border-radius:.4rem; font-size:.9rem; pointer-events:none; }
 .chart-key { display:inline-block; width:.9rem; height:.9rem; border-radius:.15rem; } .due-key { background:#a5481e; } .paid-key { background:#285e3a; }
 .receivable-table { margin-top:2rem; } .receivable-table td { vertical-align:top; white-space:normal; min-width:7rem; }
 #followup-dialog { width:min(44rem, 94vw); max-height:90vh; overflow:auto; border:0; border-radius:.75rem; padding:1.5rem; }
