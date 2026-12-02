@@ -5421,7 +5421,7 @@ async function handle(request, env, ctx) {
   if (!env.DB) throw Object.assign(new Error('Protected storage is not configured'), { status: 503 });
 
   if (url.pathname === '/api/access' && request.method === 'GET') {
-    return json({ isAdmin: identity.isAdmin, isHrAdmin: identity.isHrAdmin, isXeroAdmin: identity.isXeroAdmin,
+    return json({ cacheOwner: identity.oid, isAdmin: identity.isAdmin, isHrAdmin: identity.isHrAdmin, isXeroAdmin: identity.isXeroAdmin,
       isOperationsAdmin: identity.isOperationsAdmin, isJobCardAdmin: identity.isJobCardAdmin,
       canManageSubmissions: identity.isSubmissionAdmin === true,
       canReviewOffsite: identity.canReviewOffsite === true,

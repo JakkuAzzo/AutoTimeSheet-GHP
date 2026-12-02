@@ -1,0 +1,10 @@
+const assert = require('node:assert/strict');
+const {saveSnapshot, loadSnapshot, fetchWithRetry} = require('../tools/receivables-loading.js');
+const map = new Map(); const storage = {setItem:(k,v)=>map.set(k,v),getItem:k=>map.get(k)};
+const invoice = {invoice_id:'1',type:'ACCREC',status:'AUTHORISED',amount_due:10,amount_paid:5,currency:'GBP'};
+assert.equal(saveSnapshot(storage,'user-a',{tenant_id:'tenant',tenant_name:'GMT',saved_at:'2026-12-02T10:00:00Z',invoices:[invoice],complete:true}), true);
+assert.equal(loadSnapshot(storage,'user-a').invoices.length,1);
+assert.equal(loadSnapshot(storage,'user-b'),null);
+assert.equal(saveSnapshot(storage,'user-a',{complete:false,invoices:[]}),false);
+assert.equal(loadSnapshot(storage,'user-a').invoices.length,1);
+(async()=>{ let calls=0; const result=await fetchWithRetry(async()=>{calls++; if(calls<3) throw Object.assign(new Error('Xero authorisation is being refreshed. Retry shortly.'),{status:503}); return 42;},()=>{},async()=>{}); assert.equal(result,42); assert.equal(calls,3); let failures=0; await assert.rejects(()=>fetchWithRetry(async()=>{failures++; throw Object.assign(new Error('Other failure'),{status:503});},()=>{},async()=>{})); assert.equal(failures,1); console.log('receivables loading tests passed'); })().catch(e=>{console.error(e);process.exitCode=1});

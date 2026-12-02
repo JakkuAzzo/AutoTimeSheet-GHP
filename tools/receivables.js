@@ -1,8 +1,8 @@
 (function () {
   'use strict';
-  var api = window.GMTPortalApi, model = window.GMTReceivables;
+  var api = window.GMTPortalApi, model = window.GMTReceivables, loading = window.GMTReceivablesLoading;
   var $ = function (id) { return document.getElementById(id); };
-  var rows = [], today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+  var owner = "", hasSnapshot = false, rows = [], today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
   function esc(value) { return String(value == null ? '' : value).replace(/[&<>"']/g, function (c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
   function money(value, currency) { try { return new Intl.NumberFormat('en-GB', {style:'currency',currency:currency}).format(value); } catch (_) { return esc(currency) + ' ' + Number(value).toFixed(2); } }
   function title(key) {
@@ -14,6 +14,7 @@
     return (delta === 0 ? 'Due this month — ' : delta === 1 ? 'Due next month — ' : delta === 2 ? 'Due the following month — ' : 'Due — ') + name;
   }
   function render() {
+    if (!hasSnapshot) return;
     var search = $('search').value.trim().toLowerCase(), from = $('from').value, months = Number($('months').value);
     var filtered = rows.filter(function (r) {
       var date = String(r.due_date || '').slice(0,10);
@@ -28,28 +29,39 @@
     }).join('') : '<p>No invoices match the selected view.</p>';
   }
   async function load() {
-    $('refresh').disabled = true; $('results').innerHTML = ''; rows = [];
+    $('refresh').disabled = true; $('progress').hidden = false;
+    var nextRows = [], cachedRows = rows, cachedStatus = $('cache-status').textContent;
     try {
-      var page = 1, result, seen = new Set(), firstAt = new Date();
+      var page = 1, result, seen = new Set(), started = new Date(), tenant = null;
       do {
-        $('status').textContent = 'Loading live Xero invoices, page ' + page + '…';
-        result = await api.xeroReceivablesPage(page);
-        if (!result || !Array.isArray(result.invoices) || !result.pagination || result.archive.source !== 'xero') throw new Error('Invalid Xero page response');
+        $('status').textContent = 'Loading live Xero invoices: ' + (page - 1) + ' pages loaded, requesting page ' + page + '…';
+        result = await loading.fetchWithRetry(function () { return api.xeroReceivablesPage(page); }, function (attempt) { $('status').textContent = 'Xero is refreshing its authorisation. Retrying page ' + page + ' (attempt ' + attempt + ' of 4)…'; });
+        if (!result || !Array.isArray(result.invoices) || !result.pagination || !result.archive || result.archive.source !== 'xero' || !result.tenant || !result.tenant.tenant_id) throw new Error('Invalid Xero page response');
+        if (tenant && tenant.tenant_id !== result.tenant.tenant_id) throw new Error('Xero organisation changed during loading');
+        tenant = result.tenant;
         result.invoices.forEach(function (r) {
           if (!r.invoice_id || seen.has(r.invoice_id)) throw new Error('Duplicate or missing invoice ID; refresh and try again');
           seen.add(r.invoice_id);
           if (r.type === 'ACCREC' && ['AUTHORISED','PAID'].includes(r.status) && (r.amount_due == null || r.amount_paid == null || !Number.isFinite(r.amount_due) || !Number.isFinite(r.amount_paid) || !r.currency)) throw new Error('An invoice is missing an amount or currency');
-          rows.push(r);
+          if (r.type === 'ACCREC' && ['AUTHORISED','PAID'].includes(r.status)) nextRows.push(r);
         });
         if (result.pagination.has_more && page >= result.pagination.page_limit) throw new Error('Invoice page limit reached; totals are incomplete');
         page++;
       } while (result.pagination.has_more);
-      $('status').textContent = 'Live Xero pages loaded ' + firstAt.toLocaleString('en-GB') + '. Totals reflect the selected filters.';
+      rows = nextRows; hasSnapshot = true;
+      var snapshot = { complete:true, tenant_id:tenant.tenant_id, tenant_name:tenant.tenant_name || 'Xero organisation', saved_at:started.toISOString(), invoices:rows };
+      var saved = loading.saveSnapshot(sessionStorage, owner, snapshot);
+      $('cache-status').textContent = 'Xero organisation: ' + snapshot.tenant_name + '. Data retrieved from ' + started.toLocaleString('en-GB') + '.' + (saved ? ' Available in this browser tab for this session.' : ' Browser session cache unavailable.');
+      $('status').textContent = 'Live Xero invoices loaded (' + (page - 1) + ' pages). Totals reflect the selected filters.';
       render();
-    } catch (error) { rows = []; $('results').innerHTML = ''; $('status').textContent = 'Could not load complete receivables: ' + (error.message || 'Please try again.'); }
-    finally { $('refresh').disabled = false; }
+    } catch (error) {
+      rows = cachedRows;
+      $('status').textContent = 'Could not refresh complete receivables: ' + (error.message || 'Please try again.');
+      $('cache-status').textContent = cachedStatus ? 'Showing previously loaded data. ' + cachedStatus : 'No complete cached snapshot is available yet.';
+      if (cachedStatus) render(); else $('results').innerHTML = '';
+    } finally { $('progress').hidden = true; $('refresh').disabled = false; }
   }
   ['months','from','search'].forEach(function (id) { $(id).addEventListener('input', render); });
   $('refresh').addEventListener('click', load);
-  (async function () { try { var access = await api.access(); if (!access.isAdmin && !access.isXeroAdmin) throw new Error('Accounts or administrator access is required.'); $('gate').hidden = true; $('content').hidden = false; await load(); } catch (e) { $('gate').textContent = e.message || 'Unable to check Accounts access.'; } }());
+  (async function () { try { var access = await api.access(); if (!access.isAdmin && !access.isXeroAdmin) throw new Error('Accounts or administrator access is required.'); owner = access.cacheOwner || ''; $('gate').hidden = true; $('content').hidden = false; var snapshot = loading.loadSnapshot(sessionStorage, owner); if (snapshot) { rows = snapshot.invoices; hasSnapshot = true; $('cache-status').textContent = 'Cached snapshot for ' + snapshot.tenant_name + ', retrieved from ' + new Date(snapshot.saved_at).toLocaleString('en-GB') + '. Values may be out of date.'; render(); } await load(); } catch (e) { $('gate').textContent = e.message || 'Unable to check Accounts access.'; } }());
 }());
