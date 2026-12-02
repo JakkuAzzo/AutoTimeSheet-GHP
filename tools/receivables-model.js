@@ -41,5 +41,14 @@
     });
     return Object.values(groups).sort(function (a,b) { return a.month.localeCompare(b.month); }).map(function (g) { g.due /= 100; g.paid /= 100; return g; });
   }
-  return { groupInvoices: groupInvoices, filterInvoices: filterInvoices, monthlyTotals: monthlyTotals };
+  function axisScale(values) {
+    var max = Math.max.apply(null, [0].concat(values.filter(function (n) { return Number.isFinite(n) && n > 0; })));
+    if (!max) return 1;
+    var raw = max / 5, magnitude = Math.pow(10, Math.floor(Math.log10(raw))), normalized = raw / magnitude;
+    var step = (normalized <= 1 ? 1 : normalized <= 2 ? 2 : normalized <= 2.5 ? 2.5 : normalized <= 5 ? 5 : 10) * magnitude;
+    return Math.ceil(max / step) * step;
+  }
+  function barPercent(value, max) { return max > 0 ? Math.max(0, Math.min(100, Number(value) / max * 100)) : 0; }
+  function togglePeriod(current, selected) { return current === selected ? '' : selected; }
+  return { groupInvoices: groupInvoices, filterInvoices: filterInvoices, monthlyTotals: monthlyTotals, axisScale:axisScale, barPercent:barPercent, togglePeriod:togglePeriod };
 }));

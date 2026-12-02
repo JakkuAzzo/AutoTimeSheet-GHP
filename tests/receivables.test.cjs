@@ -26,3 +26,11 @@ const invoiceRows = [
 assert.deepEqual(monthlyTotals(invoiceRows, 'GBP').map(x=>[x.month,x.due,x.paid]), [['2026-12',60,140]]);
 assert.deepEqual(filterInvoices(invoiceRows,{company:'Acme',query:'a1',from:'2026-12',to:'2026-12'}).map(x=>x.invoice_id), ['a']);
 assert.deepEqual(filterInvoices(invoiceRows,{from:'2027-01'}).map(x=>x.invoice_id), ['c']);
+const { axisScale, barPercent, togglePeriod } = require('../tools/receivables-model.js');
+assert.equal(axisScale([100,25]),100);
+assert.equal(axisScale([101]),125);
+assert.equal(axisScale([0]),1);
+assert.equal(barPercent(25,100),25);
+assert.equal(barPercent(0,100),0);
+assert.equal(togglePeriod('2026-12','2026-12'),'');
+assert.equal(togglePeriod('2026-12','2027-01'),'2027-01');
