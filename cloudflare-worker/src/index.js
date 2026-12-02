@@ -1,3 +1,4 @@
+import { fiveYearCutoff, refreshFromXero, signPage, verifyPages, publishPointer, validateSnapshotRows } from './receivables-shared-cache.js';
 import { listFollowups, saveFollowup } from './receivables-followup.js';
 import payPeriods from '../../pay-periods.js';
 import { deduplicateProviderRecords, removeStaleAbsenceRows } from './provider-reconciliation.js';
@@ -456,6 +457,14 @@ function decodeXeroKey(value) {
   } catch (_) {
     return null;
   }
+}
+
+async function receivablesProofKey(settings) {
+  const raw = decodeXeroKey(settings.encryptionKey);
+  if (!raw || raw.length !== 32) throw Object.assign(new Error('Xero token encryption is not configured'),{status:503});
+  const prefix = new TextEncoder().encode('gmt-receivables-cache-proof-v1:');
+  const material = new Uint8Array(prefix.length + raw.length); material.set(prefix); material.set(raw,prefix.length);
+  return new Uint8Array(await crypto.subtle.digest('SHA-256',material));
 }
 
 async function xeroCryptoKey(settings, usages) {
@@ -4592,6 +4601,7 @@ async function listXeroInvoices(env, tenantId = '', options = {}) {
   const settings = xeroSettings(env);
   const token = await refreshXeroAccessToken(env, connection);
   const params = new URLSearchParams({ page: String(page), pageSize: String(limit) });
+  if (options.cacheRun) params.set('order', 'InvoiceId ASC');
   if (status) params.set('where', `Status=="${status.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`);
   const endpoint = `${settings.apiUrl}/api.xro/2.0/Invoices?${params.toString()}`;
   const response = await fetch(endpoint, { headers: xeroApiHeaders(token.accessToken, connection.tenant_id) });
@@ -4620,15 +4630,20 @@ async function listXeroInvoices(env, tenantId = '', options = {}) {
     // Keep the Accounts register usable when SharePoint is temporarily
     // unavailable, while making it clear that this page is not archived yet.
   }
-  return {
+  const projection = invoices.slice(0, limit).map(xeroInvoiceProjection);
+  const result = {
     tenant: { tenant_id: connection.tenant_id, tenant_name: connection.tenant_name },
-    invoices: invoices.slice(0, limit).map(xeroInvoiceProjection),
-    page,
-    page_size: limit,
+    invoices: projection, page, page_size: limit,
     pagination: { page_limit: 1000, has_more: invoices.length >= limit },
-    refreshed_at: cachedAt,
-    archive: { source: 'xero', stored, cached_at: stored ? cachedAt : '' }
+    refreshed_at: cachedAt, archive: { source: 'xero', stored, cached_at: stored ? cachedAt : '' }
   };
+  if (options.cacheRun) {
+    if (options.live !== true || status || limit !== 100 || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(options.cacheRun)) throw Object.assign(new Error('Invalid snapshot capture'),{status:400});
+    const proof = {run:options.cacheRun,tenant_id:connection.tenant_id,page,has_more:result.pagination.has_more,invoices:projection,captured_at:cachedAt};
+    proof.signature = await signPage(await receivablesProofKey(settings),proof);
+    result.cache_proof = proof;
+  }
+  return result;
 }
 
 function xeroInvoiceArchivePagePath(tenantId, page, pageSize, status = '') {
@@ -4671,8 +4686,72 @@ async function listXeroInvoicesEndpoint(request, env, identity, origin) {
     page: url.searchParams.get('page') || 1,
     status: url.searchParams.get('status') || '',
     refresh: url.searchParams.get('refresh') === '1',
-    live: url.searchParams.get('live') === '1'
+    live: url.searchParams.get('live') === '1',
+    cacheRun: url.searchParams.get('cacheRun') || ''
   }), 200, origin || '');
+}
+
+async function readReceivablesSharedSnapshot(env, connection) {
+  const pointer = await env.DB.prepare('SELECT snapshot_path, refreshed_at, content_hash, version FROM receivables_cache_snapshots WHERE tenant_id = ?').bind(connection.tenant_id).first();
+  if (!pointer) return { version:0, snapshot:null };
+  const folder = `Invoices/Xero/${archiveFilename(connection.tenant_id)}/Receivables/`;
+  if (!String(pointer.snapshot_path || '').startsWith(folder)) throw Object.assign(new Error('Shared snapshot path is invalid'),{status:503});
+  const response = await graphSharePointRequest(env, `/root:/${encodeDrivePath(pointer.snapshot_path)}:/content`, {headers:{accept:'application/json'}});
+  if (!response.ok) throw Object.assign(new Error('Shared receivables snapshot is unavailable'),{status:503});
+  const payload = await response.text();
+  if (await sha256Base64Url(payload) !== pointer.content_hash) throw Object.assign(new Error('Shared receivables snapshot failed its integrity check'),{status:503});
+  let data; try { data = JSON.parse(payload); } catch (_) { throw Object.assign(new Error('Shared receivables snapshot is invalid'),{status:503}); }
+  if (data?.schema_version !== 1 || data.tenant_id !== connection.tenant_id || !data.complete || !Number.isFinite(Date.parse(data.refreshed_at)) || !Number.isFinite(Date.parse(data.older_paid_as_of)) || data.refreshed_at !== pointer.refreshed_at) throw Object.assign(new Error('Shared receivables snapshot is invalid'),{status:503});
+  try { validateSnapshotRows(data.invoices); } catch (_) { throw Object.assign(new Error('Shared receivables snapshot is invalid'),{status:503}); }
+  return {version:Number(pointer.version), snapshot:data};
+}
+async function publishReceivablesSharedSnapshot(env, connection, snapshot, version) {
+  const folder = `Invoices/Xero/${archiveFilename(connection.tenant_id)}/Receivables`;
+  const path = `${folder}/snapshot-${crypto.randomUUID()}.json`;
+  const payload = JSON.stringify(snapshot);
+  if (new TextEncoder().encode(payload).length > 8_000_000) throw Object.assign(new Error('Receivables snapshot exceeds the safe size limit'),{status:413});
+  await ensureSharePointFolder(env, folder);
+  const response = await graphSharePointRequest(env, `/root:/${encodeDrivePath(path)}:/content`, {method:'PUT',headers:{'content-type':'application/json',accept:'application/json'},body:payload});
+  if (!response.ok) throw Object.assign(new Error('Shared receivables snapshot could not be saved'),{status:503});
+  const nextVersion = await publishPointer(env.DB, connection.tenant_id, path, snapshot.refreshed_at, await sha256Base64Url(payload), version);
+  return {version:nextVersion,snapshot};
+}
+async function sharedReceivablesEndpoint(request, env, identity, origin) {
+  requireXeroAdmin(identity);
+  const url = new URL(request.url);
+  if (request.method === 'GET') {
+    const connection = await selectXeroConnection(env,url.searchParams.get('tenantId') || '');
+    return json(await readReceivablesSharedSnapshot(env,connection),200,origin || '');
+  }
+  const body = await readBoundedJson(request, 9_000_000);
+  if (typeof body.tenant_id !== 'string' || !body.tenant_id) throw Object.assign(new Error('Xero organisation is required'),{status:400});
+  const connection = await selectXeroConnection(env,body.tenant_id);
+  const current = await readReceivablesSharedSnapshot(env,connection);
+  if (body.mode === 'baseline') {
+    if (current.snapshot) throw Object.assign(new Error('A shared snapshot already exists; refresh it instead'),{status:409});
+    const settings = xeroSettings(env), key = await receivablesProofKey(settings);
+    const invoices = await verifyPages(key,body.pages,connection.tenant_id);
+    const timestamp = body.pages[0].captured_at;
+    return json(await publishReceivablesSharedSnapshot(env,connection,{schema_version:1,complete:true,tenant_id:connection.tenant_id,tenant_name:connection.tenant_name,refreshed_at:timestamp,older_paid_as_of:timestamp,cutoff:fiveYearCutoff(timestamp),invoices},0),200,origin || '');
+  }
+  if (body.mode !== 'refresh' || !current.snapshot) throw Object.assign(new Error('A complete shared snapshot is required before refreshing'),{status:400});
+  const settings = xeroSettings(env), token = await refreshXeroAccessToken(env,connection), timestamp = now(), cutoff = fiveYearCutoff(timestamp);
+  const [year,month,day] = cutoff.split('-').map(Number), datetime = `DateTime(${year},${month},${day})`;
+  const invoices = await refreshFromXero({baseline:current.snapshot.invoices,cutoff,fetchPage:async (scope,page,ids) => {
+    const params = new URLSearchParams({page:String(page),pageSize:'100',order:'InvoiceId ASC'});
+    if (scope === 'recent') params.set('where',`Type=="ACCREC" && Date>=${datetime}`);
+    else if (scope === 'older_open') params.set('where',`Type=="ACCREC" && Date<${datetime} && Status=="AUTHORISED"`);
+    else if (scope === 'ids') {
+      if (!Array.isArray(ids) || !ids.length || ids.some(id=>!/^[0-9a-f-]{36}$/i.test(id))) throw new Error('Invalid historical invoice ID');
+      params.set('IDs',ids.join(','));
+    } else throw new Error('Invalid Xero refresh scope');
+    const response = await fetch(`${settings.apiUrl}/api.xro/2.0/Invoices?${params}`,{headers:xeroApiHeaders(token.accessToken,connection.tenant_id)});
+    let data; try { data = await response.json(); } catch (_) { throw new Error('Xero returned an invalid invoice page'); }
+    if (!response.ok || !Array.isArray(data?.Invoices)) throw new Error(xeroErrorMessage(data,`Xero invoice refresh failed (${response.status})`));
+    return {invoices:data.Invoices.map(xeroInvoiceProjection),has_more:scope === 'ids' ? false : data.Invoices.length >= 100};
+  }});
+  const snapshot = {schema_version:1,complete:true,tenant_id:connection.tenant_id,tenant_name:connection.tenant_name,refreshed_at:timestamp,older_paid_as_of:current.snapshot.older_paid_as_of,cutoff,invoices};
+  return json(await publishReceivablesSharedSnapshot(env,connection,snapshot,current.version),200,origin || '');
 }
 
 function xeroInvoiceApiBase(settings) {
@@ -5475,6 +5554,7 @@ async function handle(request, env, ctx) {
   if (archiveDetailMatch && request.method === 'GET') { requireEstimateArchiveAccess(identity); return estimateArchiveDetailEndpoint(env, origin || '', decodeURIComponent(archiveDetailMatch[1])); }
 
   if (url.pathname === '/api/xero/connect' && request.method === 'POST') return startXeroConnection(request, env, identity, origin || '');
+  if (url.pathname === '/api/xero/receivables/shared-cache' && ['GET','POST'].includes(request.method)) return sharedReceivablesEndpoint(request,env,identity,origin || '');
   if (url.pathname === '/api/xero/receivables/followups' && request.method === 'GET') {
     requireXeroAdmin(identity);
     const connection = await selectXeroConnection(env, url.searchParams.get('tenantId') || '');
@@ -5702,6 +5782,7 @@ export {
   xeroInvoiceMutationPolicy,
   xeroAccountingRequest,
   listXeroInvoices,
+  sharedReceivablesEndpoint,
   canonicalEstimateInput,
   correlateEstimateRecords,
   upsertEstimateIndex,

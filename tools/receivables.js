@@ -2,7 +2,7 @@
   'use strict';
   var api = window.GMTPortalApi, model = window.GMTReceivables, loading = window.GMTReceivablesLoading;
   var $ = function (id) { return document.getElementById(id); };
-  var owner = '', tenantId = '', rows = [], followups = {}, followupsLoaded = false, hasSnapshot = false, isPartial = false, editing = null;
+  var owner = '', tenantId = '', rows = [], followups = {}, followupsLoaded = false, hasSnapshot = false, isPartial = false, editing = null, sharedSnapshot = null;
   var chartData = {};
   var today = new Intl.DateTimeFormat('en-CA', {timeZone:'Europe/London',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
   function esc(value) { return String(value == null ? '' : value).replace(/[&<>"']/g, function (c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
@@ -73,17 +73,39 @@
     } catch (e) { $('followup-status').textContent = 'Follow-up notes unavailable: ' + (e.message || 'retry refresh'); }
     render();
   }
+  function displayShared(snapshot) {
+    if (!snapshot || snapshot.complete !== true || !snapshot.tenant_id || !Array.isArray(snapshot.invoices) || !Number.isFinite(Date.parse(snapshot.refreshed_at)) || !Number.isFinite(Date.parse(snapshot.older_paid_as_of))) throw new Error('Shared snapshot is invalid');
+    rows = snapshot.invoices; tenantId = snapshot.tenant_id; sharedSnapshot = snapshot; hasSnapshot = true; isPartial = false;
+    var savedAt = new Date(snapshot.refreshed_at).toLocaleString('en-GB');
+    var historicalAt = new Date(snapshot.older_paid_as_of).toLocaleString('en-GB');
+    $('cache-status').textContent = 'SharePoint snapshot for ' + (snapshot.tenant_name || 'Xero organisation') + ' · recent and older outstanding invoices checked ' + savedAt + ' · older paid history cached as at ' + historicalAt + '. Values can change in Xero.';
+    setupFilters(); render();
+  }
+  async function refreshShared() {
+    $('refresh').disabled = true; $('progress').hidden = false;
+    $('status').textContent = 'Refreshing the last five years and older outstanding invoices from Xero…';
+    try {
+      var result = await loading.fetchWithRetry(function () { return api.updateReceivablesSharedCache({mode:'refresh',tenant_id:tenantId}); }, function (attempt) { $('status').textContent = 'Xero is refreshing its authorisation. Retrying (' + attempt + ' of 4)…'; });
+      if (!result || !result.snapshot) throw new Error('Shared snapshot refresh returned an invalid response');
+      displayShared(result.snapshot); $('status').textContent = 'Xero refresh complete; the shared SharePoint snapshot has been updated.';
+      await loadFollowups();
+    } catch (error) { $('status').textContent = 'Could not refresh Xero: ' + (error.message || 'Please try again.') + ' The previous shared snapshot is still shown.'; }
+    finally { $('progress').hidden = true; $('refresh').disabled = false; }
+  }
   async function load() {
+    if (sharedSnapshot) { await refreshShared(); return; }
     $('refresh').disabled = true; $('progress').hidden = false;
     var cachedRows = rows, cachedStatus = $('cache-status').textContent, cachedTenant = tenantId;
     var hadComplete = hasSnapshot && !isPartial, cachedFollowups = followups, cachedFollowupsLoaded = followupsLoaded;
-    var tracker = loading.createPageAccumulator(), partial = null;
+    var tracker = loading.createPageAccumulator(), partial = null, proofs = [];
+    var run = globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function' ? globalThis.crypto.randomUUID() : '';
     try {
       var page = 1, result, started = new Date();
       do {
         $('status').textContent = 'Loading live Xero invoices: ' + (page - 1) + ' pages loaded, requesting page ' + page + '…';
-        result = await loading.fetchWithRetry(function () { return api.xeroReceivablesPage(page); }, function (attempt) { $('status').textContent = 'Xero is refreshing its authorisation. Retrying page ' + page + ' (attempt ' + attempt + ' of 4)…'; });
+        result = await loading.fetchWithRetry(function () { return api.xeroReceivablesPage(page, '', run); }, function (attempt) { $('status').textContent = 'Xero is refreshing its authorisation. Retrying page ' + page + ' (attempt ' + attempt + ' of 4)…'; });
         partial = tracker.add(result, page);
+        if (run && result.cache_proof) proofs.push(result.cache_proof); else run = '';
         if (tenantId !== partial.tenant.tenant_id) { tenantId = partial.tenant.tenant_id; followups = {}; followupsLoaded = false; }
         rows = partial.invoices; hasSnapshot = true; isPartial = !partial.complete;
         $('cache-status').textContent = isPartial ? 'Loading in progress: displayed values are incomplete and will change as more invoices arrive.' : '';
@@ -92,9 +114,21 @@
         page++;
       } while (!partial.complete);
       var snapshot = {complete:true,tenant_id:tenantId,tenant_name:partial.tenant.tenant_name || 'Xero organisation',saved_at:started.toISOString(),invoices:rows};
-      var saved = loading.saveSnapshot(sessionStorage,owner,snapshot);
-      $('cache-status').textContent = 'Xero organisation: ' + snapshot.tenant_name + '. Data retrieved from ' + started.toLocaleString('en-GB') + '.' + (saved ? ' Available in this browser tab for this session.' : ' Browser session cache unavailable.');
-      $('status').textContent = 'Live Xero invoices loaded (' + (page-1) + ' pages).'; setupFilters(); render(); await loadFollowups();
+      loading.saveSnapshot(sessionStorage,owner,snapshot);
+      $('cache-status').textContent = 'Xero organisation: ' + snapshot.tenant_name + '. Data retrieved from ' + started.toLocaleString('en-GB') + '.';
+      $('status').textContent = 'Live Xero invoices loaded (' + (page-1) + ' pages).'; setupFilters(); render();
+      if (run && proofs.length === page-1) {
+        try {
+          $('status').textContent = 'Saving the complete shared snapshot to SharePoint…';
+          var saved = await api.updateReceivablesSharedCache({mode:'baseline',tenant_id:tenantId,pages:proofs});
+          if (!saved || !saved.snapshot) throw new Error('Shared snapshot save was not confirmed');
+          displayShared(saved.snapshot); $('status').textContent = 'Live invoices loaded and saved to the shared SharePoint snapshot.';
+        } catch (cacheError) {
+          $('status').textContent = 'Live invoices loaded, but the shared snapshot could not be saved: ' + (cacheError.message || 'Please retry.');
+          try { var newer = await api.receivablesSharedCache(tenantId); if (newer && newer.snapshot) { displayShared(newer.snapshot); $('status').textContent = 'Another complete shared snapshot is available.'; } } catch (_) {}
+        }
+      } else $('status').textContent = 'Live invoices loaded, but a shared snapshot could not be created in this browser.';
+      await loadFollowups();
     } catch (error) {
       $('status').textContent = 'Could not refresh complete receivables: ' + (error.message || 'Please try again.');
       if (hadComplete) {
@@ -143,5 +177,18 @@
   ['company','search','from','to','currency','period'].forEach(function (id) {$(id).addEventListener('input',function () {if (id === 'currency') $('currency').dataset.selected = '1'; render();});});
   $('refresh').addEventListener('click',load);
   var resizeTimer; window.addEventListener('resize', function () { clearTimeout(resizeTimer); resizeTimer = setTimeout(render, 120); });
-  (async function () {try {var access = await api.access(); if (!access || (!access.isAdmin && !access.isXeroAdmin)) throw new Error('Accounts or administrator access is required.'); owner = access.cacheOwner || ''; $('gate').hidden = true; $('content').hidden = false; var snapshot = loading.loadSnapshot(sessionStorage,owner); if (snapshot) {rows = snapshot.invoices; tenantId = snapshot.tenant_id; hasSnapshot = true; $('cache-status').textContent = 'Cached snapshot for ' + snapshot.tenant_name + ', retrieved from ' + new Date(snapshot.saved_at).toLocaleString('en-GB') + '. Values may be out of date.'; setupFilters(); render(); await loadFollowups();} await load();} catch (e) {$('gate').textContent = e.message || 'Unable to check Accounts access.';}}());
+  (async function () {
+    try {
+      var access = await api.access(); if (!access || (!access.isAdmin && !access.isXeroAdmin)) throw new Error('Accounts or administrator access is required.');
+      owner = access.cacheOwner || ''; $('gate').hidden = true; $('content').hidden = false;
+      var local = loading.loadSnapshot(sessionStorage,owner);
+      if (local) { rows = local.invoices; tenantId = local.tenant_id; hasSnapshot = true; $('cache-status').textContent = 'Browser snapshot for ' + local.tenant_name + ', retrieved ' + new Date(local.saved_at).toLocaleString('en-GB') + '. Values may be out of date.'; setupFilters(); render(); }
+      try {
+        var shared = await api.receivablesSharedCache(tenantId);
+        if (shared && shared.snapshot) { displayShared(shared.snapshot); $('status').textContent = 'Loaded from the shared SharePoint snapshot. Use Refresh from Xero for the latest five-year and older outstanding amounts.'; await loadFollowups(); return; }
+      } catch (error) { $('status').textContent = 'SharePoint cache unavailable: ' + (error.message || 'loading Xero instead.'); }
+      if (local) await loadFollowups();
+      await load();
+    } catch (e) { $('gate').textContent = e.message || 'Unable to check Accounts access.'; }
+  }());
 }());
