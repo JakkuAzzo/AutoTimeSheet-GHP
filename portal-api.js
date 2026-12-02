@@ -490,10 +490,16 @@
     return request("/api/xero/invoices" + (params.toString() ? "?" + params.toString() : ""), { method: "GET" });
   }
 
-  function xeroReceivablesPage(page, tenantId) {
-    return request("/api/xero/invoices?live=1&limit=100&page=" + encodeURIComponent(page) + (tenantId ? "&tenantId=" + encodeURIComponent(tenantId) : ""), { method: "GET" });
+  function xeroReceivablesPage(page, tenantId, cacheRun) {
+    return request("/api/xero/invoices?live=1&limit=100&page=" + encodeURIComponent(page) + (tenantId ? "&tenantId=" + encodeURIComponent(tenantId) : "") + (cacheRun ? "&cacheRun=" + encodeURIComponent(cacheRun) : ""), { method: "GET" });
   }
 
+  function receivablesSharedCache(tenantId) {
+    return request('/api/xero/receivables/shared-cache' + (tenantId ? '?tenantId=' + encodeURIComponent(tenantId) : ''), {method:'GET'});
+  }
+  function updateReceivablesSharedCache(body) {
+    return request('/api/xero/receivables/shared-cache', {method:'POST',body:body});
+  }
   function receivablesFollowups(tenantId) {
     return request('/api/xero/receivables/followups?tenantId=' + encodeURIComponent(tenantId), { method:'GET' });
   }
@@ -619,6 +625,8 @@
     xeroStatus: xeroStatus,
     xeroInvoices: xeroInvoices,
     xeroReceivablesPage: xeroReceivablesPage,
+    receivablesSharedCache: receivablesSharedCache,
+    updateReceivablesSharedCache: updateReceivablesSharedCache,
     receivablesFollowups: receivablesFollowups,
     saveReceivablesFollowup: saveReceivablesFollowup,
     xeroSetupData: xeroSetupData,

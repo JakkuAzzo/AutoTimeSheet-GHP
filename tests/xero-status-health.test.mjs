@@ -312,3 +312,14 @@ test('Accounts can read and save receivables follow-up with tenant binding', asy
   const missing = await worker.fetch(new Request('https://gmt-services.co.uk/api/xero/receivables/followups/invoice-1',{method:'PUT',headers,body:JSON.stringify({version:0})}),env);
   assert.equal(missing.status,400);
 });
+
+test('shared receivables cache cannot be read or written without Accounts access', async () => {
+  const env={...settings,DB:testDb()};
+  const get=await worker.fetch(new Request('https://gmt-services.co.uk/api/xero/receivables/shared-cache'),env);
+  assert.equal(get.status,401);
+  const payloadOther=encode({aud:audience,tid:testTenant,iss:`https://login.microsoftonline.com/${testTenant}/v2.0`,exp:Math.floor(Date.now()/1000)+3600,oid:'ordinary-user',preferred_username:'staff@example.test'});
+  const sig=await crypto.subtle.sign('RSASSA-PKCS1-v1_5',keyPair.privateKey,new TextEncoder().encode(`${header}.${payloadOther}`));
+  const token=`${header}.${payloadOther}.${Buffer.from(sig).toString('base64url')}`;
+  const response=await worker.fetch(new Request('https://gmt-services.co.uk/api/xero/receivables/shared-cache',{method:'POST',headers:{Authorization:`Bearer ${token}`,'content-type':'application/json'},body:JSON.stringify({mode:'baseline',pages:[]})}),env);
+  assert.equal(response.status,403);
+});
