@@ -4,6 +4,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var owner = '', tenantId = '', rows = [], followups = {}, followupsLoaded = false, hasSnapshot = false, isPartial = false, editing = null, sharedSnapshot = null;
   var chartData = {}, selectedRange = null, dragSide = null;
+  var tableExpanded = {amount_due:true, amount_paid:true};
   var today = new Intl.DateTimeFormat('en-CA', {timeZone:'Europe/London',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
   function esc(value) { return String(value == null ? '' : value).replace(/[&<>"']/g, function (c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
   function money(value, currency) { try { return new Intl.NumberFormat('en-GB',{style:'currency',currency:currency}).format(value); } catch (_) { return esc(currency) + ' ' + Number(value).toFixed(2); } }
@@ -50,7 +51,7 @@
 
   function table(title, items, amount) {
     var total = items.reduce(function (sum,r) { return sum + Math.round(r[amount]*100); },0)/100;
-    return '<section class="receivable-table"><h2>' + esc(title) + ' · ' + money(total,$('currency').value) + '</h2><div class="table-scroll"><table class="portal-table"><thead><tr><th>Due date</th><th>Company</th><th>Invoice</th><th>Reference</th><th>Payment status</th><th>Amount</th><th>Notes / chasing history</th><th>Correspondence / follow-up</th><th>Follow-up status</th><th>Next-action date</th><th>Responsible owner</th><th>Promised-payment date</th><th>Actions</th></tr></thead><tbody>' + (items.length ? items.map(function (r) {
+    return '<section class="receivable-table"><div class="receivable-table-header"><h2>' + esc(title) + ' · ' + money(total,$('currency').value) + '</h2><button type="button" class="secondary" data-table-toggle="' + amount + '" aria-expanded="' + tableExpanded[amount] + '" aria-controls="table-' + amount + '">' + (tableExpanded[amount] ? 'Minimise' : 'Maximise') + '<span class="visually-hidden"> ' + esc(title) + '</span></button></div><div id="table-' + amount + '" class="table-scroll"' + (tableExpanded[amount] ? '' : ' hidden') + '><table class="portal-table"><thead><tr><th>Due date</th><th>Company</th><th>Invoice</th><th>Reference</th><th>Payment status</th><th>Amount</th><th>Notes / chasing history</th><th>Correspondence / follow-up</th><th>Follow-up status</th><th>Next-action date</th><th>Responsible owner</th><th>Promised-payment date</th><th>Actions</th></tr></thead><tbody>' + (items.length ? items.map(function (r) {
       var f = followups[r.invoice_id] || {};
       return '<tr><td>' + esc(String(r.due_date || '').slice(0,10) || 'Missing') + (r.amount_due > 0 && /^\d{4}-\d{2}-\d{2}$/.test(String(r.due_date || '').slice(0,10)) && String(r.due_date).slice(0,10) < today ? ' · overdue' : '') + '</td><td>' + esc(r.contact_name) + '</td><td>' + esc(r.invoice_number) + '</td><td>' + esc(r.reference) + '</td><td>' + esc(r.payment_status) + '</td><td>' + money(r[amount],r.currency) + '</td><td>' + esc(f.notes) + '</td><td>' + esc(f.correspondence) + '</td><td>' + esc(f.status) + '</td><td>' + esc(f.next_action_date) + '</td><td>' + esc(f.owner) + '</td><td>' + esc(f.promised_payment_date) + '</td><td><button type="button" class="secondary" data-edit="' + esc(r.invoice_id) + '"' + (followupsLoaded ? '' : ' disabled') + '>Edit follow-up</button></td></tr>';
     }).join('') : '<tr><td colspan="13">No matching invoices.</td></tr>') + '</tbody></table></div></section>';
@@ -168,6 +169,8 @@
   $('chart').addEventListener('pointerout', function (event) { if (!event.relatedTarget || !event.relatedTarget.closest('[data-month]')) $('chart-tooltip').hidden = true; });
   $('chart').addEventListener('focusout', function () { $('chart-tooltip').hidden = true; });
   $('results').addEventListener('click',function (e) {
+    var toggle = e.target.closest('[data-table-toggle]');
+    if (toggle) { var key = toggle.dataset.tableToggle; tableExpanded[key] = !tableExpanded[key]; toggle.setAttribute('aria-expanded', String(tableExpanded[key])); toggle.firstChild.nodeValue = tableExpanded[key] ? 'Minimise' : 'Maximise'; $('table-' + key).hidden = !tableExpanded[key]; return; }
     var button = e.target.closest('[data-edit]'); if (!button || !followupsLoaded) return;
     editing = button.dataset.edit; var item = rows.find(function (r) {return r.invoice_id === editing;}); var f = followups[editing] || {};
     $('followup-invoice').textContent = (item.invoice_number || editing) + ' · ' + (item.contact_name || '');
