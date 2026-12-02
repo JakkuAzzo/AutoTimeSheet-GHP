@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { readFileSync } from 'node:fs';
+import { saveFollowup, listFollowups } from '../cloudflare-worker/src/receivables-followup.js';
+const sqlite = new DatabaseSync(':memory:');
+sqlite.exec(readFileSync(new URL('../cloudflare-worker/migrations/0018_receivables_followup.sql',import.meta.url),'utf8'));
+const db = {prepare(sql){return {bind(...args){const stmt=sqlite.prepare(sql);return {async run(){const r=stmt.run(...args);return {meta:{changes:Number(r.changes)}}},async all(){return {results:stmt.all(...args)}},async first(){return stmt.get(...args)||null}}}}}};
+const first = await saveFollowup(db,'tenant-a','invoice-a',{version:0,notes:'Called',status:'Chasing',next_action_date:'2026-12-31'},'accounts@example.test');
+assert.equal(first.version,1);
+await assert.rejects(()=>saveFollowup(db,'tenant-a','invoice-a',{version:0,notes:'Overwrite'},'other@example.test'), e=>e.status===409);
+const second = await saveFollowup(db,'tenant-a','invoice-a',{...first,notes:'Called again'},'other@example.test');
+assert.equal(second.version,2);
+assert.equal((await listFollowups(db,'tenant-a'))[0].notes,'Called again');
+assert.deepEqual(await listFollowups(db,'tenant-b'),[]);
+await assert.rejects(()=>saveFollowup(db,'tenant-a','invoice-b',{version:0,next_action_date:'not a date'},'x'),e=>e.status===400);
+console.log('receivables follow-up persistence passed');

@@ -112,7 +112,7 @@ function testDb(rows = [connection]) {
           return {
             sql,
             values,
-            async all() { return { results: connections.map((row) => ({ ...row })) }; },
+            async all() { return { results: sql.includes('FROM receivables_followups') ? [] : connections.map((row) => ({ ...row })) }; },
             async first() {
               if (!sql.startsWith('SELECT * FROM xero_connections WHERE tenant_id')) return null;
               const row = connections.find((item) => item.tenant_id === values[0]);
@@ -289,4 +289,26 @@ test('metadata loads the saved tenant without refreshing Xero', async () => {
   assert.equal(body.connections[0].refresh_health, 'unverified');
   assert.equal(body.connections[0].tenant_id, 'xero-tenant-1');
   assert.equal(calls.some((call) => call.url === settings.XERO_TOKEN_URL), false);
+});
+
+test('receivables follow-ups require Accounts access', async () => {
+  const env = { ...settings, DB: testDb() };
+  const unauth = await worker.fetch(new Request('https://gmt-services.co.uk/api/xero/receivables/followups?tenantId=xero-tenant-1'), env);
+  assert.equal(unauth.status, 401);
+  const otherPayload = encode({aud:audience,tid:testTenant,iss:`https://login.microsoftonline.com/${testTenant}/v2.0`,exp:Math.floor(Date.now()/1000)+3600,oid:'staff-oid',preferred_username:'staff@example.test'});
+  const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5',keyPair.privateKey,new TextEncoder().encode(`${header}.${otherPayload}`));
+  const token = `${header}.${otherPayload}.${Buffer.from(sig).toString('base64url')}`;
+  const response = await worker.fetch(new Request('https://gmt-services.co.uk/api/xero/receivables/followups?tenantId=xero-tenant-1',{headers:{Authorization:`Bearer ${token}`}}),env);
+  assert.equal(response.status,403);
+});
+
+test('Accounts can read and save receivables follow-up with tenant binding', async () => {
+  const env = {...settings,DB:testDb()};
+  const headers = {Authorization:`Bearer ${bearer}`, 'content-type':'application/json'};
+  const read = await worker.fetch(new Request('https://gmt-services.co.uk/api/xero/receivables/followups?tenantId=xero-tenant-1',{headers}),env);
+  assert.equal(read.status,200); assert.equal((await read.json()).tenant_id,'xero-tenant-1');
+  const save = await worker.fetch(new Request('https://gmt-services.co.uk/api/xero/receivables/followups/invoice-1',{method:'PUT',headers,body:JSON.stringify({tenant_id:'xero-tenant-1',version:0,notes:'Called'})}),env);
+  assert.equal(save.status,200); assert.equal((await save.json()).followup.version,1);
+  const missing = await worker.fetch(new Request('https://gmt-services.co.uk/api/xero/receivables/followups/invoice-1',{method:'PUT',headers,body:JSON.stringify({version:0})}),env);
+  assert.equal(missing.status,400);
 });

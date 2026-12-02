@@ -1,3 +1,4 @@
+import { listFollowups, saveFollowup } from './receivables-followup.js';
 import payPeriods from '../../pay-periods.js';
 import { deduplicateProviderRecords, removeStaleAbsenceRows } from './provider-reconciliation.js';
 import { canonicalEstimateInput, createEstimateIndexStore, correlateEstimateRecords } from './estimate-index.js';
@@ -5474,6 +5475,20 @@ async function handle(request, env, ctx) {
   if (archiveDetailMatch && request.method === 'GET') { requireEstimateArchiveAccess(identity); return estimateArchiveDetailEndpoint(env, origin || '', decodeURIComponent(archiveDetailMatch[1])); }
 
   if (url.pathname === '/api/xero/connect' && request.method === 'POST') return startXeroConnection(request, env, identity, origin || '');
+  if (url.pathname === '/api/xero/receivables/followups' && request.method === 'GET') {
+    requireXeroAdmin(identity);
+    const connection = await selectXeroConnection(env, url.searchParams.get('tenantId') || '');
+    return json({ tenant_id: connection.tenant_id, followups: await listFollowups(env.DB, connection.tenant_id) }, 200, origin || '');
+  }
+  const followupMatch = url.pathname.match(/^\/api\/xero\/receivables\/followups\/([^/]+)$/);
+  if (followupMatch && request.method === 'PUT') {
+    requireXeroAdmin(identity);
+    const body = await readBoundedJson(request, 40000);
+    if (!body.tenant_id || typeof body.tenant_id !== 'string') throw Object.assign(new Error('Xero organisation is required'), { status: 400 });
+    const connection = await selectXeroConnection(env, body.tenant_id);
+    const result = await saveFollowup(env.DB, connection.tenant_id, decodeURIComponent(followupMatch[1]), body, identity.upn);
+    return json({ followup: result }, 200, origin || '');
+  }
   if (url.pathname === '/api/xero/status' && request.method === 'GET') return xeroStatus(env, identity, origin || '', fetch, url.searchParams.get('verify') !== '0');
   if (url.pathname === '/api/estimates/index' && ['GET', 'POST'].includes(request.method)) { requireEstimateArchiveAccess(identity); return request.method === 'GET' ? estimateIndexListEndpoint(request, env, identity, origin || '') : estimateIndexUpsertEndpoint(request, env, identity, origin || ''); }
   if (url.pathname === '/api/xero/setup-data' && request.method === 'GET') return xeroSetupDataEndpoint(request, env, identity, origin || '');
