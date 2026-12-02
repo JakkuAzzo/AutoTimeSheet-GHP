@@ -23,5 +23,23 @@
       return group;
     });
   }
-  return { groupInvoices: groupInvoices };
+  function filterInvoices(rows, filters) {
+    filters = filters || {};
+    return rows.filter(function (r) {
+      var month = String(r.due_date || '').slice(0, 7);
+      var query = String(filters.query || '').trim().toLowerCase();
+      return (!filters.company || r.contact_name === filters.company) && (!query || String(r.invoice_number || '').toLowerCase().includes(query)) && (!filters.from || month >= filters.from) && (!filters.to || month <= filters.to);
+    });
+  }
+  function monthlyTotals(rows, currency) {
+    var groups = {};
+    rows.forEach(function (r) {
+      var month = String(r.due_date || '').slice(0, 7);
+      if (!/^\d{4}-\d{2}$/.test(month) || r.currency !== currency) return;
+      var group = groups[month] || (groups[month] = {month:month, due:0, paid:0});
+      group.due += Math.round(r.amount_due * 100); group.paid += Math.round(r.amount_paid * 100);
+    });
+    return Object.values(groups).sort(function (a,b) { return a.month.localeCompare(b.month); }).map(function (g) { g.due /= 100; g.paid /= 100; return g; });
+  }
+  return { groupInvoices: groupInvoices, filterInvoices: filterInvoices, monthlyTotals: monthlyTotals };
 }));

@@ -494,6 +494,12 @@
     return request("/api/xero/invoices?live=1&limit=100&page=" + encodeURIComponent(page) + (tenantId ? "&tenantId=" + encodeURIComponent(tenantId) : ""), { method: "GET" });
   }
 
+  function receivablesFollowups(tenantId) {
+    return request('/api/xero/receivables/followups?tenantId=' + encodeURIComponent(tenantId), { method:'GET' });
+  }
+  function saveReceivablesFollowup(tenantId, invoiceId, data) {
+    return request('/api/xero/receivables/followups/' + encodeURIComponent(invoiceId), { method:'PUT', body:Object.assign({}, data, {tenant_id:tenantId}) });
+  }
   function xeroSetupData(tenantId) {
     var params = new URLSearchParams();
     if (tenantId) params.set("tenantId", tenantId);
@@ -613,6 +619,8 @@
     xeroStatus: xeroStatus,
     xeroInvoices: xeroInvoices,
     xeroReceivablesPage: xeroReceivablesPage,
+    receivablesFollowups: receivablesFollowups,
+    saveReceivablesFollowup: saveReceivablesFollowup,
     xeroSetupData: xeroSetupData,
     xeroRecords: xeroRecords,
     xeroInvoice: xeroInvoice,

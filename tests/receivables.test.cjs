@@ -17,3 +17,12 @@ assert.equal(grouped[2].totals.USD.due, 25);
 console.log('receivables calculations passed');
 assert.equal(groupInvoices([{type:'ACCREC',status:'VOIDED',due_date:'2026-12-01',amount_due:10,amount_paid:0,currency:'GBP'}], '2026-12-02').length, 0);
 assert.equal(groupInvoices([{type:'ACCREC',status:'AUTHORISED',due_date:'',amount_due:10,amount_paid:0,currency:'GBP'}], '2026-12-02')[0].key, 'undated');
+const {filterInvoices, monthlyTotals} = require('../tools/receivables-model.js');
+const invoiceRows = [
+ {invoice_id:'a',contact_name:'Acme',invoice_number:'A1',due_date:'2026-12-01',amount_due:60,amount_paid:40,currency:'GBP'},
+ {invoice_id:'b',contact_name:'Acme',invoice_number:'A2',due_date:'2026-12-30',amount_due:0,amount_paid:100,currency:'GBP'},
+ {invoice_id:'c',contact_name:'Other',invoice_number:'B1',due_date:'2027-01-05',amount_due:25,amount_paid:0,currency:'USD'}
+];
+assert.deepEqual(monthlyTotals(invoiceRows, 'GBP').map(x=>[x.month,x.due,x.paid]), [['2026-12',60,140]]);
+assert.deepEqual(filterInvoices(invoiceRows,{company:'Acme',query:'a1',from:'2026-12',to:'2026-12'}).map(x=>x.invoice_id), ['a']);
+assert.deepEqual(filterInvoices(invoiceRows,{from:'2027-01'}).map(x=>x.invoice_id), ['c']);
