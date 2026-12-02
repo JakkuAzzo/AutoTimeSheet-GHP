@@ -34,3 +34,7 @@ assert.equal(barPercent(25,100),25);
 assert.equal(barPercent(0,100),0);
 assert.equal(togglePeriod('2026-12','2026-12'),'');
 assert.equal(togglePeriod('2026-12','2027-01'),'2027-01');
+
+assert.deepEqual(require('../tools/receivables-model.js').resizePeriod({start:'2024-02',end:'2024-04'}, 'start', '2024-01'), {start:'2024-01',end:'2024-04'});
+assert.deepEqual(require('../tools/receivables-model.js').resizePeriod({start:'2024-02',end:'2024-04'}, 'end', '2024-03'), {start:'2024-02',end:'2024-03'});
+assert.deepEqual(require('../tools/receivables-model.js').resizePeriod({start:'2024-02',end:'2024-04'}, 'start', '2024-05'), {start:'2024-04',end:'2024-04'});
