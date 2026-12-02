@@ -1,4 +1,4 @@
-import { fiveYearCutoff, refreshFromXero, signPage, verifyPages, publishPointer, validateSnapshotRows } from './receivables-shared-cache.js';
+import { fiveYearCutoff, refreshFromXero, signPage, verifyPages, publishPointer, validateSnapshotRows, checkBaselineFromXero } from './receivables-shared-cache.js';
 import { listFollowups, saveFollowup } from './receivables-followup.js';
 import payPeriods from '../../pay-periods.js';
 import { deduplicateProviderRecords, removeStaleAbsenceRows } from './provider-reconciliation.js';
@@ -4716,6 +4716,24 @@ async function publishReceivablesSharedSnapshot(env, connection, snapshot, versi
   const nextVersion = await publishPointer(env.DB, connection.tenant_id, path, snapshot.refreshed_at, await sha256Base64Url(payload), version);
   return {version:nextVersion,snapshot};
 }
+async function readReceivablesXeroPage(settings, token, connection, cutoff, scope, page, ids) {
+  const pageSize = scope === 'ids' ? 100 : 500;
+  const params = new URLSearchParams({page:String(page),pageSize:String(pageSize),order:'InvoiceId ASC',summaryOnly:'true'});
+  if (scope === 'recent' || scope === 'older_open') {
+    const [year,month,day] = cutoff.split('-').map(Number), date = `DateTime(${year},${month},${day})`;
+    params.set('where', scope === 'recent' ? `Type=="ACCREC" && Date>=${date}` : `Type=="ACCREC" && Date<${date} && Status=="AUTHORISED"`);
+  } else if (scope === 'ids') {
+    if (!Array.isArray(ids) || !ids.length || ids.some(id=>!/^[0-9a-f-]{36}$/i.test(id))) throw new Error('Invalid historical invoice ID');
+    params.set('IDs',ids.join(','));
+  } else if (scope !== 'baseline') throw new Error('Invalid Xero refresh scope');
+  const response = await fetch(`${settings.apiUrl}/api.xro/2.0/Invoices?${params}`,{headers:xeroApiHeaders(token.accessToken,connection.tenant_id)});
+  let data; try { data = await response.json(); } catch (_) { throw new Error('Xero returned an invalid invoice page'); }
+  if (!response.ok || !Array.isArray(data?.Invoices)) throw new Error(xeroErrorMessage(data,`Xero invoice refresh failed (${response.status})`));
+  const paging = data.pagination || data.Pagination;
+  const actualPage = Number(paging?.page), actualSize = Number(paging?.pageSize), pageCount = Number(paging?.pageCount);
+  if (!Number.isInteger(actualPage) || actualPage !== page || !Number.isInteger(actualSize) || actualSize < 1 || actualSize > pageSize || !Number.isInteger(pageCount) || pageCount < 0 || (pageCount < page && data.Invoices.length > 0) || data.Invoices.length > actualSize || (pageCount > page && data.Invoices.length !== actualSize)) throw new Error('Xero invoice pagination metadata is missing or inconsistent');
+  return {invoices:data.Invoices.map(xeroInvoiceProjection),has_more:page < pageCount,page_count:pageCount};
+}
 async function sharedReceivablesEndpoint(request, env, identity, origin) {
   requireXeroAdmin(identity);
   const url = new URL(request.url);
@@ -4731,25 +4749,14 @@ async function sharedReceivablesEndpoint(request, env, identity, origin) {
     if (current.snapshot) throw Object.assign(new Error('A shared snapshot already exists; refresh it instead'),{status:409});
     const settings = xeroSettings(env), key = await receivablesProofKey(settings);
     const invoices = await verifyPages(key,body.pages,connection.tenant_id);
+    const token = await refreshXeroAccessToken(env,connection);
+    await checkBaselineFromXero(invoices, page => readReceivablesXeroPage(settings,token,connection,'','baseline',page));
     const timestamp = body.pages[0].captured_at;
     return json(await publishReceivablesSharedSnapshot(env,connection,{schema_version:1,complete:true,tenant_id:connection.tenant_id,tenant_name:connection.tenant_name,refreshed_at:timestamp,older_paid_as_of:timestamp,cutoff:fiveYearCutoff(timestamp),invoices},0),200,origin || '');
   }
   if (body.mode !== 'refresh' || !current.snapshot) throw Object.assign(new Error('A complete shared snapshot is required before refreshing'),{status:400});
   const settings = xeroSettings(env), token = await refreshXeroAccessToken(env,connection), timestamp = now(), cutoff = fiveYearCutoff(timestamp);
-  const [year,month,day] = cutoff.split('-').map(Number), datetime = `DateTime(${year},${month},${day})`;
-  const invoices = await refreshFromXero({baseline:current.snapshot.invoices,cutoff,fetchPage:async (scope,page,ids) => {
-    const params = new URLSearchParams({page:String(page),pageSize:'100',order:'InvoiceId ASC'});
-    if (scope === 'recent') params.set('where',`Type=="ACCREC" && Date>=${datetime}`);
-    else if (scope === 'older_open') params.set('where',`Type=="ACCREC" && Date<${datetime} && Status=="AUTHORISED"`);
-    else if (scope === 'ids') {
-      if (!Array.isArray(ids) || !ids.length || ids.some(id=>!/^[0-9a-f-]{36}$/i.test(id))) throw new Error('Invalid historical invoice ID');
-      params.set('IDs',ids.join(','));
-    } else throw new Error('Invalid Xero refresh scope');
-    const response = await fetch(`${settings.apiUrl}/api.xro/2.0/Invoices?${params}`,{headers:xeroApiHeaders(token.accessToken,connection.tenant_id)});
-    let data; try { data = await response.json(); } catch (_) { throw new Error('Xero returned an invalid invoice page'); }
-    if (!response.ok || !Array.isArray(data?.Invoices)) throw new Error(xeroErrorMessage(data,`Xero invoice refresh failed (${response.status})`));
-    return {invoices:data.Invoices.map(xeroInvoiceProjection),has_more:scope === 'ids' ? false : data.Invoices.length >= 100};
-  }});
+  const invoices = await refreshFromXero({baseline:current.snapshot.invoices,cutoff,fetchPage:(scope,page,ids) => readReceivablesXeroPage(settings,token,connection,cutoff,scope,page,ids)});
   const snapshot = {schema_version:1,complete:true,tenant_id:connection.tenant_id,tenant_name:connection.tenant_name,refreshed_at:timestamp,older_paid_as_of:current.snapshot.older_paid_as_of,cutoff,invoices};
   return json(await publishReceivablesSharedSnapshot(env,connection,snapshot,current.version),200,origin || '');
 }

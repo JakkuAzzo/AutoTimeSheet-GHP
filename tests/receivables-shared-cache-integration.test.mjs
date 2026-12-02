@@ -20,10 +20,10 @@ globalThis.fetch=async (input,init={})=>{
  if(u.startsWith('https://xero.test/api.xro/2.0/Invoices?')) {
    const params=new URL(u).searchParams, where=params.get('where')||'';
    if(failure && where.includes('Date<')) return new Response('temporary',{status:503});
-   if(scenario==='baseline') return Response.json({Invoices:[old,recent]});
-   if(params.has('IDs')) return Response.json({Invoices:[{...old,Status:'PAID',AmountDue:0,AmountPaid:100}]});
-   if(where.includes('Date<')) return Response.json({Invoices:[]});
-   return Response.json({Invoices:[{...recent,AmountDue:20,AmountPaid:80}]});
+   if(scenario==='baseline') return Response.json({Invoices:[old,recent],pagination:{page:1,pageSize:Number(params.get('pageSize')),pageCount:1,itemCount:2}});
+   if(params.has('IDs')) return Response.json({Invoices:[{...old,Status:'PAID',AmountDue:0,AmountPaid:100}],pagination:{page:1,pageSize:100,pageCount:1,itemCount:1}});
+   if(where.includes('Date<')) return Response.json({Invoices:[],pagination:{page:1,pageSize:500,pageCount:0,itemCount:0}});
+   return Response.json({Invoices:[{...recent,AmountDue:20,AmountPaid:80}],pagination:{page:1,pageSize:500,pageCount:1,itemCount:1}});
  }
  if(u.startsWith('https://graph.microsoft.com/')) {
    if(u.endsWith(':/content')) {if(init.method==='PUT'){if(failWrite) return new Response('',{status:503});files.set(u,init.body);return Response.json({id:'snapshot'});} return files.has(u)?new Response(files.get(u),{status:200}):new Response('',{status:404});}

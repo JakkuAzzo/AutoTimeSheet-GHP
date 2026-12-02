@@ -37,6 +37,26 @@ export function reconcileInvoices({baseline,recent,olderOpen,resolved,cutoff}) {
   for (const row of live.values()) { if (eligible(row)) result.set(row.invoice_id,row); else result.delete(row.invoice_id); }
   return [...result.values()].sort((a,b)=>a.invoice_id.localeCompare(b.invoice_id));
 }
+export function assertStableSnapshots(first,second) {
+  function canonical(rows) {
+    const seen = new Set();
+    return rows.map(row=>{ if (!row?.invoice_id || seen.has(row.invoice_id)) throw new Error('Duplicate or missing invoice ID'); seen.add(row.invoice_id); return row; }).sort((a,b)=>a.invoice_id.localeCompare(b.invoice_id));
+  }
+  if (JSON.stringify(canonical(first)) !== JSON.stringify(canonical(second))) throw new Error('Xero invoices changed during the consistency check; previous snapshot preserved');
+}
+export async function checkBaselineFromXero(expected,fetchPage,maxCalls=35) {
+  let page=1, all=[], result, count=null;
+  do {
+    if (page>maxCalls) throw new Error('Xero baseline needs more pages than the safe limit; snapshot was not saved');
+    result=await fetchPage(page++);
+    if (!result || !Array.isArray(result.invoices) || typeof result.has_more !== 'boolean') throw new Error('Invalid Xero consistency page');
+    if (Number.isInteger(result.page_count)) { if (count !== null && count !== result.page_count) throw new Error('Xero page count changed during consistency check'); count = result.page_count; }
+    all.push(...result.invoices);
+  } while (result.has_more);
+  const seen = new Set();
+  for (const row of all) { if (!row?.invoice_id || seen.has(row.invoice_id)) throw new Error('Duplicate or missing invoice ID'); seen.add(row.invoice_id); }
+  assertStableSnapshots(expected,all.filter(eligible));
+}
 export async function refreshFromXero({baseline,cutoff,fetchPage,maxCalls=35}) {
   let calls = 0;
   async function get(scope,page,ids) {
@@ -46,12 +66,16 @@ export async function refreshFromXero({baseline,cutoff,fetchPage,maxCalls=35}) {
     return result;
   }
   async function walk(scope) {
-    let page=1, batch, all=[];
-    do { batch=await get(scope,page++); all.push(...batch.invoices); } while(batch.has_more);
+    let page=1, batch, all=[], count=null;
+    do { batch=await get(scope,page++); if (Number.isInteger(batch.page_count)) { if (count !== null && count !== batch.page_count) throw new Error('Xero page count changed during refresh'); count = batch.page_count; } all.push(...batch.invoices); } while(batch.has_more);
     return all;
   }
   const recent = await walk('recent');
   const olderOpen = await walk('older_open');
+  const recentCheck = await walk('recent');
+  const olderOpenCheck = await walk('older_open');
+  assertStableSnapshots(recent,recentCheck);
+  assertStableSnapshots(olderOpen,olderOpenCheck);
   if (recent.some(r=>r.type !== 'ACCREC' || dateOf(r) < cutoff)) throw new Error('Xero returned an invoice outside the recent refresh range');
   if (olderOpen.some(r=>r.type !== 'ACCREC' || dateOf(r) >= cutoff || r.status !== 'AUTHORISED')) throw new Error('Xero returned an invoice outside the older outstanding range');
   const missing = missingInvoiceIds(baseline,recent,olderOpen,cutoff);
