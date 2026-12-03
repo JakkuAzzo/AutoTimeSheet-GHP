@@ -59,6 +59,12 @@
     var stage=days<30 ? 0 : days<37 ? 1 : days<45 ? 2 : days<52 ? 3 : days<61 ? 4 : days<68 ? 5 : days<75 ? 6 : 7;
     return {days:days,stage:stage};
   }
+  function dateCountdown(dueDate, today) {
+    var due=String(dueDate || '').slice(0,10), date=new Date(due+'T00:00:00Z'), now=new Date(today+'T00:00:00Z');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(due) || !Number.isFinite(date.getTime()) || date.toISOString().slice(0,10)!==due || !Number.isFinite(now.getTime())) return null;
+    var days=Math.floor((date.getTime()-now.getTime())/86400000);
+    return {dueIn:days,stageIn:Math.max(0,days+30)};
+  }
   function splitOutstanding(rows, today) {
     var groups = {outstanding:[], notYetDue:[], undated:[]};
     rows.forEach(function (r) {
@@ -66,7 +72,7 @@
       var date = String(r.due_date || '').slice(0,10);
       var parsed = new Date(date + 'T00:00:00Z');
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0,10) !== date) groups.undated.push(r);
-      else if (date <= today) groups.outstanding.push(r);
+      else if (dateCountdown(date,today).stageIn === 0) groups.outstanding.push(r);
       else groups.notYetDue.push(r);
     });
     return groups;
@@ -82,5 +88,5 @@
     var next = months.findIndex(function (m) { return m > month; });
     return (next < 0 ? months.length : next) / months.length;
   }
-  return { collectionsStage:collectionsStage, followupChoice:followupChoice, splitOutstanding:splitOutstanding, dueCutoffPosition:dueCutoffPosition, resizePeriod:resizePeriod, groupInvoices: groupInvoices, filterInvoices: filterInvoices, monthlyTotals: monthlyTotals, axisScale:axisScale, barPercent:barPercent, togglePeriod:togglePeriod };
+  return { dateCountdown:dateCountdown, collectionsStage:collectionsStage, followupChoice:followupChoice, splitOutstanding:splitOutstanding, dueCutoffPosition:dueCutoffPosition, resizePeriod:resizePeriod, groupInvoices: groupInvoices, filterInvoices: filterInvoices, monthlyTotals: monthlyTotals, axisScale:axisScale, barPercent:barPercent, togglePeriod:togglePeriod };
 }));

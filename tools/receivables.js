@@ -6,6 +6,7 @@
   var chartData = {}, selectedRange = null, dragSide = null;
   var tableExpanded = {outstanding:true, notYetDue:true, undated:true, paid:true};
   var stageFilter = new Set();
+  var tableWindowSizes = {outstanding:5,notYetDue:5,undated:5,paid:5}, tablePositions = {};
   var stageLabels = ['Not yet at stage 1','First Reminder','Second Reminder','Urgent Reminder','Fourth Stage Escalation','Post-Call Confirmation','Final Demand','Debt Recovery Notice'];
   var stageRanges = ['0–29 days','30–36 days','37–44 days','45–51 days','52–60 days','61–67 days','68–74 days','75+ days'];
   var cellRecords = [], cellRecordsLoaded = false, cellEditing = null, cellViewing = null;
@@ -76,18 +77,20 @@
     return '<td><fieldset class="followup-status-options" aria-label="Follow-up status for invoice ' + esc(invoice) + '">' + controls + '</fieldset>' + previous + history + '</td>';
   }
   function stageFilters() {
-    var choices = stageLabels.map(function (label,index) { return '<label><input type="checkbox" data-stage-filter="' + index + '"' + (stageFilter.has(index) ? ' checked' : '') + '> <span class="stage-filter-label"><span class="stage-key stage-' + index + '" aria-hidden="true"></span>' + (index ? 'Stage ' + index + ': ' : '') + esc(label) + ' <small>(' + stageRanges[index] + ')</small></span></label>'; }).join('');
+    var choices = stageLabels.map(function (label,index) { if (index === 0) return ''; return '<label><input type="checkbox" data-stage-filter="' + index + '"' + (stageFilter.has(index) ? ' checked' : '') + '> <span class="stage-filter-label"><span class="stage-key stage-' + index + '" aria-hidden="true"></span>' + (index ? 'Stage ' + index + ': ' : '') + esc(label) + ' <small>(' + stageRanges[index] + ')</small></span></label>'; }).join('');
     return '<aside class="stage-filters" aria-label="Filter outstanding by collections stage"><fieldset><legend>Filter by stage</legend><p class="stage-filter-note">Stages are based on days overdue; they do not confirm that an action was taken.</p>' + choices + '</fieldset><button type="button" class="secondary" data-clear-stages' + (stageFilter.size ? '' : ' disabled') + '>Clear stage filter</button></aside>';
   }
   function table(title, items, amount, key) {
     var total = items.reduce(function (sum,r) { return sum + Math.round(r[amount]*100); },0)/100;
-    var isOutstanding = key === 'outstanding';
-    return '<section class="receivable-table"><div class="receivable-table-header"><h2>' + esc(title) + ' · ' + money(total,$('currency').value) + '</h2><button type="button" class="secondary" data-table-toggle="' + key + '" aria-expanded="' + tableExpanded[key] + '" aria-controls="table-' + key + '">' + (tableExpanded[key] ? 'Minimise' : 'Maximise') + '<span class="visually-hidden"> ' + esc(title) + '</span></button></div><p class="receivable-scroll-hint">Scroll the table sideways to see all columns.</p><div id="table-' + key + '" class="receivable-table-content"' + (tableExpanded[key] ? '' : ' hidden') + '><div class="table-scroll" tabindex="0" aria-label="Scroll ' + esc(title) + ' table horizontally"><table class="portal-table receivable-grid" data-table-kind="' + key + '"><thead><tr><th>Due date</th>' + (isOutstanding ? '<th>Days overdue</th><th>Debtor action stage</th>' : '') + '<th>Company</th><th>Invoice</th><th>Reference</th><th>Payment status</th><th>Amount</th><th>Notes / chasing history</th><th>Correspondence / follow-up</th><th>Follow-up status</th><th>Next-action date</th><th>Responsible owner</th><th>Promised-payment date</th><th>Actions</th></tr></thead><tbody>' + (items.length ? items.map(function (r) {
+    var isOutstanding = key === 'outstanding', isUpcoming = key === 'notYetDue';
+    return '<section class="receivable-table"><div class="receivable-table-header"><h2>' + esc(title) + ' · ' + money(total,$('currency').value) + '</h2><button type="button" class="secondary" data-table-toggle="' + key + '" aria-expanded="' + tableExpanded[key] + '" aria-controls="table-' + key + '">' + (tableExpanded[key] ? 'Minimise' : 'Maximise') + '<span class="visually-hidden"> ' + esc(title) + '</span></button></div>' + (isUpcoming ? '<p class="receivable-stage-explanation">Includes invoices not yet due and invoices less than 30 days overdue (before stage 1).</p>' : '') + '<p class="receivable-scroll-hint">Scroll within the table to see more rows and columns.</p><div id="table-' + key + '" class="receivable-table-content"' + (tableExpanded[key] ? '' : ' hidden') + '><div class="receivable-table-area"><div class="table-scroll" data-table-window="' + key + '" tabindex="0" aria-label="Scroll ' + esc(title) + ' table vertically and horizontally"><table class="portal-table receivable-grid" data-table-kind="' + key + '"><thead><tr><th>Due date</th>' + (isOutstanding ? '<th>Days overdue</th><th>Debtor action stage</th>' : isUpcoming ? '<th>Days till overdue</th>' : '') + '<th>Company</th><th>Invoice</th><th>Reference</th><th>Payment status</th><th>Amount</th><th>Notes / chasing history</th><th>Correspondence / follow-up</th><th>Follow-up status</th><th>Next-action date</th><th>Responsible owner</th><th>Promised-payment date</th><th>Actions</th></tr></thead><tbody>' + (items.length ? items.map(function (r) {
       var f = followups[r.invoice_id] || {};
       var stage = isOutstanding ? model.collectionsStage(r.due_date,today) : null;
+      var countdown = isUpcoming ? model.dateCountdown(r.due_date,today) : null;
       var stageCell = stage ? '<td>' + (stage.days === 0 ? 'Due today · 0 days' : stage.days + (stage.days === 1 ? ' day overdue' : ' days overdue')) + '</td><td><span class="stage-badge stage-' + stage.stage + '">' + (stage.stage ? 'Stage ' + stage.stage + ' · ' : '') + esc(stageLabels[stage.stage]) + '</span></td>' : '';
-      return '<tr' + (stage ? ' class="collections-stage-' + stage.stage + '"' : '') + '><td>' + esc(String(r.due_date || '').slice(0,10) || 'Missing') + (r.amount_due > 0 && /^\d{4}-\d{2}-\d{2}$/.test(String(r.due_date || '').slice(0,10)) && String(r.due_date).slice(0,10) < today ? ' · overdue' : '') + '</td>' + stageCell + '<td>' + esc(r.contact_name) + '</td><td>' + esc(r.invoice_number) + '</td><td>' + esc(r.reference) + '</td><td>' + esc(r.payment_status) + '</td><td>' + money(r[amount],r.currency) + '</td>' + cell(r.invoice_id,'notes',f.notes) + cell(r.invoice_id,'correspondence',f.correspondence) + statusCell(r.invoice_id,f.status,key) + cell(r.invoice_id,'next_action_date',f.next_action_date) + cell(r.invoice_id,'owner',f.owner) + cell(r.invoice_id,'promised_payment_date',f.promised_payment_date) + '<td><button type="button" class="secondary" data-edit="' + esc(r.invoice_id) + '"' + (followupsLoaded ? '' : ' disabled') + '>Edit follow-up</button></td></tr>';
-    }).join('') : '<tr><td colspan="' + (isOutstanding ? '15' : '13') + '">No matching invoices.</td></tr>') + '</tbody></table></div>' + (isOutstanding ? stageFilters() : '') + '</div></section>';
+      var countdownCell = countdown ? '<td>' + (countdown.dueIn > 0 ? 'Due in ' + countdown.dueIn + (countdown.dueIn === 1 ? ' day' : ' days') : countdown.dueIn === 0 ? 'Due today' : Math.abs(countdown.dueIn) + (countdown.dueIn === -1 ? ' day overdue' : ' days overdue')) + '<small class="stage-countdown">' + countdown.stageIn + (countdown.stageIn === 1 ? ' day' : ' days') + ' to stage 1</small></td>' : '';
+      return '<tr' + (stage ? ' class="collections-stage-' + stage.stage + '"' : '') + '><td>' + esc(String(r.due_date || '').slice(0,10) || 'Missing') + (r.amount_due > 0 && /^\d{4}-\d{2}-\d{2}$/.test(String(r.due_date || '').slice(0,10)) && String(r.due_date).slice(0,10) < today ? ' · overdue' : '') + '</td>' + stageCell + countdownCell + '<td>' + esc(r.contact_name) + '</td><td>' + esc(r.invoice_number) + '</td><td>' + esc(r.reference) + '</td><td>' + esc(r.payment_status) + '</td><td>' + money(r[amount],r.currency) + '</td>' + cell(r.invoice_id,'notes',f.notes) + cell(r.invoice_id,'correspondence',f.correspondence) + statusCell(r.invoice_id,f.status,key) + cell(r.invoice_id,'next_action_date',f.next_action_date) + cell(r.invoice_id,'owner',f.owner) + cell(r.invoice_id,'promised_payment_date',f.promised_payment_date) + '<td><button type="button" class="secondary" data-edit="' + esc(r.invoice_id) + '"' + (followupsLoaded ? '' : ' disabled') + '>Edit follow-up</button></td></tr>';
+    }).join('') : '<tr><td colspan="' + (isOutstanding ? '15' : isUpcoming ? '14' : '13') + '">No matching invoices.</td></tr>') + '</tbody></table></div><div class="table-window-footer"><label>Rows visible <select data-window-size="' + key + '" aria-label="Rows visible in ' + esc(title) + '">' + [5,10,20,50].map(function(n) {return '<option value="' + n + '"' + (tableWindowSizes[key] === n ? ' selected' : '') + '>' + n + '</option>';}).join('') + '</select></label><span>' + items.length + (items.length === 1 ? ' invoice' : ' invoices') + '</span></div></div>' + (isOutstanding ? stageFilters() : '') + '</div></section>';
   }
   function render() {
     if (!hasSnapshot) return;
@@ -101,7 +104,19 @@
     var selected = filtered.filter(function (r) { var month = String(r.due_date || '').slice(0,7); return !selectedRange || (month >= selectedRange.start && month <= selectedRange.end); });
     var dueGroups = model.splitOutstanding(selected,today), incomplete = isPartial ? ' (incomplete)' : '';
     var outstanding = dueGroups.outstanding.filter(function (r) { var stage=model.collectionsStage(r.due_date,today); return !stageFilter.size || (stage && stageFilter.has(stage.stage)); });
+    $('results').querySelectorAll('[data-table-window]').forEach(function (box) { tablePositions[box.dataset.tableWindow] = {top:box.scrollTop,left:box.scrollLeft}; });
     $('results').innerHTML = table('Amount outstanding' + incomplete + (stageFilter.size ? ' · filtered' : ''),outstanding,'amount_due','outstanding') + table('Not yet due' + incomplete,dueGroups.notYetDue,'amount_due','notYetDue') + (dueGroups.undated.length ? table('Due date missing or invalid' + incomplete,dueGroups.undated,'amount_due','undated') : '') + table('Amount paid' + incomplete,selected.filter(function (r) {return r.amount_paid > 0;}),'amount_paid','paid');
+    requestAnimationFrame(sizeTableWindows);
+  }
+  function sizeTableWindows() {
+    $('results').querySelectorAll('[data-table-window]').forEach(function (box) {
+      var table=box.querySelector('table'), rows=table && table.tBodies[0] ? Array.from(table.tBodies[0].rows) : [];
+      if (!table || !table.tHead || !box.getClientRects().length) return;
+      var count=tableWindowSizes[box.dataset.tableWindow] || 5;
+      var height=table.tHead.getBoundingClientRect().height + rows.slice(0,count).reduce(function (n,row) {return n+row.getBoundingClientRect().height;},0) + Math.max(2, box.offsetHeight-box.clientHeight);
+      box.style.maxHeight=Math.ceil(height)+'px';
+      var position=tablePositions[box.dataset.tableWindow]; if (position) { box.scrollTop=position.top; box.scrollLeft=position.left; }
+    });
   }
   async function loadFollowups() {
     followupsLoaded = false; followups = {}; cellRecordsLoaded = false; cellRecords = []; $('followup-status').textContent = 'Loading shared follow-up notes…'; render();
@@ -204,6 +219,8 @@
   $('chart').addEventListener('focusin', showTooltip);
   $('chart').addEventListener('pointerout', function (event) { if (!event.relatedTarget || !event.relatedTarget.closest('[data-month]')) $('chart-tooltip').hidden = true; });
   $('chart').addEventListener('focusout', function () { $('chart-tooltip').hidden = true; });
+  $('results').addEventListener('scroll',function (e) { var box=e.target.closest('[data-table-window]'); if (box) tablePositions[box.dataset.tableWindow]={top:box.scrollTop,left:box.scrollLeft}; },true);
+  $('results').addEventListener('change',function (e) { var select=e.target.closest('[data-window-size]'); if (!select) return; tableWindowSizes[select.dataset.windowSize]=Number(select.value); sizeTableWindows(); });
   $('results').addEventListener('change',function (e) { var filter=e.target.closest('[data-stage-filter]'); if (!filter) return; var stage=Number(filter.dataset.stageFilter); if (filter.checked) stageFilter.add(stage); else stageFilter.delete(stage); render(); var restored=$('results').querySelector('[data-stage-filter="' + stage + '"]'); if (restored) restored.focus(); });
   $('results').addEventListener('change',async function (e) {
     var input=e.target.closest('[data-followup-status]'); if (!input || !followupsLoaded) return;
@@ -222,7 +239,7 @@
     var entry=e.target.closest('[data-cell-entry]'); if (entry) { showCellDetail(entry.dataset.cellEntry); return; }
     var add = e.target.closest('[data-cell-invoice]'); if (add && cellRecordsLoaded) { cellEditing = {invoice:add.dataset.cellInvoice,field:add.dataset.cellField,id:crypto.randomUUID()}; $('cell-form').reset(); $('cell-status').textContent=''; $('cell-title').textContent='Add ' + cellLabels[cellEditing.field]; var invoice=rows.find(function(r) { return r.invoice_id===cellEditing.invoice; }); $('cell-invoice').textContent=(invoice && invoice.invoice_number || cellEditing.invoice) + ' · ' + (invoice && invoice.contact_name || ''); $('cell-dialog').showModal(); return; }
     var toggle = e.target.closest('[data-table-toggle]');
-    if (toggle) { var key = toggle.dataset.tableToggle; tableExpanded[key] = !tableExpanded[key]; toggle.setAttribute('aria-expanded', String(tableExpanded[key])); toggle.firstChild.nodeValue = tableExpanded[key] ? 'Minimise' : 'Maximise'; $('table-' + key).hidden = !tableExpanded[key]; return; }
+    if (toggle) { var key = toggle.dataset.tableToggle; tableExpanded[key] = !tableExpanded[key]; toggle.setAttribute('aria-expanded', String(tableExpanded[key])); toggle.firstChild.nodeValue = tableExpanded[key] ? 'Minimise' : 'Maximise'; $('table-' + key).hidden = !tableExpanded[key]; if (tableExpanded[key]) requestAnimationFrame(sizeTableWindows); return; }
     var button = e.target.closest('[data-edit]'); if (!button || !followupsLoaded) return;
     editing = button.dataset.edit; var item = rows.find(function (r) {return r.invoice_id === editing;}); var f = followups[editing] || {};
     $('followup-invoice').textContent = (item.invoice_number || editing) + ' · ' + (item.contact_name || '');
