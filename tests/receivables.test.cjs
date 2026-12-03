@@ -38,3 +38,12 @@ assert.equal(togglePeriod('2026-12','2027-01'),'2027-01');
 assert.deepEqual(require('../tools/receivables-model.js').resizePeriod({start:'2024-02',end:'2024-04'}, 'start', '2024-01'), {start:'2024-01',end:'2024-04'});
 assert.deepEqual(require('../tools/receivables-model.js').resizePeriod({start:'2024-02',end:'2024-04'}, 'end', '2024-03'), {start:'2024-02',end:'2024-03'});
 assert.deepEqual(require('../tools/receivables-model.js').resizePeriod({start:'2024-02',end:'2024-04'}, 'start', '2024-05'), {start:'2024-04',end:'2024-04'});
+
+const cutoff = require('../tools/receivables-model.js').dueCutoffPosition;
+assert.equal(cutoff(['2026-11','2026-12','2027-01'],'2026-12-01'), 1/3);
+assert.equal(cutoff(['2026-11','2026-12','2027-01'],'2026-12-16'), (1+15/31)/3);
+assert.equal(cutoff(['2026-11','2027-01'],'2026-12-16'), .5);
+assert.equal(cutoff(['2027-01','2027-02'],'2026-12-16'), 0);
+assert.equal(cutoff(['2025-01','2025-02'],'2026-12-16'), 1);
+assert.equal(cutoff([],'2026-12-16'), null);
+assert.equal(cutoff(['2024-02'],'2024-02-29'),28/29);

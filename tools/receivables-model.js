@@ -51,5 +51,16 @@
   function barPercent(value, max) { return max > 0 ? Math.max(0, Math.min(100, Number(value) / max * 100)) : 0; }
   function togglePeriod(current, selected) { return current === selected ? '' : selected; }
   function resizePeriod(range, side, month) { return side === 'start' ? {start:month > range.end ? range.end : month,end:range.end} : {start:range.start,end:month < range.start ? range.start : month}; }
-  return { resizePeriod:resizePeriod, groupInvoices: groupInvoices, filterInvoices: filterInvoices, monthlyTotals: monthlyTotals, axisScale:axisScale, barPercent:barPercent, togglePeriod:togglePeriod };
+  function dueCutoffPosition(months, today) {
+    if (!months.length) return null;
+    var month = today.slice(0,7), index = months.indexOf(month);
+    if (index >= 0) {
+      var year = Number(month.slice(0,4)), monthNumber = Number(month.slice(5,7));
+      var days = new Date(Date.UTC(year,monthNumber,0)).getUTCDate();
+      return (index + (Number(today.slice(8,10)) - 1) / days) / months.length;
+    }
+    var next = months.findIndex(function (m) { return m > month; });
+    return (next < 0 ? months.length : next) / months.length;
+  }
+  return { dueCutoffPosition:dueCutoffPosition, resizePeriod:resizePeriod, groupInvoices: groupInvoices, filterInvoices: filterInvoices, monthlyTotals: monthlyTotals, axisScale:axisScale, barPercent:barPercent, togglePeriod:togglePeriod };
 }));
