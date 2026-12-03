@@ -2,7 +2,7 @@ const CARD_TYPES = new Set(['EC', 'MTA']);
 const REVIEW_STATES = new Set(['ready', 'needs-review', 'confirmed']);
 const CONFIRMED_FIELDS = new Map([
   ['cardNumber', 240], ['date', 80], ['customer', 1000], ['orderNumber', 500],
-  ['site', 2000], ['engineer', 500], ['report', 6000], ['amount', 240]
+  ['site', 2000], ['engineer', 500], ['report', 6000], ['amount', 240], ['invoiceNumber', 255]
 ]);
 
 function fail(message, status = 400) {
@@ -129,6 +129,7 @@ export async function normalizeJobCardEntry(input) {
   const candidates = {};
   for (const field of CONFIRMED_FIELDS.keys()) {
     const value = rawCandidates[field];
+    if (field === 'invoiceNumber' && value == null) continue;
     if (value != null && typeof value !== 'string') fail(`job-card candidate ${field} is invalid`);
     candidates[field] = clean(value, CONFIRMED_FIELDS.get(field));
   }
@@ -345,6 +346,7 @@ export async function reviewJobCardArchive(env, recordId, input, actor) {
   recordPayload.company = confirmed.customer || '';
   recordPayload.date = confirmed.date || '';
   recordPayload.reviewState = requestedState;
+  recordPayload.invoiceNumber = confirmed.invoiceNumber || '';
   await env.DB.batch([
     env.DB.prepare(`UPDATE job_card_archive SET confirmed_json=?, review_state=?, review_note=?,
       reviewed_by_oid=?, reviewed_by_upn=?, reviewed_at=?, updated_at=? WHERE record_id=?`)

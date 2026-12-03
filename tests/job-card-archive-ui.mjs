@@ -22,6 +22,8 @@ const archiveId = `jobcard-${'a'.repeat(64)}-0001`;
 const secondArchiveId = `jobcard-${'b'.repeat(64)}-0001`;
 const queries = [];
 const reviews = [];
+const invoiceLinks = [];
+let invoiceMatch = true;
 const uploads = [];
 const batchStarts = [];
 const sessions = new Map();
@@ -134,7 +136,7 @@ const server = createServer(async (request, response) => {
     }
 
     if (pathname === '/api/history' && request.method === 'GET') {
-      json(response, { records: [{ source_record_id: archiveId, action: 'archive_import', status: 'Archived' }, { source_record_id: 'submitted-1', job_ref: 'GMT-123', client: 'Example customer', action: 'new', status: 'Received' }], meta: { is_admin: activeRole === 'accounts', is_job_card_admin: activeRole === 'accounts' } });
+      json(response, { records: [{ source_record_id: archiveId, action: 'archive_import', status: 'Archived' }, { source_record_id: 'submitted-1', job_ref: 'GMT-123', client: 'Example customer', action: 'new', status: 'Received' }], meta: { is_admin: activeRole === 'accounts', is_xero_admin: activeRole === 'accounts', is_job_card_admin: activeRole === 'accounts' } });
       return;
     }
     if (pathname === '/api/xero/status' && request.method === 'GET') {
@@ -167,6 +169,11 @@ const server = createServer(async (request, response) => {
     if (pathname === `/api/job-cards/archive/${archiveId}/content` || pathname === `/api/job-cards/archive/${secondArchiveId}/content`) {
       response.writeHead(200, { 'content-type': 'application/pdf', 'cache-control': 'no-store' });
       response.end(onePagePdf());
+      return;
+    }
+    if (pathname === `/api/job-cards/archive/${archiveId}/invoice-link` && request.method === 'POST') {
+      invoiceLinks.push(await readJson(request));
+      json(response, invoiceMatch ? { linked: true, invoice_number: invoiceLinks.at(-1).invoiceNumber } : { linked: false, reason: 'not-found' });
       return;
     }
     if ((pathname === `/api/records/job-cards/${archiveId}/invoices`) || (pathname === `/api/records/job-cards/${secondArchiveId}/invoices`)) {
@@ -362,6 +369,16 @@ try {
   await page.locator('#job-card-archive-query').fill('EC09200');
   await page.locator('#job-card-archive-search button[type="submit"]').click();
   await page.waitForFunction(() => document.querySelector('#job-card-archive-review-form') !== null);
+  await page.locator('#job-card-archive-review-form [name="invoiceNumber"]').fill('INV-583');
+  await page.locator('#job-card-archive-review-form [data-job-card-invoice-link]').click();
+  await page.getByText('Card details saved and invoice linked.').waitFor({ state: 'visible' });
+  assert.equal(invoiceLinks.at(-1).invoiceNumber, 'INV-583', 'Accounts can save and link an invoice');
+  invoiceMatch = false;
+  await page.locator('#job-card-archive-review-form [name=invoiceNumber]').fill('INV-LATER');
+  await page.locator('#job-card-archive-review-form [data-job-card-invoice-link]').click();
+  await page.getByText('Card details saved. No matching invoice was found; try linking again later.').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#job-card-archive-review-form [name=invoiceNumber]').inputValue(), 'INV-LATER', 'unmatched invoice number stays saved');
+  invoiceMatch = true;
   await page.locator('#job-card-archive-review-form [name="cardNumber"]').fill('EC09200');
   await page.locator('#job-card-archive-review-form [name="state"]').selectOption('confirmed');
   await page.locator('#job-card-archive-review-form button[type="submit"]').click();
@@ -377,12 +394,16 @@ try {
   await page.waitForFunction(() => document.querySelectorAll('.job-card-archive-result').length === 1, null, { timeout: 10000 });
   await page.waitForFunction(() => document.querySelector('#job-card-archive-preview')?.src.startsWith('blob:'), null, { timeout: 5000 });
   assert.equal(await page.locator('#job-card-archive-review-form').count(), 1, 'employees can enter missing fields');
+  assert.equal(await page.locator('#job-card-archive-review-form [data-job-card-invoice-link]').count(), 0, 'staff cannot link invoices');
   await page.locator('#job-card-archive-review-form [name=amount]').fill('125.50');
+  await page.locator('#job-card-archive-review-form [name=invoiceNumber]').fill('INV-582');
   await page.locator('#job-card-archive-review-form button[type=submit]').click();
   await page.getByText('Card details saved.').waitFor({ state: 'visible' });
   assert.equal(reviews.at(-1).body.confirmedFields.amount, '125.50', 'staff input is submitted');
+  assert.equal(reviews.at(-1).body.confirmedFields.invoiceNumber, 'INV-582', 'staff can save invoice number while reviewing the card');
   await page.reload({ waitUntil: 'load' });
   await page.waitForFunction(() => document.querySelector('#job-card-archive-review-form [name=amount]')?.value === '125.50');
+  assert.equal(await page.locator('#job-card-archive-review-form [name=invoiceNumber]').inputValue(), 'INV-582', 'invoice number remains after reload');
   await page.locator('#job-card-archive-review-form [name=customer]').fill('');
   await page.locator('#job-card-archive-review-form button[type=submit]').click();
   await page.getByText('Card details saved.').waitFor({ state: 'visible' });

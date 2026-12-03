@@ -398,7 +398,7 @@
   function archiveFieldLabel(field) {
     return ({
       cardNumber: 'Job card number', date: 'Date', customer: 'Customer', orderNumber: 'Order / PO',
-      site: 'Site', engineer: 'Engineer', report: 'Work description', amount: 'Amount'
+      site: 'Site', engineer: 'Engineer', report: 'Work description', amount: 'Amount', invoiceNumber: 'Invoice number'
     })[field] || field;
   }
 
@@ -443,9 +443,10 @@
     if (!detail) return;
     const candidates = record.candidates || {};
     const confirmed = record.confirmed_fields || {};
-    const fields = ['cardNumber', 'date', 'customer', 'orderNumber', 'site', 'engineer', 'report', 'amount'];
+    const fields = ['cardNumber', 'date', 'customer', 'orderNumber', 'site', 'engineer', 'report', 'amount', 'invoiceNumber'];
     const values = fields.map((field) => `<div><dt>${safe(archiveFieldLabel(field))}</dt><dd>${safe(archiveValue(confirmed, candidates, field) || 'Not captured')}</dd></div>`).join('');
     const isConfirmed = record.review_state === 'confirmed';
+    const canLinkInvoice = Boolean(jobHistoryMeta.is_admin || jobHistoryMeta.is_xero_admin);
     const reviewForm = `<form class="job-card-archive-review-form" id="job-card-archive-review-form" data-job-card-review="${safe(record.record_id)}">
       <div class="job-card-entry-heading"><h4>Enter or correct card details</h4><p class="small-text">Use the scan to fill in missing details or correct OCR suggestions. Save as needing review until the card has been checked.</p></div>
       <label>Job card number<input name="cardNumber" value="${safe(archiveValue(confirmed, candidates, 'cardNumber') || '')}" maxlength="240"></label>
@@ -456,9 +457,10 @@
       <label>Engineer<input name="engineer" value="${safe(archiveValue(confirmed, candidates, 'engineer') || '')}" maxlength="500"></label>
       <label data-wide>Work description<textarea name="report" maxlength="6000">${safe(archiveValue(confirmed, candidates, 'report') || '')}</textarea></label>
       <label>Amount<input name="amount" value="${safe(archiveValue(confirmed, candidates, 'amount') || '')}" maxlength="240"></label>
+      <label>Invoice number<input name="invoiceNumber" value="${safe(archiveValue(confirmed, candidates, 'invoiceNumber') || '')}" maxlength="255" placeholder="Enter when known"></label>
       <label>Review status<select name="state"><option value="confirmed" ${isConfirmed ? 'selected' : ''}>Confirmed</option><option value="needs-review" ${isConfirmed ? '' : 'selected'}>Needs more review</option></select></label>
       <label data-wide>Review note<textarea name="note" maxlength="2000">${safe(record.review_note || '')}</textarea></label>
-      <div class="job-card-archive-review-actions"><button type="submit">Save card details</button><span class="small-text" data-job-card-review-status role="status"></span></div>
+      <div class="job-card-archive-review-actions"><button type="submit">Save card details</button>${canLinkInvoice ? '<button type="button" class="secondary" data-job-card-invoice-link>Save and link invoice</button>' : ''}<span class="small-text" data-job-card-review-status role="status"></span></div>
     </form>`;
     const displayName = archiveValue(confirmed, candidates, 'cardNumber') || `${record.card_type || 'Job'} card · ${record.source_file || 'scanned record'} page ${record.source_page || ''}`;
     const displayCustomer = archiveValue(confirmed, candidates, 'customer') || 'Customer needs review';
@@ -481,7 +483,7 @@
     const detail = $('#job-card-archive-detail');
     if (detail) detail.innerHTML = '<p class="small-text">Loading scanned page and record details…</p>';
     const invoicePanel = $('#job-card-archive-invoice-links');
-    loadRecordInvoiceLinks('job-cards', selected, invoicePanel, Boolean(jobHistoryMeta.is_admin));
+    loadRecordInvoiceLinks('job-cards', selected, invoicePanel, false);
     try {
       const body = await window.GMTPortalApi.getJobCardArchiveRecord(selected);
       if (requestId !== jobCardArchiveRequestId) return;
@@ -552,23 +554,33 @@
     }
   }
 
-  async function saveJobCardArchiveReview(form) {
+  async function saveJobCardArchiveReview(form, linkInvoice = false) {
     const recordId = form.dataset.jobCardReview;
-    const fields = Object.fromEntries(['cardNumber', 'date', 'customer', 'orderNumber', 'site', 'engineer', 'report', 'amount'].map((name) => [name, form.elements[name]?.value.trim() || '']));
+    const fields = Object.fromEntries(['cardNumber', 'date', 'customer', 'orderNumber', 'site', 'engineer', 'report', 'amount', 'invoiceNumber'].map((name) => [name, form.elements[name]?.value.trim() || '']));
     const status = form.elements.state?.value || 'needs-review';
     const note = form.elements.note?.value.trim() || '';
     const feedback = form.querySelector('[data-job-card-review-status]');
-    const button = form.querySelector('button[type="submit"]');
-    if (button) button.disabled = true;
+    const buttons = [...form.querySelectorAll('button')];
+    if (linkInvoice && !fields.invoiceNumber) { if (feedback) feedback.textContent = 'Enter an invoice number first.'; return; }
+    buttons.forEach(button => { button.disabled = true; });
     if (feedback) feedback.textContent = 'Saving card details…';
     try {
       await window.GMTPortalApi.reviewJobCardArchive(recordId, { confirmedFields: fields, state: status, note });
+      let linkMessage = '';
+      if (linkInvoice) {
+        try {
+          const result = await window.GMTPortalApi.linkArchivedJobCardInvoice(recordId, fields.invoiceNumber);
+          linkMessage = result.linked ? 'Card details saved and invoice linked.' : (result.reason === 'ambiguous' ? 'Card details saved. Multiple invoices matched; ask Accounts to check the number.' : 'Card details saved. No matching invoice was found; try linking again later.');
+        } catch (error) { linkMessage = 'Card details saved. Invoice could not be linked: ' + (error?.message || 'try again later.'); }
+      }
+      if (selectedJobCardArchiveId !== recordId) return;
       await loadJobCardArchive({ filters: jobCardArchiveFilters });
+      if (selectedJobCardArchiveId !== recordId) await selectJobCardArchive(recordId);
       const refreshedFeedback = $('#job-card-archive-review-form [data-job-card-review-status]');
-      if (refreshedFeedback) refreshedFeedback.textContent = 'Card details saved.';
+      if (refreshedFeedback) refreshedFeedback.textContent = linkMessage || 'Card details saved.';
     } catch (error) {
       if (feedback) feedback.textContent = error?.message || 'Card details could not be saved.';
-      if (button) button.disabled = false;
+      buttons.forEach(button => { button.disabled = false; });
     }
   }
 
@@ -1110,6 +1122,10 @@
       loadJobCardArchive({ filters: { q: query, cardType: $('#job-card-archive-type')?.value || '', from, to } });
     });
     $('#job-card-archive-more')?.addEventListener('click', () => loadJobCardArchive({ append: true }));
+    $('#job-card-scanned-archive')?.addEventListener('click', (event) => {
+      const linkButton = event.target.closest('[data-job-card-invoice-link]');
+      if (linkButton) saveJobCardArchiveReview(linkButton.closest('form'), true);
+    });
     $('#job-card-scanned-archive')?.addEventListener('submit', (event) => {
       const form = event.target.closest('[data-job-card-review]');
       if (!form) return;
@@ -1221,9 +1237,8 @@
         linkButton.disabled = true;
         if (feedback) feedback.textContent = 'Finding invoice in Xero…';
         try {
-          const found = await window.GMTPortalApi.xeroLookupInvoice(invoiceNumber, $('#xero-tenant-select')?.value || '');
-          if (!found?.invoice?.invoice_id) throw new Error('No Xero invoice matched that number.');
-          await window.GMTPortalApi.xeroLinkInvoice(found.invoice.invoice_id, [linkButton.dataset.recordInvoiceLink], $('#xero-tenant-select')?.value || '');
+          const found = await window.GMTPortalApi.linkSubmittedJobCardInvoice(linkButton.dataset.recordInvoiceLink, invoiceNumber, $('#xero-tenant-select')?.value || '');
+          if (!found?.linked) throw new Error(found?.reason === 'ambiguous' ? 'Multiple invoices matched that number.' : 'No Xero invoice matched that number.');
           if (feedback) feedback.textContent = 'Invoice linked.';
           await loadRecordInvoiceLinks('job-cards', linkButton.dataset.recordInvoiceLink, card, true);
         } catch (error) { if (feedback) feedback.textContent = error.message || 'Invoice could not be linked.'; linkButton.disabled = false; }
