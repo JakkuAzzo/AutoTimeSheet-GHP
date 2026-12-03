@@ -1,5 +1,10 @@
-.receivable-filters { display:flex; flex-wrap:wrap; gap:1rem; align-items:end; }
-.receivable-filters label { display:grid; gap:.35rem; min-width:10rem; }
+.receivable-filters { display:grid; grid-template-columns: minmax(0,1.2fr) minmax(0,1.15fr) repeat(2,minmax(0,1fr)) minmax(0,.8fr) minmax(0,1fr); gap:.75rem; align-items:end; }
+.receivable-filters label { display:grid; gap:.35rem; min-width:0; }
+.receivable-filters input, .receivable-filters select { box-sizing:border-box; width:100%; min-width:0; }
+.receivable-filters #refresh { grid-column:1 / -1; justify-self:start; max-width:100%; }
+@media (max-width:900px) { .receivable-filters { grid-template-columns:repeat(3,minmax(0,1fr)); } }
+@media (max-width:540px) { .receivable-filters { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media (max-width:320px) { .receivable-filters { grid-template-columns:minmax(0,1fr); } }
 .chart-shell { position:relative; }
 .receivable-chart { display:flex; width:100%; padding:1rem .25rem 0; min-height:13rem; }
 .chart-axis { flex:0 0 5.5rem; display:flex; flex-direction:column; justify-content:space-between; height:9rem; text-align:right; padding-right:.5rem; font-size:.75rem; color:#39483c; }
