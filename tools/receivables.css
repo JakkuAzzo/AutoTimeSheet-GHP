@@ -92,3 +92,12 @@ button.cell-bubble { text-align:left; cursor:pointer; color:inherit; width:100%;
 .receivable-grid .receivable-cell button.cell-add:hover, .receivable-grid .receivable-cell button.cell-add:focus-visible { background:#e1efdf; border-color:#174c25; }
 .receivable-grid .receivable-cell button.cell-add:disabled { color:#526a55; opacity:.75; }
 .receivable-scroll-hint { margin:.4rem 0 0; color:#425845; font-size:.8rem; }
+.receivable-table-content > .receivable-table-area { flex:1 1 0; min-width:0; max-width:100%; }
+.receivable-table-area > .table-scroll { overflow:auto; overscroll-behavior:contain; max-width:100%; max-height:30rem; margin-top:0; }
+.receivable-table-area .receivable-grid thead th { position:sticky; top:0; z-index:2; }
+.table-window-footer { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:.5rem 1rem; padding:.65rem .1rem; color:#405445; font-size:.85rem; }
+.table-window-footer label { display:inline-flex; align-items:center; gap:.45rem; color:inherit; font-weight:600; }
+.table-window-footer select { width:auto; min-height:2rem; margin:0; padding:.25rem 1.8rem .25rem .5rem; font-size:.85rem; }
+.stage-countdown { display:block; margin-top:.25rem; color:#405445; white-space:nowrap; }
+.receivable-stage-explanation { margin:.4rem 0; color:#405445; font-size:.85rem; }
+@media (max-width:1100px) { .receivable-table-content > .receivable-table-area { width:100%; flex:auto; } }

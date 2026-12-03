@@ -50,6 +50,7 @@ assert.equal(cutoff(['2024-02'],'2024-02-29'),28/29);
 
 const splitOutstanding = require('../tools/receivables-model.js').splitOutstanding;
 const groupedDue = splitOutstanding([
+  {invoice_id:'stage1',due_date:'2026-11-03',amount_due:15},
   {invoice_id:'before',due_date:'2026-12-02',amount_due:10},
   {invoice_id:'today',due_date:'2026-12-03',amount_due:20},
   {invoice_id:'later',due_date:'2026-12-04',amount_due:30},
@@ -57,8 +58,8 @@ const groupedDue = splitOutstanding([
   {invoice_id:'invalid',due_date:'2026-02-30',amount_due:50},
   {invoice_id:'paid',due_date:'2026-12-02',amount_due:0}
 ], '2026-12-03');
-assert.deepEqual(groupedDue.outstanding.map(x=>x.invoice_id), ['before','today']);
-assert.deepEqual(groupedDue.notYetDue.map(x=>x.invoice_id), ['later']);
+assert.deepEqual(groupedDue.outstanding.map(x=>x.invoice_id), ['stage1']);
+assert.deepEqual(groupedDue.notYetDue.map(x=>x.invoice_id), ['before','today','later']);
 assert.deepEqual(groupedDue.undated.map(x=>x.invoice_id), ['missing','invalid']);
 
 const followupChoice = require('../tools/receivables-model.js').followupChoice;
@@ -75,3 +76,8 @@ for (const [days,stage] of [[0,0],[29,0],[30,1],[36,1],[37,2],[44,2],[45,3],[51,
 }
 assert.equal(collectionsStage('2026-12-04','2026-12-03'),null);
 assert.equal(collectionsStage('2026-02-30','2026-12-03'),null);
+
+const dateCountdown=require('../tools/receivables-model.js').dateCountdown;
+assert.deepEqual(dateCountdown('2026-12-05','2026-12-03'),{dueIn:2,stageIn:32});
+assert.deepEqual(dateCountdown('2026-12-03','2026-12-03'),{dueIn:0,stageIn:30});
+assert.deepEqual(dateCountdown('2026-11-08','2026-12-03'),{dueIn:-25,stageIn:5});
