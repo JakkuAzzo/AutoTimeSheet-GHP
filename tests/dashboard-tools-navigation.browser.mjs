@@ -146,8 +146,8 @@ try {
   assert.equal(await toolsPage.locator('[data-tool-card="job-cards"]').isVisible(), true, 'staff should be able to reach permitted job-card tools');
   assert.equal(await toolsPage.locator('[data-tool-card="tasks"]').isVisible(), true, 'staff should be able to reach their task requests');
   assert.equal(await toolsPage.locator('[data-tool-card="calendar"]').isVisible(), true, 'staff should be able to reach their calendar requests');
-  assert.match(await toolsPage.locator('[data-tool-card="tasks"]').innerText(), /assigned work/i);
-  assert.match(await toolsPage.locator('[data-tool-card="calendar"]').innerText(), /your requests/i);
+  assert.match(await toolsPage.locator('[data-tool-card="tasks"]').textContent(), /assigned work/i);
+  assert.match(await toolsPage.locator('[data-tool-card="calendar"]').textContent(), /your requests/i);
   assert.equal(await toolsPage.locator('.header-actions a[href="../jobs/"]').count(), 0, 'Job Cards should have one destination in the Tools hub');
   assert.equal(await toolsPage.locator('.in-progress-badge').count(), 0, 'the Tasks card should not show a stale in-progress badge');
   await assertInternalLinksResolve(toolsPage);
@@ -161,9 +161,9 @@ try {
   await admin.page.locator('[data-tools-access-status]').waitFor({ state: 'hidden' });
   assert.equal(await admin.page.locator('[data-tool-card="estimates"]').isVisible(), true, 'portal administrators should see Estimates');
   assert.equal(await admin.page.locator('[data-tool-card="invoices"]').isVisible(), true, 'Xero-authorized users should see Invoices');
-  assert.match(await admin.page.locator('[data-tool-card="tasks"]').innerText(), /team/i, 'operations roles should see team task guidance');
-  assert.match(await admin.page.locator('[data-tool-card="calendar"]').innerText(), /shared schedule/i, 'privileged calendar viewers should see shared-schedule guidance');
-  assert.match(await admin.page.locator('[data-tool-card="job-cards"]').innerText(), /archive/i, 'job-card administrators should see archive guidance');
+  assert.match(await admin.page.locator('[data-tool-card="tasks"]').textContent(), /team/i, 'operations roles should see team task guidance');
+  assert.match(await admin.page.locator('[data-tool-card="calendar"]').textContent(), /shared schedule/i, 'privileged calendar viewers should see shared-schedule guidance');
+  assert.match(await admin.page.locator('[data-tool-card="job-cards"]').textContent(), /archive/i, 'job-card administrators should see archive guidance');
   await admin.page.goto(`${origin}/portal/`, { waitUntil: 'load' });
   await admin.page.locator('[data-admin-users-link]').waitFor({ state: 'visible' });
   assert.equal(await admin.page.locator('[data-admin-users-link]').isVisible(), true, 'the dashboard should expose User management to a full administrator');
@@ -172,7 +172,7 @@ try {
   await hr.page.locator('[data-tools-access-status]').waitFor({ state: 'hidden' });
   assert.equal(await hr.page.locator('[data-tool-card="job-cards"]').isVisible(), false, 'the HR view should preserve its role-restricted job-card destination');
   assert.equal(await hr.page.locator('[data-tool-card="tasks"]').isVisible(), false, 'the HR view should preserve its role-restricted task destination');
-  assert.match(await hr.page.locator('[data-tool-card="calendar"]').innerText(), /shared schedule/i, 'HR should see shared-calendar guidance');
+  assert.match(await hr.page.locator('[data-tool-card="calendar"]').textContent(), /shared schedule/i, 'HR should see shared-calendar guidance');
   assert.equal(await hr.page.locator('[data-tool-card="estimates"]').isVisible(), false, 'HR without the full admin role should not see Estimates');
   assert.equal(await hr.page.locator('[data-tool-card="invoices"]').isVisible(), true, 'HR with the Xero role should see Invoices');
 
@@ -180,7 +180,7 @@ try {
   await hrOperations.page.locator('[data-tools-access-status]').waitFor({ state: 'hidden' });
   assert.equal(await hrOperations.page.locator('[data-tool-card="job-cards"]').isVisible(), true, 'an additional job-card role should retain its permitted tool for HR');
   assert.equal(await hrOperations.page.locator('[data-tool-card="tasks"]').isVisible(), true, 'an additional operations role should retain its permitted tool for HR');
-  assert.match(await hrOperations.page.locator('[data-tool-card="tasks"]').innerText(), /operations team/i);
+  assert.match(await hrOperations.page.locator('[data-tool-card="tasks"]').textContent(), /operations team/i);
 
   const hrJobCard = await openRoute('/tools/', { access: { ...employeeAccess, isHrAdmin: true, isJobCardAdmin: true } });
   await hrJobCard.page.locator('[data-tools-access-status]').waitFor({ state: 'hidden' });
