@@ -7,7 +7,8 @@
   var tableExpanded = {amount_due:true, amount_paid:true};
   var cellRecords = [], cellRecordsLoaded = false, cellEditing = null, cellViewing = null;
   var cellLabels = {notes:'Notes / chasing history',correspondence:'Correspondence / follow-up',status:'Follow-up status',next_action_date:'Next-action date',owner:'Responsible owner',promised_payment_date:'Promised-payment date'};
-  var today = new Intl.DateTimeFormat('en-CA', {timeZone:'Europe/London',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+  function londonToday() { return new Intl.DateTimeFormat('en-CA', {timeZone:'Europe/London',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()); }
+  var today = londonToday();
   function esc(value) { return String(value == null ? '' : value).replace(/[&<>"']/g, function (c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
   function money(value, currency) { try { return new Intl.NumberFormat('en-GB',{style:'currency',currency:currency}).format(value); } catch (_) { return esc(currency) + ' ' + Number(value).toFixed(2); } }
   function monthLabel(month) { return new Intl.DateTimeFormat('en-GB',{month:'short',year:'numeric',timeZone:'UTC'}).format(new Date(month + '-01T12:00:00Z')); }
@@ -36,7 +37,7 @@
     var chosen = selectedRange;
     $('selection-status').textContent = chosen ? 'Showing ' + monthLabel(chosen.start) + (chosen.start === chosen.end ? '' : ' – ' + monthLabel(chosen.end)) : 'Showing all months';
     $('clear-period').hidden = !chosen;
-    if (!monthly.length) { $('chart').innerHTML = '<p>No dated invoices match the filters.</p>'; return; }
+    if (!monthly.length) { $('cutoff-description').textContent = 'No months are available to show today’s cutoff.'; $('chart').innerHTML = '<p>No dated invoices match the filters.</p>'; return; }
     var selectedMonths = chosen ? monthly.filter(function (r) { return r.month >= chosen.start && r.month <= chosen.end; }) : [];
     var firstSelected = selectedMonths.length && selectedMonths[0].month, lastSelected = selectedMonths.length && selectedMonths[selectedMonths.length - 1].month;
     var ticks = [1, .75, .5, .25, 0].map(function (n) { return '<span>' + money(max*n,$('currency').value) + '</span>'; }).join('');
@@ -48,7 +49,14 @@
       }).join('');
       return '<div class="receivable-month' + (selected ? ' selected' : '') + '">' + buttons + (chosen && r.month === firstSelected ? '<button type="button" class="range-handle range-start" data-range-handle="start" data-handle-month="' + esc(r.month) + '" aria-label="Adjust start month, ' + esc(name) + '" title="Drag to adjust start month"></button>' : '') + (chosen && r.month === lastSelected ? '<button type="button" class="range-handle range-end" data-range-handle="end" data-handle-month="' + esc(r.month) + '" aria-label="Adjust end month, ' + esc(name) + '" title="Drag to adjust end month"></button>' : '') + '<span class="month-label">' + ((index % every === 0 && (index === 0 || index + every / 2 < monthly.length - 1)) || index === monthly.length - 1 ? esc(name) : '') + '</span></div>';
     }).join('');
-    $('chart').innerHTML = '<div class="chart-axis" aria-label="Amount axis">' + ticks + '</div><div class="receivable-plot">' + bars + '</div>';
+    var months = monthly.map(function (r) { return r.month; });
+    var position = model.dueCutoffPosition(months, today), cutoffDate = new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(today + 'T12:00:00Z'));
+    var cutoffText = 'Yellow line — today: ' + cutoffDate + '. Invoices due before today are overdue. The current month can include invoices due on either side of today.';
+    if (today.slice(0,7) < months[0]) cutoffText += ' Today is before the displayed months.';
+    else if (today.slice(0,7) > months[months.length-1]) cutoffText += ' Today is after the displayed months.';
+    else if (!months.includes(today.slice(0,7))) cutoffText += ' There are no matching invoices due this month.';
+    $('cutoff-description').textContent = cutoffText;
+    $('chart').innerHTML = '<div class="chart-axis" aria-label="Amount axis">' + ticks + '</div><div class="receivable-plot">' + bars + '<span class="due-cutoff-line" style="left:' + (position*100) + '%" aria-hidden="true"></span></div>';
   }
 
   function cell(invoice, field, existing) {
@@ -66,6 +74,7 @@
   }
   function render() {
     if (!hasSnapshot) return;
+    today = londonToday();
     $('partial-notice').hidden = !isPartial;
     $('chart-title').textContent = isPartial ? 'Amounts by due month (incomplete)' : 'Amounts by due month';
     var from = $('from').value, to = $('to').value;
@@ -208,6 +217,7 @@
   });
   ['company','search','from','to','currency','period'].forEach(function (id) {$(id).addEventListener('input',function () {if (id === 'currency') $('currency').dataset.selected = '1'; if (id === 'period') selectedRange = $('period').value ? {start:$('period').value,end:$('period').value} : null; render();});});
   $('refresh').addEventListener('click',load);
+  setInterval(function () { if (londonToday() !== today) render(); }, 60000);
   var resizeTimer; window.addEventListener('resize', function () { clearTimeout(resizeTimer); resizeTimer = setTimeout(render, 120); });
   (async function () {
     try {
