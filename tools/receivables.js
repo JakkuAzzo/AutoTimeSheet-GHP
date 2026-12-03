@@ -5,6 +5,8 @@
   var owner = '', tenantId = '', rows = [], followups = {}, followupsLoaded = false, hasSnapshot = false, isPartial = false, editing = null, sharedSnapshot = null;
   var chartData = {}, selectedRange = null, dragSide = null;
   var tableExpanded = {amount_due:true, amount_paid:true};
+  var cellRecords = [], cellRecordsLoaded = false, cellEditing = null;
+  var cellLabels = {notes:'Notes / chasing history',correspondence:'Correspondence / follow-up',status:'Follow-up status',next_action_date:'Next-action date',owner:'Responsible owner',promised_payment_date:'Promised-payment date'};
   var today = new Intl.DateTimeFormat('en-CA', {timeZone:'Europe/London',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
   function esc(value) { return String(value == null ? '' : value).replace(/[&<>"']/g, function (c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
   function money(value, currency) { try { return new Intl.NumberFormat('en-GB',{style:'currency',currency:currency}).format(value); } catch (_) { return esc(currency) + ' ' + Number(value).toFixed(2); } }
@@ -49,11 +51,17 @@
     $('chart').innerHTML = '<div class="chart-axis" aria-label="Amount axis">' + ticks + '</div><div class="receivable-plot">' + bars + '</div>';
   }
 
+  function cell(invoice, field, existing) {
+    var entries = cellRecords.filter(function (r) { return r.invoice_id === invoice && r.field === field; });
+    var contents = existing ? '<span class="cell-bubble">' + esc(existing) + '<small>Existing follow-up</small></span>' : '';
+    contents += entries.map(function (r) { return '<span class="cell-bubble">' + esc(r.message) + (r.image_type ? '<button type="button" data-cell-image="' + esc(r.id) + '">View image</button>' : '') + '<small>' + esc(new Date(r.created_at).toLocaleString('en-GB')) + ' · ' + esc(r.created_by) + '</small></span>'; }).join('');
+    return '<td class="receivable-cell" data-cell-invoice="' + esc(invoice) + '" data-cell-field="' + esc(field) + '"><div class="cell-entries">' + contents + '<button type="button" class="cell-add" data-cell-invoice="' + esc(invoice) + '" data-cell-field="' + esc(field) + '" aria-label="Add ' + esc(cellLabels[field]) + ' for invoice ' + esc(invoice) + '"' + (cellRecordsLoaded ? '' : ' disabled') + '>+ Add entry</button></div></td>';
+  }
   function table(title, items, amount) {
     var total = items.reduce(function (sum,r) { return sum + Math.round(r[amount]*100); },0)/100;
     return '<section class="receivable-table"><div class="receivable-table-header"><h2>' + esc(title) + ' · ' + money(total,$('currency').value) + '</h2><button type="button" class="secondary" data-table-toggle="' + amount + '" aria-expanded="' + tableExpanded[amount] + '" aria-controls="table-' + amount + '">' + (tableExpanded[amount] ? 'Minimise' : 'Maximise') + '<span class="visually-hidden"> ' + esc(title) + '</span></button></div><div id="table-' + amount + '" class="table-scroll"' + (tableExpanded[amount] ? '' : ' hidden') + '><table class="portal-table"><thead><tr><th>Due date</th><th>Company</th><th>Invoice</th><th>Reference</th><th>Payment status</th><th>Amount</th><th>Notes / chasing history</th><th>Correspondence / follow-up</th><th>Follow-up status</th><th>Next-action date</th><th>Responsible owner</th><th>Promised-payment date</th><th>Actions</th></tr></thead><tbody>' + (items.length ? items.map(function (r) {
       var f = followups[r.invoice_id] || {};
-      return '<tr><td>' + esc(String(r.due_date || '').slice(0,10) || 'Missing') + (r.amount_due > 0 && /^\d{4}-\d{2}-\d{2}$/.test(String(r.due_date || '').slice(0,10)) && String(r.due_date).slice(0,10) < today ? ' · overdue' : '') + '</td><td>' + esc(r.contact_name) + '</td><td>' + esc(r.invoice_number) + '</td><td>' + esc(r.reference) + '</td><td>' + esc(r.payment_status) + '</td><td>' + money(r[amount],r.currency) + '</td><td>' + esc(f.notes) + '</td><td>' + esc(f.correspondence) + '</td><td>' + esc(f.status) + '</td><td>' + esc(f.next_action_date) + '</td><td>' + esc(f.owner) + '</td><td>' + esc(f.promised_payment_date) + '</td><td><button type="button" class="secondary" data-edit="' + esc(r.invoice_id) + '"' + (followupsLoaded ? '' : ' disabled') + '>Edit follow-up</button></td></tr>';
+      return '<tr><td>' + esc(String(r.due_date || '').slice(0,10) || 'Missing') + (r.amount_due > 0 && /^\d{4}-\d{2}-\d{2}$/.test(String(r.due_date || '').slice(0,10)) && String(r.due_date).slice(0,10) < today ? ' · overdue' : '') + '</td><td>' + esc(r.contact_name) + '</td><td>' + esc(r.invoice_number) + '</td><td>' + esc(r.reference) + '</td><td>' + esc(r.payment_status) + '</td><td>' + money(r[amount],r.currency) + '</td>' + cell(r.invoice_id,'notes',f.notes) + cell(r.invoice_id,'correspondence',f.correspondence) + cell(r.invoice_id,'status',f.status) + cell(r.invoice_id,'next_action_date',f.next_action_date) + cell(r.invoice_id,'owner',f.owner) + cell(r.invoice_id,'promised_payment_date',f.promised_payment_date) + '<td><button type="button" class="secondary" data-edit="' + esc(r.invoice_id) + '"' + (followupsLoaded ? '' : ' disabled') + '>Edit follow-up</button></td></tr>';
     }).join('') : '<tr><td colspan="13">No matching invoices.</td></tr>') + '</tbody></table></div></section>';
   }
   function render() {
@@ -68,11 +76,11 @@
     $('results').innerHTML = table(isPartial ? 'Amount outstanding (incomplete)' : 'Amount outstanding',selected.filter(function (r) {return r.amount_due > 0;}),'amount_due') + table(isPartial ? 'Amount paid (incomplete)' : 'Amount paid',selected.filter(function (r) {return r.amount_paid > 0;}),'amount_paid');
   }
   async function loadFollowups() {
-    followupsLoaded = false; followups = {}; $('followup-status').textContent = 'Loading shared follow-up notes…'; render();
+    followupsLoaded = false; followups = {}; cellRecordsLoaded = false; cellRecords = []; $('followup-status').textContent = 'Loading shared follow-up notes…'; render();
     try {
       var result = await api.receivablesFollowups(tenantId);
       if (!result || result.tenant_id !== tenantId || !Array.isArray(result.followups)) throw new Error('Invalid follow-up response');
-      result.followups.forEach(function (f) {followups[f.invoice_id] = f;}); followupsLoaded = true; $('followup-status').textContent = 'Shared follow-up notes loaded.';
+      result.followups.forEach(function (f) {followups[f.invoice_id] = f;}); followupsLoaded = true; var records = await api.receivablesCellRecords(tenantId); if (!records || records.tenant_id !== tenantId || !Array.isArray(records.records)) throw new Error('Invalid entry history'); cellRecords = records.records; cellRecordsLoaded = true; $('followup-status').textContent = 'Shared follow-up notes loaded.';
     } catch (e) { $('followup-status').textContent = 'Follow-up notes unavailable: ' + (e.message || 'retry refresh'); }
     render();
   }
@@ -109,7 +117,7 @@
         result = await loading.fetchWithRetry(function () { return api.xeroReceivablesPage(page, '', run); }, function (attempt) { $('status').textContent = 'Xero is refreshing its authorisation. Retrying page ' + page + ' (attempt ' + attempt + ' of 4)…'; });
         partial = tracker.add(result, page);
         if (run && result.cache_proof) proofs.push(result.cache_proof); else run = '';
-        if (tenantId !== partial.tenant.tenant_id) { tenantId = partial.tenant.tenant_id; followups = {}; followupsLoaded = false; }
+        if (tenantId !== partial.tenant.tenant_id) { tenantId = partial.tenant.tenant_id; followups = {}; followupsLoaded = false; cellRecords = []; cellRecordsLoaded = false; }
         rows = partial.invoices; hasSnapshot = true; isPartial = !partial.complete;
         $('cache-status').textContent = isPartial ? 'Loading in progress: displayed values are incomplete and will change as more invoices arrive.' : '';
         setupFilters(); render();
@@ -169,6 +177,8 @@
   $('chart').addEventListener('pointerout', function (event) { if (!event.relatedTarget || !event.relatedTarget.closest('[data-month]')) $('chart-tooltip').hidden = true; });
   $('chart').addEventListener('focusout', function () { $('chart-tooltip').hidden = true; });
   $('results').addEventListener('click',function (e) {
+    var imageButton=e.target.closest('[data-cell-image]'); if (imageButton) { showCellImage(imageButton.dataset.cellImage); return; }
+    var add = e.target.closest('[data-cell-invoice]'); if (add && cellRecordsLoaded) { cellEditing = {invoice:add.dataset.cellInvoice,field:add.dataset.cellField,id:crypto.randomUUID()}; $('cell-form').reset(); $('cell-status').textContent=''; $('cell-title').textContent='Add ' + cellLabels[cellEditing.field]; var invoice=rows.find(function(r) { return r.invoice_id===cellEditing.invoice; }); $('cell-invoice').textContent=(invoice && invoice.invoice_number || cellEditing.invoice) + ' · ' + (invoice && invoice.contact_name || ''); $('cell-dialog').showModal(); return; }
     var toggle = e.target.closest('[data-table-toggle]');
     if (toggle) { var key = toggle.dataset.tableToggle; tableExpanded[key] = !tableExpanded[key]; toggle.setAttribute('aria-expanded', String(tableExpanded[key])); toggle.firstChild.nodeValue = tableExpanded[key] ? 'Minimise' : 'Maximise'; $('table-' + key).hidden = !tableExpanded[key]; return; }
     var button = e.target.closest('[data-edit]'); if (!button || !followupsLoaded) return;
@@ -177,6 +187,10 @@
     ['notes','correspondence','status','next_action_date','owner','promised_payment_date'].forEach(function (name) {$('followup-form').elements[name].value = f[name] || '';});
     $('followup-form').dataset.version = String(f.version || 0); $('edit-status').textContent = ''; $('followup-dialog').showModal();
   });
+  $('cancel-cell').addEventListener('click',function () { $('cell-dialog').close(); });
+  $('close-cell-image').addEventListener('click',function () { $('cell-image-dialog').close(); });
+  async function showCellImage(id) { $('cell-image').hidden=true; $('cell-image').removeAttribute('src'); $('cell-image-status').textContent='Loading image…'; $('cell-image-dialog').showModal(); try { var result=await api.receivablesCellImage(tenantId,id); if (!result || !['image/png','image/jpeg','image/webp'].includes(result.image_type) || !result.data) throw new Error('Invalid image response'); $('cell-image').src='data:' + result.image_type + ';base64,' + result.data; $('cell-image').hidden=false; $('cell-image-status').textContent=''; } catch(e) { $('cell-image-status').textContent=e.message || 'Image could not be loaded'; } }
+  $('cell-form').addEventListener('submit',async function(e) { e.preventDefault(); var form=e.currentTarget, button=form.querySelector('[type=submit]'), file=form.elements.image.files[0], message=form.elements.message.value.trim(); if (!message && !file) { $('cell-status').textContent='Add text or choose an image.'; return; } if (file && (file.size>2000000 || !['image/png','image/jpeg','image/webp'].includes(file.type))) { $('cell-status').textContent='Choose a PNG, JPEG or WebP image of at most 2 MB.'; return; } button.disabled=true; $('cell-status').textContent='Saving…'; try { var data=''; if(file) { data=await new Promise(function(resolve,reject) {var reader=new FileReader();reader.onload=function(){resolve(String(reader.result).split(',')[1]);};reader.onerror=function(){reject(new Error('Could not read the image'));};reader.readAsDataURL(file);}); } var result=await api.addReceivablesCellRecord(tenantId,cellEditing.invoice,{id:cellEditing.id,field:cellEditing.field,message:message,image_type:file ? file.type : '',image_data:data}); if (!result || !result.record || result.record.id!==cellEditing.id) throw new Error('Save could not be confirmed'); cellRecords.push(result.record); $('cell-dialog').close(); render(); } catch(error) { $('cell-status').textContent=(error.message || 'Save failed') + ' Your entry remains here.'; } finally { button.disabled=false; } });
   $('cancel-edit').addEventListener('click',function () {$('followup-dialog').close();});
   $('followup-form').addEventListener('submit',async function (e) {
     e.preventDefault(); var form = e.currentTarget, button = form.querySelector('[type=submit]'), data = {version:Number(form.dataset.version)};

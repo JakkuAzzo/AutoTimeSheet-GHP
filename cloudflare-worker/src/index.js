@@ -1,3 +1,4 @@
+import { addCellRecord, listCellRecords, validateCellRecord } from './receivables-cell-records.js';
 import { fiveYearCutoff, refreshFromXero, signPage, verifyPages, publishPointer, validateSnapshotRows, checkBaselineFromXero } from './receivables-shared-cache.js';
 import { listFollowups, saveFollowup } from './receivables-followup.js';
 import payPeriods from '../../pay-periods.js';
@@ -5574,6 +5575,58 @@ async function handle(request, env, ctx) {
 
   if (url.pathname === '/api/xero/connect' && request.method === 'POST') return startXeroConnection(request, env, identity, origin || '');
   if (url.pathname === '/api/xero/receivables/shared-cache' && ['GET','POST'].includes(request.method)) return sharedReceivablesEndpoint(request,env,identity,origin || '');
+  if (url.pathname === '/api/xero/receivables/cell-records' && request.method === 'GET') {
+    requireXeroAdmin(identity);
+    const connection = await selectXeroConnection(env, url.searchParams.get('tenantId') || '');
+    return json({tenant_id:connection.tenant_id, records:await listCellRecords(env.DB, connection.tenant_id)},200,origin || '');
+  }
+  const cellImageMatch = url.pathname.match(/^\/api\/xero\/receivables\/cell-records\/([0-9a-f-]{36})\/image$/i);
+  if (cellImageMatch && request.method === 'GET') {
+    requireXeroAdmin(identity);
+    const connection = await selectXeroConnection(env, url.searchParams.get('tenantId') || '');
+    const record = await env.DB.prepare('SELECT image_path, image_type FROM receivables_cell_records WHERE tenant_id=? AND id=?').bind(connection.tenant_id,cellImageMatch[1]).first();
+    if (!record?.image_path || !record.image_path.startsWith(`Invoices/Xero/${archiveFilename(connection.tenant_id)}/Receivables/CellImages/`)) throw Object.assign(new Error('Image not found'),{status:404});
+    const response = await graphSharePointRequest(env, `/root:/${encodeDrivePath(record.image_path)}:/content`);
+    if (!response.ok) throw Object.assign(new Error('Image could not be loaded from SharePoint'),{status:503});
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (bytes.length > 2_000_000) throw Object.assign(new Error('Image exceeds the size limit'),{status:413});
+    let binary = ''; for (let i=0;i<bytes.length;i+=8192) binary += String.fromCharCode(...bytes.subarray(i,i+8192));
+    return json({image_type:record.image_type, data:btoa(binary)},200,origin || '');
+  }
+  const cellRecordMatch = url.pathname.match(/^\/api\/xero\/receivables\/cell-records\/([^/]+)$/);
+  if (cellRecordMatch && request.method === 'POST') {
+    requireXeroAdmin(identity);
+    const body = await readBoundedJson(request, 2_700_000);
+    if (!body.tenant_id || typeof body.tenant_id !== 'string') throw Object.assign(new Error('Xero organisation is required'),{status:400});
+    const connection = await selectXeroConnection(env, body.tenant_id);
+    const input = {tenant:connection.tenant_id,invoice:decodeURIComponent(cellRecordMatch[1]),field:body.field,message:body.message || '',actor:identity.upn,id:body.id,imagePath:'',imageType:body.image_type || ''};
+    const image = body.image_data || '';
+    if (typeof image !== 'string' || image.length > 2_666_668) throw Object.assign(new Error('Image must be at most 2 MB'),{status:413});
+    if (!image) input.imageType = '';
+    validateCellRecord({...input,imagePath:image ? 'pending-image' : ''});
+    const imageHashBytes = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(String(image)));
+    input.imageHash = Array.from(new Uint8Array(imageHashBytes), n=>n.toString(16).padStart(2,'0')).join('');
+    const existing = await env.DB.prepare('SELECT id,tenant_id,invoice_id,field,message,image_type,image_hash,created_at,created_by FROM receivables_cell_records WHERE id=?').bind(input.id).first();
+    if (existing) {
+      if (existing.tenant_id!==input.tenant || existing.invoice_id!==input.invoice || existing.field!==input.field || existing.message!==String(input.message).trim() || existing.image_type!==input.imageType || existing.image_hash!==input.imageHash) throw Object.assign(new Error('This entry was already saved with different content. Close and start a new entry.'),{status:409});
+      return json({record:{id:existing.id,invoice_id:existing.invoice_id,field:existing.field,message:existing.message,image_type:existing.image_type,created_at:existing.created_at,created_by:existing.created_by}},200,origin || '');
+    }
+
+    if (image) {
+      if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(image)) throw Object.assign(new Error('Invalid image'),{status:400});
+      let raw; try { raw=atob(image); } catch (_) { throw Object.assign(new Error('Invalid image'),{status:400}); }
+      const bytes = Uint8Array.from(raw, c=>c.charCodeAt(0));
+      const valid = input.imageType === 'image/png' ? bytes.length >= 8 && [137,80,78,71,13,10,26,10].every((v,i)=>bytes[i]===v) : input.imageType === 'image/jpeg' ? bytes.length >= 3 && bytes[0]===255 && bytes[1]===216 && bytes[2]===255 : input.imageType === 'image/webp' ? bytes.length>=12 && String.fromCharCode(...bytes.slice(0,4))==='RIFF' && String.fromCharCode(...bytes.slice(8,12))==='WEBP' : false;
+      if (!valid || !bytes.length || bytes.length>2_000_000) throw Object.assign(new Error('Choose a PNG, JPEG or WebP image of at most 2 MB'),{status:400});
+      const folder = `Invoices/Xero/${archiveFilename(connection.tenant_id)}/Receivables/CellImages`;
+      input.imagePath = `${folder}/${crypto.randomUUID()}`;
+      validateCellRecord(input);
+      await ensureSharePointFolder(env,folder);
+      const uploaded = await graphSharePointRequest(env, `/root:/${encodeDrivePath(input.imagePath)}:/content`, {method:'PUT',headers:{'content-type':input.imageType},body:bytes});
+      if (!uploaded.ok) throw Object.assign(new Error('Image could not be saved to SharePoint'),{status:503});
+    }
+    return json({record:await addCellRecord(env.DB,input)},201,origin || '');
+  }
   if (url.pathname === '/api/xero/receivables/followups' && request.method === 'GET') {
     requireXeroAdmin(identity);
     const connection = await selectXeroConnection(env, url.searchParams.get('tenantId') || '');
