@@ -1747,7 +1747,6 @@ function projectJobCardArchive(row) {
 }
 
 async function listJobCardArchiveEndpoint(request, env, identity, origin) {
-  if (!canViewAllRecords(identity, 'job-cards')) throw Object.assign(new Error('Job-card archive access is not permitted'), { status: 403 });
   const url = new URL(request.url);
   const result = await queryJobCardArchive(env, {
     q: url.searchParams.get('q'), cardType: url.searchParams.get('cardType'),
@@ -1758,20 +1757,17 @@ async function listJobCardArchiveEndpoint(request, env, identity, origin) {
 }
 
 async function jobCardArchiveDetailEndpoint(env, identity, recordId, origin) {
-  if (!canViewAllRecords(identity, 'job-cards')) throw Object.assign(new Error('Job-card archive access is not permitted'), { status: 403 });
   const row = await getJobCardArchiveRecord(env, recordId);
   return json({ record: projectJobCardArchive(row) }, 200, origin || '');
 }
 
 async function jobCardArchiveReviewEndpoint(request, env, identity, recordId, origin) {
-  requireJobCardArchiveAdmin(identity);
   const body = await readJson(request);
   const result = await reviewJobCardArchive(env, recordId, body, identity);
   return json({ ok: true, ...result }, 200, origin || '');
 }
 
 async function jobCardArchiveContentEndpoint(env, identity, recordId, origin) {
-  if (!canViewAllRecords(identity, 'job-cards')) throw Object.assign(new Error('Job-card archive access is not permitted'), { status: 403 });
   const row = await getJobCardArchiveRecord(env, recordId);
   const response = await graphSharePointRequest(env, `/items/${encodeURIComponent(row.sharepoint_item_id)}/content`);
   if (!response.ok) throw Object.assign(new Error('Archived job-card content could not be retrieved'), { status: response.status === 404 ? 404 : 503 });

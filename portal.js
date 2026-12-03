@@ -411,6 +411,10 @@
     return `${year}-${match[2].padStart(2, '0')}-${match[1].padStart(2, '0')}`;
   }
 
+  function archiveValue(confirmed, candidates, field) {
+    return Object.prototype.hasOwnProperty.call(confirmed, field) ? confirmed[field] : (candidates[field] || '');
+  }
+
   function renderJobCardArchiveResults(records, append = false) {
     const list = $('#job-card-archive-results');
     if (!list) return;
@@ -422,12 +426,12 @@
     const markup = rows.map((record) => {
       const candidates = record.candidates || {};
       const confirmed = record.confirmed_fields || {};
-      const reference = confirmed.cardNumber || candidates.cardNumber || `${record.card_type || 'Job'} card · ${record.source_file || 'scanned record'} page ${record.source_page || ''}`;
-      const customer = confirmed.customer || candidates.customer || 'Customer needs review';
-      const date = confirmed.date || candidates.date || 'Date needs review';
+      const reference = archiveValue(confirmed, candidates, 'cardNumber') || `${record.card_type || 'Job'} card · ${record.source_file || 'scanned record'} page ${record.source_page || ''}`;
+      const customer = archiveValue(confirmed, candidates, 'customer') || 'Customer needs review';
+      const date = archiveValue(confirmed, candidates, 'date') || 'Date needs review';
       const confidence = record.mean_ocr_confidence == null ? 'OCR confidence unavailable' : `OCR confidence ${Math.round(Number(record.mean_ocr_confidence))}%`;
       const isConfirmed = record.review_state === 'confirmed';
-      const review = isConfirmed ? 'Accounts confirmed' : 'OCR candidate · Accounts review needed';
+      const review = isConfirmed ? 'Confirmed' : 'OCR candidate · Review needed';
       return `<button type="button" class="job-card-archive-result" data-job-archive-select="${safe(record.record_id)}" aria-current="${String(record.record_id === selectedJobCardArchiveId)}"><strong>${safe(reference)}</strong><span>${safe(customer)}</span><small>${safe(record.card_type)} · ${safe(record.source_file)} page ${safe(record.source_page)} · ${safe(date)}</small><small>${safe(review)} · ${safe(confidence)}</small></button>`;
     }).join('');
     if (append) list.insertAdjacentHTML('beforeend', markup);
@@ -440,31 +444,30 @@
     const candidates = record.candidates || {};
     const confirmed = record.confirmed_fields || {};
     const fields = ['cardNumber', 'date', 'customer', 'orderNumber', 'site', 'engineer', 'report', 'amount'];
-    const values = fields.map((field) => `<div><dt>${safe(archiveFieldLabel(field))}</dt><dd>${safe(confirmed[field] || candidates[field] || 'Not captured')}</dd></div>`).join('');
+    const values = fields.map((field) => `<div><dt>${safe(archiveFieldLabel(field))}</dt><dd>${safe(archiveValue(confirmed, candidates, field) || 'Not captured')}</dd></div>`).join('');
     const isConfirmed = record.review_state === 'confirmed';
-    const canReview = Boolean(jobHistoryMeta.is_admin || jobHistoryMeta.is_job_card_admin);
-    const reviewForm = canReview ? `<form class="job-card-archive-review-form" id="job-card-archive-review-form" data-job-card-review="${safe(record.record_id)}">
-      <label>Confirmed job card number<input name="cardNumber" value="${safe(confirmed.cardNumber || candidates.cardNumber || '')}" maxlength="240"></label>
-      <label>Confirmed date<input name="date" type="date" value="${safe(confirmed.date || archiveDateCandidate(candidates.date))}"></label>
-      <label>Confirmed customer<input name="customer" value="${safe(confirmed.customer || candidates.customer || '')}" maxlength="1000"></label>
-      <label>Confirmed order / PO<input name="orderNumber" value="${safe(confirmed.orderNumber || candidates.orderNumber || '')}" maxlength="500"></label>
-      <label>Confirmed site<input name="site" value="${safe(confirmed.site || candidates.site || '')}" maxlength="2000"></label>
-      <label>Confirmed engineer<input name="engineer" value="${safe(confirmed.engineer || candidates.engineer || '')}" maxlength="500"></label>
-      <label data-wide>Confirmed work description<textarea name="report" maxlength="6000">${safe(confirmed.report || candidates.report || '')}</textarea></label>
-      <label>Confirmed amount<input name="amount" value="${safe(confirmed.amount || candidates.amount || '')}" maxlength="240"></label>
-      <label>Review status<select name="state"><option value="confirmed" ${isConfirmed ? 'selected' : ''}>Accounts confirmed</option><option value="needs-review" ${isConfirmed ? '' : 'selected'}>Needs more review</option></select></label>
-      <label data-wide>Accounts review note<textarea name="note" maxlength="2000">${safe(record.review_note || '')}</textarea></label>
-      <div class="job-card-archive-review-actions"><button type="submit">Save Accounts review</button><span class="small-text" data-job-card-review-status role="status"></span></div>
-    </form>` : '';
-    const displayName = confirmed.cardNumber || candidates.cardNumber || `${record.card_type || 'Job'} card · ${record.source_file || 'scanned record'} page ${record.source_page || ''}`;
-    const displayCustomer = confirmed.customer || candidates.customer || 'Customer needs review';
-    const displayDate = confirmed.date || candidates.date || 'Date needs review';
-    detail.innerHTML = `<header><p class="portal-card-kicker">${safe(record.review_state === 'confirmed' ? 'Accounts confirmed record' : 'OCR candidate · review required')}</p><h3>${safe(displayName)} · ${safe(displayCustomer)}</h3><p>${safe(record.card_type)} job card · ${safe(displayDate)} · ${safe(record.source_file)} page ${safe(record.source_page)}</p><details><summary>Stable archive ID</summary><code>${safe(record.record_id)}</code></details></header>
+    const reviewForm = `<form class="job-card-archive-review-form" id="job-card-archive-review-form" data-job-card-review="${safe(record.record_id)}">
+      <div class="job-card-entry-heading"><h4>Enter or correct card details</h4><p class="small-text">Use the scan to fill in missing details or correct OCR suggestions. Save as needing review until the card has been checked.</p></div>
+      <label>Job card number<input name="cardNumber" value="${safe(archiveValue(confirmed, candidates, 'cardNumber') || '')}" maxlength="240"></label>
+      <label>Date<input name="date" type="date" value="${safe(archiveDateCandidate(archiveValue(confirmed, candidates, 'date')))}"></label>
+      <label>Customer<input name="customer" value="${safe(archiveValue(confirmed, candidates, 'customer') || '')}" maxlength="1000"></label>
+      <label>Order / PO<input name="orderNumber" value="${safe(archiveValue(confirmed, candidates, 'orderNumber') || '')}" maxlength="500"></label>
+      <label>Site<input name="site" value="${safe(archiveValue(confirmed, candidates, 'site') || '')}" maxlength="2000"></label>
+      <label>Engineer<input name="engineer" value="${safe(archiveValue(confirmed, candidates, 'engineer') || '')}" maxlength="500"></label>
+      <label data-wide>Work description<textarea name="report" maxlength="6000">${safe(archiveValue(confirmed, candidates, 'report') || '')}</textarea></label>
+      <label>Amount<input name="amount" value="${safe(archiveValue(confirmed, candidates, 'amount') || '')}" maxlength="240"></label>
+      <label>Review status<select name="state"><option value="confirmed" ${isConfirmed ? 'selected' : ''}>Confirmed</option><option value="needs-review" ${isConfirmed ? '' : 'selected'}>Needs more review</option></select></label>
+      <label data-wide>Review note<textarea name="note" maxlength="2000">${safe(record.review_note || '')}</textarea></label>
+      <div class="job-card-archive-review-actions"><button type="submit">Save card details</button><span class="small-text" data-job-card-review-status role="status"></span></div>
+    </form>`;
+    const displayName = archiveValue(confirmed, candidates, 'cardNumber') || `${record.card_type || 'Job'} card · ${record.source_file || 'scanned record'} page ${record.source_page || ''}`;
+    const displayCustomer = archiveValue(confirmed, candidates, 'customer') || 'Customer needs review';
+    const displayDate = archiveValue(confirmed, candidates, 'date') || 'Date needs review';
+    detail.innerHTML = `<header><p class="portal-card-kicker">${safe(record.review_state === 'confirmed' ? 'Confirmed record' : 'OCR candidate · review required')}</p><h3>${safe(displayName)} · ${safe(displayCustomer)}</h3><p>${safe(record.card_type)} job card · ${safe(displayDate)} · ${safe(record.source_file)} page ${safe(record.source_page)}</p><details><summary>Stable archive ID</summary><code>${safe(record.record_id)}</code></details></header>
       <dl class="job-card-archive-meta">${values}<div><dt>Mean OCR confidence</dt><dd>${safe(record.mean_ocr_confidence == null ? 'Unavailable' : `${Number(record.mean_ocr_confidence).toFixed(1)}%`)}</dd></div></dl>
-      <a class="job-card-archive-open-preview" id="job-card-archive-open-preview" href="#" target="_blank" rel="noopener noreferrer" hidden>Open full-page PDF</a>
+      <div class="job-card-archive-workspace">${reviewForm}<div class="job-card-archive-scan"><a class="job-card-archive-open-preview" id="job-card-archive-open-preview" href="#" target="_blank" rel="noopener noreferrer" hidden>Open full-page PDF</a>
       <iframe class="job-card-archive-preview" id="job-card-archive-preview" title="Scanned job card page" referrerpolicy="no-referrer"></iframe>
-      <details><summary>Raw OCR text (unverified)</summary><pre class="job-card-archive-ocr">${safe(record.ocr_text || 'No OCR text was captured.')}</pre></details>
-      ${reviewForm}`;
+      </div></div><details><summary>Raw OCR text (unverified)</summary><pre class="job-card-archive-ocr">${safe(record.ocr_text || 'No OCR text was captured.')}</pre></details>`;
     const preview = $('#job-card-archive-preview');
     if (preview && selectedJobCardArchiveContentUrl) preview.src = selectedJobCardArchiveContentUrl;
   }
@@ -557,14 +560,14 @@
     const feedback = form.querySelector('[data-job-card-review-status]');
     const button = form.querySelector('button[type="submit"]');
     if (button) button.disabled = true;
-    if (feedback) feedback.textContent = 'Saving Accounts review…';
+    if (feedback) feedback.textContent = 'Saving card details…';
     try {
       await window.GMTPortalApi.reviewJobCardArchive(recordId, { confirmedFields: fields, state: status, note });
       await loadJobCardArchive({ filters: jobCardArchiveFilters });
       const refreshedFeedback = $('#job-card-archive-review-form [data-job-card-review-status]');
-      if (refreshedFeedback) refreshedFeedback.textContent = 'Accounts review saved.';
+      if (refreshedFeedback) refreshedFeedback.textContent = 'Card details saved.';
     } catch (error) {
-      if (feedback) feedback.textContent = error?.message || 'Accounts review could not be saved.';
+      if (feedback) feedback.textContent = error?.message || 'Card details could not be saved.';
       if (button) button.disabled = false;
     }
   }
