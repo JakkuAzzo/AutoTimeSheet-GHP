@@ -31,7 +31,7 @@
     if (/task/.test(kind)) return 'tasks';
     if (/enquir|contact/.test(kind)) return 'enquiries';
     if (/invoice/.test(kind)) return 'invoices';
-    if (/calendar|event|training|meeting/.test(kind)) return 'calendar';
+    if (/calendar|event|training|meeting|off.?site/.test(kind)) return 'calendar';
     return 'other';
   }
 
@@ -200,7 +200,15 @@
       const status = $('#calendar-sync-status');
       if (status) status.textContent = 'Portal history could not be loaded completely. Showing available calendar events only.';
     }
+    try { publishedEvents = mergeEvents(publishedEvents, await window.GMTOffsiteCalendar.events()); renderMonth(); }
+    catch (_) { const status = $('#calendar-sync-status'); if (status) status.textContent = 'Off-site appointments could not be loaded. Other available entries are shown.'; }
   }
+
+  document.addEventListener('gmtoffsiteassignment', event => {
+    const a = event.detail;
+    publishedEvents = publishedEvents.map(item => item.id === a.id && item.type === 'Off-site appointment' ? {...item, owner:a.assignedUpn, detail:`${a.site} · ${a.assignedUpn || 'Unassigned'}`} : item);
+    renderMonth();
+  });
 
   async function init() {
     if (window.GMTPayPeriods && window.GMTPayPeriods.ready) await window.GMTPayPeriods.ready;

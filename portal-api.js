@@ -147,6 +147,11 @@
     });
   }
 
+  function offsiteAppointments() { return request('/api/offsite-appointments', { method: 'GET' }); }
+  function createOffsiteAppointment(body) { return request('/api/offsite-appointments', { method: 'POST', body: body || {} }); }
+  function assignOffsiteAppointment(id, body) { return request('/api/offsite-appointments/' + encodeURIComponent(id) + '/assignment', { method: 'POST', body: body || {} }); }
+  function recordOffsiteAttendance(id, body) { return request('/api/offsite-appointments/' + encodeURIComponent(id) + '/attendance', { method: 'POST', body: body || {} }); }
+
   function offsiteClockMine() {
     return request('/api/offsite-clock/mine', { method: 'GET' });
   }
@@ -587,6 +592,10 @@
     getRecord: getRecord,
     deleteRecord: deleteRecord,
     history: history,
+    offsiteAppointments: offsiteAppointments,
+    createOffsiteAppointment: createOffsiteAppointment,
+    assignOffsiteAppointment: assignOffsiteAppointment,
+    recordOffsiteAttendance: recordOffsiteAttendance,
     offsiteClockMine: offsiteClockMine,
     offsiteClockPending: offsiteClockPending,
     offsiteClockIn: offsiteClockIn,

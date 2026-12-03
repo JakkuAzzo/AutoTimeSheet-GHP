@@ -17,7 +17,7 @@
 <header class="app-header portal-header">
   <div class="brand-block">
     <img src="../image.webp" alt="GMT Electrical Services Ltd logo" class="site-logo" width="1536" height="1024">
-    <div><p class="eyebrow">GMT Staff Portal</p><h1>Engineer Off-Site</h1><p class="portal-header-subtitle">Record an off-site shift and request Duty Manager sign-off</p></div>
+    <div><p class="eyebrow">GMT Staff Portal</p><h1>Engineer Off-Site</h1><p class="portal-header-subtitle">Book and manage off-site appointments</p></div>
   </div>
   <nav class="header-actions" aria-label="Portal navigation">
     <a href="index.html">Dashboard</a>
@@ -26,54 +26,25 @@
   </nav>
 </header>
 <main class="app-main offsite-main" hidden>
-  <section class="card offsite-page-card" data-scroll-reveal aria-labelledby="offsite-title">
-    <div class="offsite-heading">
-      <div><p class="eyebrow">Separate from payroll clock records</p><h2 id="offsite-title">Off-site shift</h2><p>Times are recorded by GMT when you clock in and out. A Duty Manager must sign off the completed entry.</p></div>
-      <span class="portal-secure-chip">Signed-in GMT account</span>
-    </div>
-    <div class="offsite-content-grid">
-      <section class="offsite-panel" aria-labelledby="offsite-clock-title">
-        <h3 id="offsite-clock-title">Your shift</h3>
-        <form data-offsite-clock-form>
-          <label>Road, business or site name<input name="offsite_site" type="text" maxlength="240" autocomplete="off" required placeholder="e.g. Acme Engineering, Croydon Road"></label>
-          <div class="offsite-clock-actions">
-            <button type="button" data-offsite-clock-in>Clock in</button>
-            <button type="button" class="secondary" data-offsite-lunch-start hidden>Lunch start</button>
-            <button type="button" class="secondary" data-offsite-lunch-end hidden>Lunch end</button>
-            <button type="button" class="secondary" data-offsite-clock-out hidden>Clock out</button>
-          </div>
-          <p class="small-text offsite-status" data-offsite-status role="status" aria-live="polite">Checking your current off-site shift…</p>
-        </form>
-        <section class="offsite-booking-form-panel" aria-labelledby="offsite-booking-title">
-          <h3 id="offsite-booking-title">Book off-site</h3>
-          <p class="small-text">Submit planned work for Duty Manager approval. A booking is not a timesheet record.</p>
-          <form data-offsite-booking-form>
-            <label>Date<input name="work_date" type="date" required></label>
-            <div class="offsite-booking-times"><label>Start<input name="start" type="time" required></label><label>End<input name="end" type="time" required></label></div>
-            <label>Road, business or site name<input name="site" type="text" maxlength="240" autocomplete="off" required placeholder="Client business or site"></label>
-            <label>Note (optional)<textarea name="note" rows="2" maxlength="1000"></textarea></label>
-            <button type="submit" data-offsite-booking-submit>Request booking approval</button>
-            <p class="small-text offsite-status" data-offsite-booking-status role="status" aria-live="polite"></p>
-          </form>
-          <h4>Your planned off-site work</h4>
-          <div class="offsite-entry-list" data-offsite-bookings aria-live="polite"><p class="small-text">Loading bookings…</p></div>
-        </section>
-        <h3 class="offsite-history-heading">Recent off-site entries</h3>
-        <div class="offsite-entry-list" data-offsite-entries aria-live="polite"><p class="small-text">Loading your entries…</p></div>
-      </section>
-      <section class="offsite-panel offsite-manager-panel" data-offsite-manager-queue hidden aria-labelledby="offsite-manager-title">
-        <h3 id="offsite-manager-title">Duty Manager sign-off</h3>
-        <p class="small-text">Review completed off-site entries. You cannot approve or reject your own entry.</p>
-        <p class="small-text offsite-status" data-offsite-manager-status role="status" aria-live="polite">Loading entries awaiting sign-off…</p>
-        <div class="offsite-entry-list" data-offsite-pending-list aria-live="polite"></div>
-        <h3 class="offsite-history-heading">Off-site booking approvals</h3>
-        <p class="small-text" data-offsite-booking-manager-status role="status" aria-live="polite">Loading booking requests…</p>
-        <div class="offsite-entry-list" data-offsite-booking-pending-list aria-live="polite"></div>
-      </section>
-    </div>
+  <section class="card offsite-page-card">
+    <div class="offsite-heading"><div><p class="eyebrow">Separate from timesheets</p><h2>Off-site appointments</h2><p>Book an appointment here. Assign an engineer from the shared calendar.</p></div></div>
+    <section class="offsite-panel" aria-labelledby="appointment-heading">
+      <h3 id="appointment-heading">Book off-site</h3>
+      <form data-appointment-form>
+        <label>Date<input name="workDate" type="date" required></label>
+        <label>ETA<input name="eta" type="time" required></label>
+        <label>Off-site location<input name="site" maxlength="240" required placeholder="Road, client or site name"></label>
+        <label>Email or phone number<input name="contact" maxlength="240" required autocomplete="off" placeholder="Contact email or phone"></label>
+        <label>Job card (optional)<select name="jobCard"><option value="">No linked job card</option></select></label><p class="small-text" data-job-card-status>Loading available job cards…</p>
+        <label>Note (optional)<textarea name="note" rows="2" maxlength="1000"></textarea></label>
+        <button type="submit">Submit Off-Site Appointment</button><p data-appointment-status role="status" aria-live="polite"></p>
+      </form>
+      <h3>Recent off-site entries</h3><div data-appointment-list class="offsite-entry-list" aria-live="polite">Loading appointments…</div>
+      <p><a href="index.html#portal-calendar-title">Open shared calendar to assign an engineer</a></p>
+    </section>
   </section>
 </main>
-<script defer src="../portal-api.js?v=portal-api-offsite-clock-20261023-v2"></script>
-<script defer src="offsite-clock.js?v=offsite-clock-20261023-v3"></script>
+<script defer src="../portal-api.js?v=offsite-appointments-20261203"></script>
+<script defer src="offsite-appointments-page.js?v=20261203"></script>
 </body>
 </html>
