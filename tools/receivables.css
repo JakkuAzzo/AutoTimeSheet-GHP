@@ -101,3 +101,8 @@ button.cell-bubble { text-align:left; cursor:pointer; color:inherit; width:100%;
 .stage-countdown { display:block; margin-top:.25rem; color:#405445; white-space:nowrap; }
 .receivable-stage-explanation { margin:.4rem 0; color:#405445; font-size:.85rem; }
 @media (max-width:1100px) { .receivable-table-content > .receivable-table-area { width:100%; flex:auto; } }
+
+.incomplete-help { position:relative; display:inline-block; font-size:.8rem; vertical-align:middle; }
+.incomplete-trigger { font:inherit; font-weight:600; color:#624600; background:#fff3cf; border:1px solid #b8953a; border-radius:999px; padding:.2rem .55rem; cursor:help; }
+.incomplete-tooltip { display:none; position:absolute; z-index:20; left:0; top:calc(100% + .35rem); width:min(23rem, 80vw); padding:.7rem .85rem; border-radius:.45rem; color:#fff; background:#183d28; box-shadow:0 4px 14px #0003; font-size:.85rem; font-weight:400; line-height:1.4; }
+.incomplete-help:hover .incomplete-tooltip, .incomplete-help:focus-within .incomplete-tooltip { display:block; }

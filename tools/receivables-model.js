@@ -49,6 +49,11 @@
     return Math.ceil(max / step) * step;
   }
   function barPercent(value, max) { return max > 0 ? Math.max(0, Math.min(100, Number(value) / max * 100)) : 0; }
+  function visiblePeriod(from, to, selected) {
+    var start = from || '', end = to || '';
+    if (selected) { if (!start || selected.start > start) start = selected.start; if (!end || selected.end < end) end = selected.end; }
+    return {start:start,end:end};
+  }
   function togglePeriod(current, selected) { return current === selected ? '' : selected; }
   function resizePeriod(range, side, month) { return side === 'start' ? {start:month > range.end ? range.end : month,end:range.end} : {start:range.start,end:month < range.start ? range.start : month}; }
   function followupChoice(value) { var key=String(value || '').trim().toLowerCase(); return key === 'paid' ? 'Paid' : key === 'unpaid' ? 'Unpaid' : key === 'n/a' ? 'N/A' : ''; }
@@ -88,5 +93,5 @@
     var next = months.findIndex(function (m) { return m > month; });
     return (next < 0 ? months.length : next) / months.length;
   }
-  return { dateCountdown:dateCountdown, collectionsStage:collectionsStage, followupChoice:followupChoice, splitOutstanding:splitOutstanding, dueCutoffPosition:dueCutoffPosition, resizePeriod:resizePeriod, groupInvoices: groupInvoices, filterInvoices: filterInvoices, monthlyTotals: monthlyTotals, axisScale:axisScale, barPercent:barPercent, togglePeriod:togglePeriod };
+  return { visiblePeriod:visiblePeriod, dateCountdown:dateCountdown, collectionsStage:collectionsStage, followupChoice:followupChoice, splitOutstanding:splitOutstanding, dueCutoffPosition:dueCutoffPosition, resizePeriod:resizePeriod, groupInvoices: groupInvoices, filterInvoices: filterInvoices, monthlyTotals: monthlyTotals, axisScale:axisScale, barPercent:barPercent, togglePeriod:togglePeriod };
 }));
