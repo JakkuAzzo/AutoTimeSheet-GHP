@@ -44,7 +44,7 @@
     description.textContent = card.querySelector('small').textContent;
     category.textContent = group.querySelector('h2').textContent;
     open.href = card.getAttribute('href');
-    open.textContent = 'Open ' + name;
+    open.textContent = card.dataset.toolCard === 'offsite' ? 'Open appointment tool' : 'Open ' + name;
     open.hidden = false;
     placeholderTitle.textContent = name;
     var transcriptCopy = transcripts[card.dataset.toolCard];
