@@ -3,7 +3,7 @@
   var api = window.GMTPortalApi, model = window.GMTReceivables, loading = window.GMTReceivablesLoading;
   var $ = function (id) { return document.getElementById(id); };
   var owner = '', tenantId = '', rows = [], followups = {}, followupsLoaded = false, hasSnapshot = false, isPartial = false, isArchiveFallback = false, retryBlockedUntil = 0, requestInFlight = false, archiveFallbackSupported = false, editing = null, sharedSnapshot = null;
-  var chartData = {}, selectedRange = null, dragSide = null;
+  var chartData = {}, selectedRange = null, dragSide = null, retryNoticeMode = false;
   var tableExpanded = {outstanding:true, notYetDue:true, undated:true, paid:true};
   var stageFilter = new Set();
   var tableWindowSizes = {outstanding:5,notYetDue:5,undated:5,paid:5}, tablePositions = {};
@@ -171,11 +171,13 @@
     var seconds=Math.ceil((retryBlockedUntil-Date.now())/1000);
     if (seconds <= 0) {
       if (retryBlockedUntil) { $('retry-countdown').hidden=false; $('retry-countdown').textContent='Retry available now (0 hrs 0 mins 0 secs).'; }
-      retryBlockedUntil=0; $('refresh').disabled=requestInFlight; $('refresh').textContent='Refresh from Xero'; return;
+      retryBlockedUntil=0; retryNoticeMode=false; $('retry-notice').hidden=false; $('refresh').removeAttribute('aria-expanded'); $('refresh').removeAttribute('aria-controls'); $('refresh').removeAttribute('aria-label'); $('refresh').disabled=requestInFlight; $('refresh').textContent='Refresh from Xero'; return;
     }
+    if (!retryNoticeMode) { retryNoticeMode=true; $('retry-notice').hidden=true; }
     var remaining=loading.formatRetryCountdown(seconds);
     $('retry-countdown').hidden=false; $('retry-countdown').textContent='Xero retry available in ' + remaining + '.';
-    $('refresh').disabled=true; $('refresh').textContent='Retry in ' + remaining;
+    $('refresh').disabled=false; $('refresh').textContent='Retry in ' + remaining;
+    $('refresh').setAttribute('aria-controls','retry-notice'); $('refresh').setAttribute('aria-expanded',String(!$('retry-notice').hidden)); $('refresh').setAttribute('aria-label','Retry in ' + remaining + '; ' + ($('retry-notice').hidden ? 'show' : 'hide') + ' Xero notice');
   }
   async function loadArchivedFallback(reason) {
     if (!archiveFallbackSupported) { $('status').textContent=reason; return false; }
@@ -325,7 +327,10 @@
     finally {button.disabled = false;}
   });
   ['company','search','from','to','currency','period'].forEach(function (id) {$(id).addEventListener('input',function () {if (id === 'currency') $('currency').dataset.selected = '1'; if (id === 'period') selectedRange = $('period').value ? {start:$('period').value,end:$('period').value} : null; render();});});
-  $('refresh').addEventListener('click',load);
+  $('refresh').addEventListener('click',function () {
+    if (retryBlockedUntil > Date.now()) { $('retry-notice').hidden = !$('retry-notice').hidden; updateRefreshAvailability(); return; }
+    if (!requestInFlight) load();
+  });
   setInterval(function () { if (londonToday() !== today) render(); }, 60000);
   var resizeTimer; window.addEventListener('resize', function () { clearTimeout(resizeTimer); resizeTimer = setTimeout(render, 120); });
   (async function () {
