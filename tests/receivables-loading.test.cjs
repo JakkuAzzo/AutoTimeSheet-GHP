@@ -26,3 +26,8 @@ archiveCollector.add(cached([invoice,{...invoice,invoice_id:'2'}],'2026-10-01T10
 assert.equal(archiveCollector.snapshot().invoices.length,2);
 assert.equal(archiveCollector.snapshot().duplicates,1);
 assert.equal(archiveCollector.snapshot().oldest,'2026-10-01T10:00:00Z');
+const {formatRetryCountdown} = require('../tools/receivables-loading.js');
+assert.equal(formatRetryCountdown(71668), '19 hrs 54 mins 28 secs');
+assert.equal(formatRetryCountdown(3601), '1 hr 0 mins 1 sec');
+assert.equal(formatRetryCountdown(60), '0 hrs 1 min 0 secs');
+assert.equal(formatRetryCountdown(0), '0 hrs 0 mins 0 secs');

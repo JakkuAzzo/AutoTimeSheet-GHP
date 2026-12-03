@@ -144,9 +144,10 @@
       if (!result || !result.snapshot) throw new Error('Shared snapshot refresh returned an invalid response');
       displayShared(result.snapshot); $('status').textContent = 'Xero refresh complete; the shared SharePoint snapshot has been updated.';
       await loadFollowups();
-    } catch (error) { rememberRetry(error); $('status').textContent = 'Could not refresh Xero: ' + (error.message || 'Please try again.') + ' The previous shared snapshot is still shown.'; }
+    } catch (error) { rememberRetry(error); $('status').textContent = 'Could not refresh Xero: ' + errorMessage(error, 'Please try again.') + ' The previous shared snapshot is still shown.'; }
     finally { requestInFlight = false; $('progress').hidden = true; updateRefreshAvailability(); }
   }
+  function errorMessage(error, fallback) { return error && error.status === 429 ? 'Xero has temporarily rate-limited invoice requests.' : (error.message || fallback); }
   function rememberRetry(error) {
     if (error.status !== 429 || !Number.isInteger(error.retryAfterSeconds) || error.retryAfterSeconds <= 0) return;
     var stored=0; try { stored=Number(localStorage.getItem('gmt-xero-receivables-retry-until')) || 0; } catch (_) {}
@@ -156,8 +157,13 @@
   }
   function updateRefreshAvailability() {
     var seconds=Math.ceil((retryBlockedUntil-Date.now())/1000);
-    if (seconds <= 0) { retryBlockedUntil=0; $('refresh').disabled=requestInFlight; $('refresh').textContent='Refresh from Xero'; return; }
-    $('refresh').disabled=true; $('refresh').textContent='Retry in ' + (seconds >= 60 ? Math.ceil(seconds/60) + ' min' : seconds + ' sec');
+    if (seconds <= 0) {
+      if (retryBlockedUntil) { $('retry-countdown').hidden=false; $('retry-countdown').textContent='Retry available now (0 hrs 0 mins 0 secs).'; }
+      retryBlockedUntil=0; $('refresh').disabled=requestInFlight; $('refresh').textContent='Refresh from Xero'; return;
+    }
+    var remaining=loading.formatRetryCountdown(seconds);
+    $('retry-countdown').hidden=false; $('retry-countdown').textContent='Xero retry available in ' + remaining + '.';
+    $('refresh').disabled=true; $('refresh').textContent='Retry in ' + remaining;
   }
   async function loadArchivedFallback(reason) {
     if (!archiveFallbackSupported) { $('status').textContent=reason; return false; }
@@ -178,6 +184,7 @@
   }
   async function load() {
     if (retryBlockedUntil > Date.now()) { if (!hasSnapshot) { requestInFlight=true; $('progress').hidden=false; try { if (!await loadArchivedFallback('Xero is rate-limited.')) $('cache-status').textContent='No complete cached snapshot is available yet.'; } catch (_) { $('cache-status').textContent='No complete cached snapshot or readable archive is available.'; } finally {requestInFlight=false; $('progress').hidden=true; updateRefreshAvailability();} } return; }
+    $('retry-countdown').hidden=true;
     if (sharedSnapshot) { await refreshShared(); return; }
     requestInFlight = true; $('refresh').disabled = true; $('progress').hidden = false;
     var cachedRows = rows, cachedStatus = $('cache-status').textContent, cachedTenant = tenantId;
@@ -210,13 +217,13 @@
           displayShared(saved.snapshot); $('status').textContent = 'Live invoices loaded and saved to the shared SharePoint snapshot.';
         } catch (cacheError) {
           rememberRetry(cacheError);
-          $('status').textContent = 'Live invoices loaded, but the shared snapshot could not be saved: ' + (cacheError.message || 'Please retry.');
+          $('status').textContent = 'Live invoices loaded, but the shared snapshot could not be saved: ' + errorMessage(cacheError, 'Please retry.');
           try { var newer = await api.receivablesSharedCache(tenantId); if (newer && newer.snapshot) { displayShared(newer.snapshot); $('status').textContent = 'Another complete shared snapshot is available.'; } } catch (_) {}
         }
       } else $('status').textContent = 'Live invoices loaded, but a shared snapshot could not be created in this browser.';
       await loadFollowups();
     } catch (error) {
-      var failureMessage = 'Could not refresh complete receivables: ' + (error.message || 'Please try again.');
+      var failureMessage = 'Could not refresh complete receivables: ' + errorMessage(error, 'Please try again.');
       $('status').textContent = failureMessage;
       rememberRetry(error);
       if (hadComplete) {

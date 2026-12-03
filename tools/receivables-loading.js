@@ -3,6 +3,11 @@
   else root.GMTReceivablesLoading = factory();
 }(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
+  function formatRetryCountdown(seconds) {
+    seconds = Math.max(0, Math.ceil(Number(seconds) || 0));
+    var hours = Math.floor(seconds / 3600), minutes = Math.floor(seconds % 3600 / 60), remaining = seconds % 60;
+    return hours + (hours === 1 ? ' hr ' : ' hrs ') + minutes + (minutes === 1 ? ' min ' : ' mins ') + remaining + (remaining === 1 ? ' sec' : ' secs');
+  }
   function valid(snapshot) {
     return snapshot && snapshot.complete === true && typeof snapshot.tenant_id === 'string' && !!snapshot.tenant_id && typeof snapshot.tenant_name === 'string' && Number.isFinite(Date.parse(snapshot.saved_at)) && Array.isArray(snapshot.invoices) && snapshot.invoices.every(function (r) { return r && typeof r.invoice_id === 'string' && !!r.invoice_id && (!(r.type === 'ACCREC' && ['AUTHORISED','PAID'].includes(r.status)) || (Number.isFinite(r.amount_due) && Number.isFinite(r.amount_paid) && !!r.currency)); });
   }
@@ -51,5 +56,5 @@
     }
     return {add:add,snapshot:snapshot};
   }
-  return { createArchiveAccumulator:createArchiveAccumulator, saveSnapshot:saveSnapshot, loadSnapshot:loadSnapshot, fetchWithRetry:fetchWithRetry, createPageAccumulator:createPageAccumulator };
+  return { formatRetryCountdown:formatRetryCountdown, createArchiveAccumulator:createArchiveAccumulator, saveSnapshot:saveSnapshot, loadSnapshot:loadSnapshot, fetchWithRetry:fetchWithRetry, createPageAccumulator:createPageAccumulator };
 }));
