@@ -1404,9 +1404,12 @@ button.timesheet-calendar-label:hover, button.timesheet-calendar-label:focus-vis
 .job-card-archive-meta dt { color: var(--muted); font-size: .76rem; font-weight: 800; }
 .job-card-archive-meta dd { margin: .1rem 0 0; overflow-wrap: anywhere; }
 .job-card-archive-preview { display: block; width: 100%; height: min(72vh, 740px); min-height: 360px; border: 1px solid var(--line); border-radius: .5rem; background: #e8ebe5; }
-.job-card-archive-open-preview { display: none; min-height: 44px; box-sizing: border-box; align-items: center; justify-content: center; padding: .65rem .9rem; color: var(--green); background: #fff; border: 1px solid var(--green-2); border-radius: .6rem; font-weight: 850; text-decoration: none; text-align: center; }
+.job-card-archive-open-preview { display: flex; min-height: 44px; box-sizing: border-box; align-items: center; justify-content: center; padding: .65rem .9rem; color: var(--green); background: #fff; border: 1px solid var(--green-2); border-radius: .6rem; font-weight: 850; text-decoration: none; text-align: center; }
 .job-card-archive-open-preview[hidden] { display: none; }
 .job-card-archive-ocr { max-height: 18rem; padding: .7rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: #f1f4ef; border: 1px solid var(--line); border-radius: .5rem; font: .8rem/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.job-card-archive-workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: .85rem; align-items: start; min-width: 0; }
+.job-card-archive-scan { min-width: 0; }
+.job-card-entry-heading { grid-column: 1 / -1; }
 .job-card-archive-review-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem; min-width: 0; }
 .job-card-archive-review-form label[data-wide] { grid-column: 1 / -1; }
 .job-card-archive-review-form textarea { min-height: 5rem; resize: vertical; }
@@ -1420,10 +1423,11 @@ button.timesheet-calendar-label:hover, button.timesheet-calendar-label:focus-vis
 }
 
 @media (max-width: 700px) {
-  .job-card-archive-layout { grid-template-columns: minmax(0, 1fr); }
+  .job-card-archive-layout, .job-card-archive-workspace { grid-template-columns: minmax(0, 1fr); }
   .job-card-archive-results { max-height: 42vh; }
   .job-card-archive-detail { padding: .7rem; }
   .job-card-archive-preview { display: none; }
+  .job-card-archive-scan { grid-row: 1; }
   .job-card-archive-open-preview:not([hidden]) { display: flex; }
   .job-card-archive .estimate-preview-toolbar { flex-direction: column; }
   .job-card-import-link { width: 100%; box-sizing: border-box; }

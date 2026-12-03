@@ -185,12 +185,14 @@ const tokenFor = async (upn, oid, name = 'GMT Staff') => {
   return `${head}.${body}.${Buffer.from(signature).toString('base64url')}`;
 };
 const employeeToken = await tokenFor('jason@gmt-services.co.uk', 'employee-oid');
+const hrToken = await tokenFor('hr@gmt-services.co.uk', 'hr-oid');
 const accountsToken = await tokenFor('acc.gmtelect@gmt-services.co.uk', 'accounts-oid', 'Accounts User');
 const routeEnv = {
   DB: d1,
   ENTRA_TENANT_ID: tenant,
   ENTRA_AUDIENCES: audience,
   ADMIN_UPNS: 'acc.gmtelect@gmt-services.co.uk',
+  HR_ADMIN_UPNS: 'hr@gmt-services.co.uk',
   JOB_CARD_ADMIN_UPNS: 'acc.gmtelect@gmt-services.co.uk',
   ALLOWED_ORIGINS: 'https://gmt-services.co.uk',
   SHAREPOINT_GRAPH_CLIENT_ID: 'test-client',
@@ -301,8 +303,15 @@ try {
   assert.equal(replay.status, 200, 'completed page import is safely retryable');
   assert.equal(db.prepare('SELECT COUNT(*) AS count FROM records WHERE record_id=?').get(pageEntry.recordId).count, 1);
 
+  const hrSearch = await call('/api/job-cards/archive/search?q=ACME', hrToken);
+  assert.equal(hrSearch.status, 200, 'HR staff can access the shared scanned archive');
   const employeeReview = await call(`/api/job-cards/archive/${pageEntry.recordId}/review`, employeeToken, { method: 'PATCH', body: { confirmedFields: { cardNumber: 'EC09200' }, state: 'confirmed' } });
-  assert.equal(employeeReview.status, 403, 'employees cannot alter confirmed metadata');
+  assert.equal(employeeReview.status, 200, 'signed-in staff can enter missing card details');
+  const savedDetail = await call(`/api/job-cards/archive/${pageEntry.recordId}`, employeeToken);
+  assert.equal((await savedDetail.json()).record.confirmed_fields.cardNumber, 'EC09200', 'saved staff input is returned when reopening the card');
+  assert.equal(db.prepare('SELECT actor_oid FROM job_card_archive_review_audit WHERE record_id=? ORDER BY created_at DESC LIMIT 1').get(pageEntry.recordId).actor_oid, 'employee-oid', 'manual edits retain the staff identity in the audit');
+  const anonymousReview = await call(`/api/job-cards/archive/${pageEntry.recordId}/review`, '', { method: 'PATCH', body: { confirmedFields: { cardNumber: 'X' } } });
+  assert.equal(anonymousReview.status, 401, 'anonymous users cannot edit archive details');
   const review = await call(`/api/job-cards/archive/${pageEntry.recordId}/review`, accountsToken, { method: 'PATCH', body: { confirmedFields: { cardNumber: 'EC09200', date: '2026-10-06', customer: 'ACME Electrical Ltd' }, state: 'confirmed', note: 'Verified against scan.' } });
   assert.equal(review.status, 200);
   assert.deepEqual((await review.json()).confirmedFields, { cardNumber: 'EC09200', date: '2026-10-06', customer: 'ACME Electrical Ltd' });

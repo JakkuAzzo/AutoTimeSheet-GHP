@@ -28,6 +28,7 @@ const sessions = new Map();
 const uploadedSources = new Set();
 const importedPages = new Set();
 const confirmedRecords = new Set();
+const savedFields = new Map();
 let activeRole = 'accounts';
 let sessionSequence = 0;
 const largeUploadRanges = [];
@@ -90,7 +91,7 @@ function archiveResult(recordId, pageNumber = 1) {
       report: 'Motor winding and bearing replacement',
       amount: ''
     },
-    confirmed_fields: confirmed ? { cardNumber: pageNumber === 1 ? 'EC09200' : 'MTA22900', date: '2026-03-15', customer: 'ACME Bearings Ltd', orderNumber: 'PO 8842', site: 'Croydon workshop', engineer: 'J Brown', report: 'Motor winding and bearing replacement', amount: '' } : {},
+    confirmed_fields: savedFields.get(recordId) || {},
     review_state: confirmed ? 'confirmed' : 'needs-review',
     review_note: '',
     ocr_text: '<img src=x onerror=window.__jobCardXss=1> EC09200 ACME Bearings PO 8842 J Brown motor winding'
@@ -175,6 +176,7 @@ const server = createServer(async (request, response) => {
     if ((pathname === `/api/job-cards/archive/${archiveId}/review` || pathname === `/api/job-cards/archive/${secondArchiveId}/review`) && request.method === 'PATCH') {
       const body = await readJson(request);
       reviews.push({ recordId: pathname.includes(secondArchiveId) ? secondArchiveId : archiveId, body });
+      savedFields.set(reviews.at(-1).recordId, body.confirmedFields);
       if (body.state === 'confirmed') confirmedRecords.add(reviews.at(-1).recordId);
       json(response, { ok: true, recordId: reviews.at(-1).recordId, confirmedFields: body.confirmedFields, reviewState: body.state, reviewedAt: '2026-10-06T12:00:00.000Z' });
       return;
@@ -254,7 +256,9 @@ try {
   await page.waitForTimeout(700);
   await page.locator('#job-card-scanned-archive').screenshot({ path: join(screenshotDir, 'job-card-archive-1280.png'), animations: 'disabled' });
   await page.getByText('INV-TEST-001').waitFor({ state: 'visible' });
-  assert.equal(await page.locator('#job-card-archive-review-form').count(), 1, 'Accounts can correct OCR candidates');
+  assert.equal(await page.locator('#job-card-archive-review-form').count(), 1, 'staff can correct OCR candidates');
+  assert.equal(await page.getByRole('heading', { name: 'Enter or correct card details' }).count(), 1);
+  assert.equal(await page.locator('#job-card-archive-review-form').evaluate(el => el.compareDocumentPosition(document.querySelector('#job-card-archive-preview')) & Node.DOCUMENT_POSITION_FOLLOWING), 4, 'entry form precedes the scan so it can be found');
   assert.equal(await page.locator('#job-card-import-link').isVisible(), true, 'Accounts can reach the import screen');
 
   const widths = [320, 375, 768, 1024, 1440];
@@ -361,10 +365,10 @@ try {
   await page.locator('#job-card-archive-review-form [name="cardNumber"]').fill('EC09200');
   await page.locator('#job-card-archive-review-form [name="state"]').selectOption('confirmed');
   await page.locator('#job-card-archive-review-form button[type="submit"]').click();
-  await page.getByText('Accounts review saved.').waitFor({ state: 'visible' });
+  await page.getByText('Card details saved.').waitFor({ state: 'visible' });
   assert.deepEqual(reviews.at(-1).body.confirmedFields.cardNumber, 'EC09200');
   assert.equal(reviews.at(-1).body.state, 'confirmed');
-  await page.getByText('Accounts confirmed record').waitFor({ state: 'visible' });
+  await page.getByText('Confirmed record').waitFor({ state: 'visible' });
 
   activeRole = 'employee';
   const employeeHistoryResponse = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/history');
@@ -372,7 +376,17 @@ try {
   await employeeHistoryResponse;
   await page.waitForFunction(() => document.querySelectorAll('.job-card-archive-result').length === 1, null, { timeout: 10000 });
   await page.waitForFunction(() => document.querySelector('#job-card-archive-preview')?.src.startsWith('blob:'), null, { timeout: 5000 });
-  assert.equal(await page.locator('#job-card-archive-review-form').count(), 0, 'employees can search and preview but cannot edit confirmed fields');
+  assert.equal(await page.locator('#job-card-archive-review-form').count(), 1, 'employees can enter missing fields');
+  await page.locator('#job-card-archive-review-form [name=amount]').fill('125.50');
+  await page.locator('#job-card-archive-review-form button[type=submit]').click();
+  await page.getByText('Card details saved.').waitFor({ state: 'visible' });
+  assert.equal(reviews.at(-1).body.confirmedFields.amount, '125.50', 'staff input is submitted');
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForFunction(() => document.querySelector('#job-card-archive-review-form [name=amount]')?.value === '125.50');
+  await page.locator('#job-card-archive-review-form [name=customer]').fill('');
+  await page.locator('#job-card-archive-review-form button[type=submit]').click();
+  await page.getByText('Card details saved.').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#job-card-archive-review-form [name=customer]').inputValue(), '', 'clearing an incorrect OCR suggestion stays cleared');
   assert.equal(await page.locator('#job-card-import-link').isVisible(), false, 'employees do not see the import control');
   assert.equal(await page.getByText('INV-TEST-001').count(), 1, 'existing invoice display still appears for an employee');
   assert.equal(await page.locator('#job-card-archive-invoice-links [data-record-invoice-link]').count(), 0, 'employees cannot use Accounts invoice linking controls');
