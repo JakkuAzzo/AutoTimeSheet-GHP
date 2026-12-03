@@ -4614,7 +4614,12 @@ async function listXeroInvoices(env, tenantId = '', options = {}) {
   const responseText = await response.text();
   let body = null;
   try { body = responseText ? JSON.parse(responseText) : null; } catch (_) {}
-  if (!response.ok) throw Object.assign(new Error(xeroErrorMessage(body, `Xero invoice list failed (${response.status})`)), { status: 502 });
+  if (!response.ok) {
+    const code = Number(response.status);
+    console.warn('Xero invoice list request failed', {upstreamStatus:code});
+    const detail = code === 429 ? 'Xero has temporarily rate-limited invoice requests.' : code === 401 || code === 403 ? 'Xero rejected access to invoices.' : code >= 500 ? 'Xero is temporarily unavailable.' : 'Xero rejected the invoice request.';
+    throw Object.assign(new Error(xeroErrorMessage(body, `Xero invoice list failed (${code})`)), {status:502,publicMessage:`${detail} (Xero HTTP ${code})`});
+  }
   if (!Array.isArray(body?.Invoices)) {
     throw Object.assign(new Error('Xero invoice list returned an invalid response'), { status: 502 });
   }
