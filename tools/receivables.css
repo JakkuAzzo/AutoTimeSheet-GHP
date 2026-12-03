@@ -64,3 +64,31 @@ button.cell-bubble { text-align:left; cursor:pointer; color:inherit; width:100%;
 .collections-stage-0 > td { background:#f1f5f1; } .collections-stage-1 > td { background:#e7f5e3; } .collections-stage-2 > td { background:#d9efd9; } .collections-stage-3 > td { background:#fff0cf; } .collections-stage-4 > td { background:#ffe3d0; } .collections-stage-5 > td { background:#ffd5bd; } .collections-stage-6 > td { background:#ffe0e3; } .collections-stage-7 > td { background:#ffd1d1; }
 @media (max-width: 850px) { .receivable-table-content { flex-direction:column-reverse; } .receivable-table-content > .table-scroll { width:100%; flex:auto; } .stage-filters { width:100%; flex:auto; } }
 .stage-filter-note { margin:.2rem 0 .65rem; font-size:.78rem; line-height:1.35; color:#3c5040; }
+/* Keep wide financial tables readable; scroll the table, not the whole page. */
+.receivable-table-content > .table-scroll { overflow-x:auto; overscroll-behavior-inline:contain; max-width:100%; margin-top:0; }
+.receivable-grid.portal-table { table-layout:auto; width:max-content; min-width:100%; }
+.receivable-grid th, .receivable-grid td { overflow-wrap:normal; word-break:normal; line-height:1.35; }
+.receivable-grid th { white-space:normal; }
+.receivable-grid td { min-width:8rem; }
+.receivable-grid[data-table-kind="outstanding"] th:nth-child(1), .receivable-grid[data-table-kind="outstanding"] td:nth-child(1),
+.receivable-grid[data-table-kind="outstanding"] th:nth-child(2), .receivable-grid[data-table-kind="outstanding"] td:nth-child(2) { min-width:8rem; }
+.receivable-grid[data-table-kind="outstanding"] th:nth-child(3), .receivable-grid[data-table-kind="outstanding"] td:nth-child(3) { min-width:12rem; }
+.receivable-grid th:not(:last-child), .receivable-grid td:not(:last-child) { max-width:20rem; }
+.receivable-grid .receivable-cell { min-width:10rem; max-width:16rem; }
+.receivable-grid .stage-badge { white-space:normal; overflow-wrap:normal; }
+.receivable-grid .cell-add { color:#204b2a; background:#f8fcf7; border-color:#749776; font-size:.85rem; font-weight:700; min-height:2.4rem; padding:.45rem .65rem; white-space:nowrap; }
+.receivable-grid .cell-add:hover, .receivable-grid .cell-add:focus-visible { background:#e1efdf; border-color:#174c25; }
+.receivable-grid button[data-edit] { min-width:8rem; padding:.5rem .75rem; white-space:nowrap; }
+.stage-filters { box-sizing:border-box; min-width:0; flex-basis:18rem; }
+.stage-filters fieldset { min-width:0; }
+.stage-filters label { display:grid; grid-template-columns:1.1rem minmax(0,1fr); align-items:start; gap:.55rem; min-width:0; overflow-wrap:normal; line-height:1.4; font-weight:600; }
+.stage-filter-label { min-width:0; overflow-wrap:normal; word-break:normal; }
+.stage-filters input[type="checkbox"], .followup-status-options input[type="radio"] { appearance:auto; box-sizing:border-box; display:inline-block; flex:none; width:1rem; height:1rem; min-width:1rem; min-height:1rem; max-width:none; margin:0; padding:0; border-radius:0; accent-color:#14552a; }
+.stage-filters input[type="checkbox"] { margin-top:.15rem; }
+.followup-status-options { min-width:13.5rem; gap:.4rem .8rem; }
+.followup-status-options label { min-width:0; font-size:.85rem; font-weight:600; overflow-wrap:normal; }
+@media (max-width:1100px) { .receivable-table-content { flex-direction:column-reverse; } .receivable-table-content > .table-scroll { width:100%; flex:auto; } .stage-filters { width:100%; flex:auto; } .stage-filters fieldset { display:grid; grid-template-columns:repeat(auto-fit,minmax(13rem,1fr)); gap:.15rem .8rem; } .stage-filters legend { grid-column:1/-1; } .stage-filter-note { grid-column:1/-1; } }
+.receivable-grid .receivable-cell button.cell-add { color:#204b2a; background:#f8fcf7; border-color:#749776; font-size:.85rem; font-weight:700; min-height:2.4rem; padding:.45rem .65rem; white-space:nowrap; }
+.receivable-grid .receivable-cell button.cell-add:hover, .receivable-grid .receivable-cell button.cell-add:focus-visible { background:#e1efdf; border-color:#174c25; }
+.receivable-grid .receivable-cell button.cell-add:disabled { color:#526a55; opacity:.75; }
+.receivable-scroll-hint { margin:.4rem 0 0; color:#425845; font-size:.8rem; }
