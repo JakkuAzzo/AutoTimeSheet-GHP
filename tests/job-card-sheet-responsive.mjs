@@ -22,7 +22,7 @@ assert.match(mobileTopline, /grid-template-columns:\s*minmax\(0,\s*[\d.]+fr\)\s+
 assert.match(mobileNumber, /min-width:\s*0/, 'the mobile job-card number can shrink below its prior fixed minimum');
 assert.match(miniSummary, /white-space:\s*normal/, 'collapsed timesheet summaries wrap so their details remain visible');
 assert.doesNotMatch(miniSummary, /overflow:\s*hidden|text-overflow:\s*ellipsis/, 'collapsed timesheet summaries do not silently truncate details');
-assert.match(jobsPageHtml, /portal\.css\?v=portal-responsive-layout-20261016-v6/, 'job history loads the cache-busted portal stylesheet that contains its shrinkable layout');
+assert.match(jobsPageHtml, /portal\.css\?v=job-card-readability-20261203/, 'job history loads the cache-busted portal stylesheet that contains its shrinkable layout');
 
 const require = createRequire(new URL('../package.json', import.meta.url));
 const { chromium } = require('playwright');
@@ -35,7 +35,7 @@ try {
   const historyReference = `jobcard-${'b'.repeat(64)}-0001`;
   await page.setContent(`<!doctype html><html><head><style>${stylesCss}\n${portalCss}\n${estimateCss}</style></head><body>
     <main class="app-main"><section class="card estimate-history-panel"><div class="estimate-history-layout job-card-history-layout">
-      <div class="estimate-history-list"><button class="estimate-history-item"><strong>${historyReference}</strong><span>Customer</span><small>MTA card · no date · Archived</small></button></div>
+      <div class="estimate-history-list">${Array.from({length: 20}, (_, index) => `<button class="estimate-history-item"><strong>${historyReference}</strong><span>Customer ${index}</span><small>MTA card · no date · Archived</small></button>`).join('')}</div>
       <article class="job-card-history-preview">Select a card</article><section class="record-invoice-links card">Invoices</section>
     </div></section></main></body></html>`);
 
@@ -58,6 +58,8 @@ try {
         referenceText: reference.textContent
       };
     });
+    const overlap = await page.locator('.estimate-history-item').evaluateAll(items => items[0].getBoundingClientRect().bottom > items[1].getBoundingClientRect().top + 1 || [...items[0].children].some(child => child.getBoundingClientRect().bottom > items[0].getBoundingClientRect().bottom + 1));
+    assert.equal(overlap, false, `${width}px history entries contain their text and do not overlap`);
     assert.equal(history.document.scroll, history.document.client, `${width}px job-card history has no horizontal page overflow`);
     assert.equal(history.layoutDisplay, 'grid', `${width}px job-card history uses its responsive grid layout`);
     assert.ok(history.list.left >= -1 && history.list.right <= width + 1, `${width}px job-card list remains inside the screen`);

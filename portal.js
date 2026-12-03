@@ -422,7 +422,7 @@
     const markup = rows.map((record) => {
       const candidates = record.candidates || {};
       const confirmed = record.confirmed_fields || {};
-      const reference = confirmed.cardNumber || candidates.cardNumber || record.record_id;
+      const reference = confirmed.cardNumber || candidates.cardNumber || `${record.card_type || 'Job'} card · ${record.source_file || 'scanned record'} page ${record.source_page || ''}`;
       const customer = confirmed.customer || candidates.customer || 'Customer needs review';
       const date = confirmed.date || candidates.date || 'Date needs review';
       const confidence = record.mean_ocr_confidence == null ? 'OCR confidence unavailable' : `OCR confidence ${Math.round(Number(record.mean_ocr_confidence))}%`;
@@ -781,8 +781,8 @@
   async function loadProtectedJobs() {
     if (!portalApiEnabled()) return;
     try {
-      const body = await window.GMTPortalApi.history('job-cards');
-      const remoteJobs = (body && Array.isArray(body.records) ? body.records : []).map((record) => ({
+      const body = await window.GMTPortalApi.history('job-cards', { excludeArchiveImports: true });
+      const remoteJobs = (body && Array.isArray(body.records) ? body.records : []).filter((record) => record.action !== 'archive_import').map((record) => ({
         id: record.source_record_id,
         ref: record.job_ref || record.source_record_id,
         client: record.client || '',

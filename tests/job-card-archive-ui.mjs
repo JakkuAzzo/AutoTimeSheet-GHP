@@ -133,7 +133,7 @@ const server = createServer(async (request, response) => {
     }
 
     if (pathname === '/api/history' && request.method === 'GET') {
-      json(response, { records: [], meta: { is_admin: activeRole === 'accounts', is_job_card_admin: activeRole === 'accounts' } });
+      json(response, { records: [{ source_record_id: archiveId, action: 'archive_import', status: 'Archived' }, { source_record_id: 'submitted-1', job_ref: 'GMT-123', client: 'Example customer', action: 'new', status: 'Received' }], meta: { is_admin: activeRole === 'accounts', is_job_card_admin: activeRole === 'accounts' } });
       return;
     }
     if (pathname === '/api/xero/status' && request.method === 'GET') {
@@ -242,6 +242,9 @@ try {
 
   await page.goto(`${baseUrl}/jobs/`, { waitUntil: 'load' });
   await page.waitForFunction(() => document.querySelectorAll('.job-card-archive-result').length === 1, null, { timeout: 10000 });
+  await page.waitForFunction(() => document.querySelector('#job-card-list')?.textContent.includes('GMT-123'));
+  assert.equal(await page.locator('#job-card-list [data-job-select]').count(), 1, 'scanned imports do not appear as empty submitted forms');
+  assert.doesNotMatch(await page.locator('#job-card-list').innerText(), /jobcard-[a-f0-9]{64}/, 'internal archive IDs do not replace readable job references');
   assert.match(await page.locator('#job-card-archive-results').innerText(), /EC09200[\s\S]*ACME Bearings Ltd/, 'scanned job cards are named by useful OCR reference and customer');
   assert.match(await page.locator('#job-card-archive-results').innerText(), /OCR candidate/, 'unconfirmed OCR labels remain explicitly marked as candidates');
   assert.doesNotMatch(await page.locator('#job-card-archive-detail header').innerText(), new RegExp(archiveId), 'the stable hash ID is not presented as the job-card name');
