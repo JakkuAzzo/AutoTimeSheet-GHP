@@ -6,6 +6,7 @@ import payPeriods from '../../pay-periods.js';
 import { deduplicateProviderRecords, removeStaleAbsenceRows } from './provider-reconciliation.js';
 import { canonicalEstimateInput, createEstimateIndexStore, correlateEstimateRecords } from './estimate-index.js';
 import { normalizeEstimateArchiveRecord, queryEstimateArchive, upsertEstimateArchive, upsertEstimateAssociation } from './estimate-archive.js';
+import { linkArchivedJobCardInvoice, linkSubmittedJobCardInvoice } from './job-card-invoice-link.js';
 import { getJobCardArchiveRecord, getJobCardBatch, jobCardBatchStatus, normalizeJobCardEntry, queryJobCardArchive, reviewJobCardArchive, startJobCardBatch, upsertJobCardArchive, upsertJobCardSourceFile } from './job-card-archive.js';
 import { offsiteClockEndpoint } from './offsite-clock.js';
 import { completeJobCardAttachmentUpload, expireJobCardAttachmentUploadSession, findCompletedJobCardAttachment, getJobCardAttachment, getJobCardAttachmentUploadSession, listJobCardAttachments, normalizeJobCardAttachmentMetadata, readJobCardAttachmentBytes, reserveJobCardAttachmentUploadSession } from './job-card-attachments.js';
@@ -1766,6 +1767,13 @@ async function jobCardArchiveReviewEndpoint(request, env, identity, recordId, or
   const body = await readJson(request);
   const result = await reviewJobCardArchive(env, recordId, body, identity);
   return json({ ok: true, ...result }, 200, origin || '');
+}
+
+async function jobCardArchiveInvoiceLinkEndpoint(request, env, identity, origin, recordId, lookup = lookupXeroInvoice) {
+  requireXeroAdmin(identity);
+  const body = await readJson(request);
+  const result = await linkArchivedJobCardInvoice(env, recordId, body.invoiceNumber, identity, (number) => lookup(env, body.tenantId || '', number));
+  return json(result, 200, origin || '');
 }
 
 async function jobCardArchiveContentEndpoint(env, identity, recordId, origin) {
@@ -5204,7 +5212,7 @@ async function linkXeroInvoice(request, env, identity, origin, invoiceId) {
   return json({ ok: true, linked_count: records.length }, 200, origin || '');
 }
 
-async function syncXeroJobCard(request, env, identity, origin, recordId) {
+async function syncXeroJobCard(request, env, identity, origin, recordId, lookup = lookupXeroInvoice) {
   requireXeroAdmin(identity);
   const existing = await env.DB.prepare('SELECT * FROM records WHERE record_id = ?').bind(recordId).first();
   if (!existing) return json({ error: 'Record not found' }, 404, origin || '');
@@ -5214,8 +5222,9 @@ async function syncXeroJobCard(request, env, identity, origin, recordId) {
   const payload = payloadObject(existing);
   const invoiceNumber = text(body.invoiceNumber || body.invoice_number || payload.invoiceNumber, '', 255);
   if (!invoiceNumber) return json({ error: 'Invoice number is required before linking a job card to Xero' }, 400, origin || '');
-  const result = await lookupXeroInvoice(env, body.tenantId || body.tenant_id, invoiceNumber);
+  const result = await lookup(env, body.tenantId || body.tenant_id, invoiceNumber);
   if (!result.invoice) return json({ error: `No Xero invoice matched ${invoiceNumber}`, tenant: result.tenant }, 404, origin || '');
+  if (result.invoices.length !== 1) return json({ error: 'Multiple invoices matched that number. Check the number before linking.' }, 409, origin || '');
   const invoice = result.invoice;
   const mergedPayload = {
     ...payload,
@@ -5241,6 +5250,7 @@ async function syncXeroJobCard(request, env, identity, origin, recordId) {
     payload: mergedPayload
   }, { ...identity, name: existing.employee_name }, existing);
   await saveRecord(env, input, identity, existing);
+  await storeXeroInvoiceLinks(env, result.tenant, invoice.invoice_id, [existing], identity);
   const updated = await env.DB.prepare(`SELECT r.*, q.status AS dispatch_status, q.attempts AS dispatch_attempts,
       q.queued_at AS dispatch_queued_at, q.last_sent_at AS dispatch_last_sent_at,
       q.last_error AS dispatch_last_error FROM records r LEFT JOIN dispatch_queue q ON q.record_id = r.record_id
@@ -5551,6 +5561,10 @@ async function handle(request, env, ctx) {
   if (url.pathname === '/api/admin/job-card-batches/complete' && request.method === 'POST') return jobCardBatchCompleteEndpoint(request, env, identity, origin || '');
   if (url.pathname === '/api/admin/job-cards/import' && request.method === 'POST') return jobCardImportEndpoint(request, env, identity, origin || '');
   if (url.pathname === '/api/job-cards/archive/search' && request.method === 'GET') return listJobCardArchiveEndpoint(request, env, identity, origin || '');
+  const jobCardInvoiceLinkMatch = url.pathname.match(/^\/api\/job-cards\/archive\/([^/]+)\/invoice-link$/);
+  if (jobCardInvoiceLinkMatch && request.method === 'POST') {
+    return jobCardArchiveInvoiceLinkEndpoint(request, env, identity, origin || '', decodeURIComponent(jobCardInvoiceLinkMatch[1]));
+  }
   const jobCardArchiveContentMatch = url.pathname.match(/^\/api\/job-cards\/archive\/([^/]+)\/content$/);
   if (jobCardArchiveContentMatch && request.method === 'GET') {
     return jobCardArchiveContentEndpoint(env, identity, decodeURIComponent(jobCardArchiveContentMatch[1]), origin || '');
@@ -5671,6 +5685,13 @@ async function handle(request, env, ctx) {
   const xeroInvoiceMatch = url.pathname.match(/^\/api\/xero\/invoices\/([^/]+)$/);
   if (xeroInvoiceMatch && request.method === 'GET') return xeroInvoiceDetailEndpoint(request, env, identity, origin || '', decodeURIComponent(xeroInvoiceMatch[1]));
   if (xeroInvoiceMatch && request.method === 'PATCH') return updateXeroInvoice(request, env, identity, origin || '', decodeURIComponent(xeroInvoiceMatch[1]));
+  const submittedJobInvoiceLinkMatch = url.pathname.match(/^\/api\/records\/job-cards\/([^/]+)\/invoice-link$/);
+  if (submittedJobInvoiceLinkMatch && request.method === 'POST') {
+    requireXeroAdmin(identity);
+    const body = await readJson(request);
+    const result = await linkSubmittedJobCardInvoice(env, decodeURIComponent(submittedJobInvoiceLinkMatch[1]), body.invoiceNumber, identity, number => lookupXeroInvoice(env, body.tenantId || '', number));
+    return json(result, 200, origin || '');
+  }
   const recordInvoiceLinksMatch = url.pathname.match(/^\/api\/records\/([^/]+)\/([^/]+)\/invoices$/);
   if (recordInvoiceLinksMatch && request.method === 'GET') return recordInvoiceLinksEndpoint(request, env, identity, origin || '', decodeURIComponent(recordInvoiceLinksMatch[1]), decodeURIComponent(recordInvoiceLinksMatch[2]));
   const xeroJobSyncMatch = url.pathname.match(/^\/api\/xero\/job-cards\/([^/]+)\/sync$/);
@@ -5821,6 +5842,8 @@ export default {
 };
 
 export {
+  syncXeroJobCard,
+  jobCardArchiveInvoiceLinkEndpoint,
   adminDispatchQueued,
   adminQueueStatus,
   normaliseInput,

@@ -562,6 +562,14 @@
     return request("/api/xero/invoices/" + encodeURIComponent(invoiceId) + "/links" + (params.toString() ? "?" + params.toString() : ""), { method: "GET" });
   }
 
+  function linkArchivedJobCardInvoice(recordId, invoiceNumber) {
+    return request('/api/job-cards/archive/' + encodeURIComponent(recordId) + '/invoice-link', { method: 'POST', body: { invoiceNumber: invoiceNumber } });
+  }
+
+  function linkSubmittedJobCardInvoice(recordId, invoiceNumber, tenantId) {
+    return request('/api/records/job-cards/' + encodeURIComponent(recordId) + '/invoice-link', { method: 'POST', body: { invoiceNumber: invoiceNumber, tenantId: tenantId || '' } });
+  }
+
   function recordInvoiceLinks(kind, recordId) {
     return request("/api/records/" + encodeURIComponent(kind) + "/" + encodeURIComponent(recordId) + "/invoices", { method: "GET" });
   }
@@ -657,6 +665,8 @@
     xeroLinkInvoice: xeroLinkInvoice,
     xeroInvoiceLinks: xeroInvoiceLinks,
     recordInvoiceLinks: recordInvoiceLinks,
+    linkArchivedJobCardInvoice: linkArchivedJobCardInvoice,
+    linkSubmittedJobCardInvoice: linkSubmittedJobCardInvoice,
     estimateIndexUpsert: estimateIndexUpsert,
     xeroLookupInvoice: xeroLookupInvoice,
     xeroSyncJobCard: xeroSyncJobCard
