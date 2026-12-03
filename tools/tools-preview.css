@@ -5,12 +5,13 @@
 .tools-list-heading p:last-child { margin:.4rem 0 0; color:#52645a; }
 .tools-kicker, .preview-topline { color:#687f6e; font-size:.75rem; font-weight:700; letter-spacing:.1em; }
 .tools-list .portal-tool-group { margin:0 0 1.3rem; }
-.tools-list .portal-tool-group h2 { font-size:.9rem; color:#526b5a; margin:0 0 .5rem; }
+.tools-list .portal-tool-group > h2 { font-size:.9rem; color:#526b5a; margin:0 0 .5rem; }
 .tools-list .portal-card-grid { display:grid; grid-template-columns:1fr; gap:.35rem; }
 .tools-list .portal-feature-card { display:block; min-height:0; padding:.8rem 1rem; border:1px solid transparent; border-radius:9px; background:transparent; box-shadow:none; color:#183b2a; text-decoration:none; }
 .tools-list .portal-feature-card:hover, .tools-list .portal-feature-card:focus-visible { background:#eef5ef; }
 .tools-list .portal-feature-card.is-selected { background:#e6f1e8; border-color:#8ab697; box-shadow:inset 3px 0 #267244; }
 .tools-list .portal-feature-card small { display:none; }
+.tool-preview[hidden] { display:none; }
 .tool-preview { overflow:hidden; background:#fff; border:1px solid #d9e1db; border-radius:18px; box-shadow:0 10px 28px rgba(21,55,35,.07); }
 .preview-topline { display:flex; justify-content:space-between; gap:1rem; padding:1.25rem 1.5rem; }
 .preview-media { margin:0 1.5rem; aspect-ratio:16/9; border-radius:12px; background:#183e2b; overflow:hidden; }
@@ -24,7 +25,7 @@
 .preview-details p[data-preview-description] { color:#52645a; line-height:1.6; max-width:55ch; }
 .preview-open { display:inline-block; margin-top:.75rem; padding:.8rem 1.2rem; background:#21643a; border-radius:8px; color:white; text-decoration:none; font-weight:700; }
 .preview-open:hover, .preview-open:focus-visible { background:#164b2b; color:white; }
-@media (max-width:700px) { .tools-layout { grid-template-columns:1fr; gap:1rem; } .tools-list { padding:1.1rem; } .tool-preview { scroll-margin-top:1rem; } }
+@media (max-width:700px) { .tools-layout { grid-template-columns:1fr; gap:1rem; } .tools-list { padding:1.1rem; } .tools-list .tool-preview { margin:.25rem 0 .75rem; border-radius:12px; box-shadow:none; scroll-margin-top:1rem; } .tools-list .preview-media { margin:0 1rem; } .tools-list .preview-topline, .tools-list .preview-details { padding:1rem; } .tools-list .preview-video-options { padding:1rem 1rem 0; } }
 .tools-list .portal-feature-card[hidden] { display:none; }
 
 .preview-video-options { display:flex; gap:.5rem; padding:1rem 1.5rem 0; flex-wrap:wrap; }
