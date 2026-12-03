@@ -54,8 +54,11 @@ try {
   assert.match(portalRoot, /responsive-tables\.js\?v=/);
   assert.match(portalRoot, /responsive-tables\.css\?v=/);
   assert.match(portalRoot, /href="offsite-clock\.html"/);
-  assert.match(offsiteClockPage, /offsite-clock\.js\?v=/);
-  assert.ok(fs.existsSync(path.join(output, 'portal', 'offsite-clock.js')));
+  assert.match(offsiteClockPage, /offsite-appointments-page\.js\?v=/);
+  assert.ok(fs.existsSync(path.join(output, 'portal', 'offsite-appointments-page.js')));
+  assert.ok(fs.existsSync(path.join(output, 'portal', 'offsite-dashboard.js')));
+  assert.ok(fs.existsSync(path.join(output, 'portal', 'offsite-calendar.js')));
+  assert.match(offsiteClockPage, /index\.html#portal-calendar-title/);
   assert.ok(fs.existsSync(path.join(output, 'portal', 'offsite-clock.css')));
   assert.ok(fs.existsSync(path.join(output, 'timesheet-clock-transport.js')));
   assert.ok(fs.existsSync(path.join(output, 'timesheet-row-policy.js')));

@@ -26,7 +26,7 @@
     if (/task/.test(kind)) return "tasks";
     if (/enquir|contact/.test(kind)) return "enquiries";
     if (/invoice/.test(kind)) return "invoices";
-    if (/calendar|event|training|meeting/.test(kind)) return "calendar";
+    if (/calendar|event|training|meeting|off.?site/.test(kind)) return "calendar";
     return "other";
   }
   function eventVisible(event) {
@@ -139,9 +139,12 @@
     var derived = typeof helper.recordsToEvents === "function"
       ? helper.recordsToEvents(authorised, { employees: employees })
       : [];
+    var appointments = [];
+    try { if (window.GMTOffsiteCalendar) appointments = await window.GMTOffsiteCalendar.events(); }
+    catch (_) { historyIncomplete = true; }
     events = typeof helper.mergeEvents === "function"
-      ? helper.mergeEvents(published.concat(derived), { employees: employees })
-      : published.concat(derived);
+      ? helper.mergeEvents(published.concat(derived, appointments), { employees: employees })
+      : published.concat(derived, appointments);
 
     if (status) {
       var count = events.length;
@@ -165,6 +168,12 @@
     }
     render();
   }
+
+  document.addEventListener('gmtoffsiteassignment', function (event) {
+    var a = event.detail;
+    events = events.map(function (item) { return item.id === a.id && item.type === 'Off-site appointment' ? Object.assign({}, item, {owner:a.assignedUpn, detail:a.site + ' · ' + (a.assignedUpn || 'Unassigned')}) : item; });
+    render();
+  });
 
   if (previous) previous.addEventListener("click", function () { viewDate = new Date(viewDate.getFullYear(), viewDate.getMonth() - 1, 1); render(); });
   if (next) next.addEventListener("click", function () { viewDate = new Date(viewDate.getFullYear(), viewDate.getMonth() + 1, 1); render(); });
