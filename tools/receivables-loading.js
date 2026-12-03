@@ -39,5 +39,17 @@
     }
     return {add:add,snapshot:snapshot};
   }
-  return { saveSnapshot:saveSnapshot, loadSnapshot:loadSnapshot, fetchWithRetry:fetchWithRetry, createPageAccumulator:createPageAccumulator };
+  function createArchiveAccumulator() {
+    var seen=new Set(), invoices=[], tenant=null, oldest='', duplicates=0, skipped=0;
+    function snapshot() { return {invoices:invoices.slice(),tenant:tenant,oldest:oldest,duplicates:duplicates,skipped:skipped}; }
+    function add(result) {
+      if (!result || !result.tenant || !result.tenant.tenant_id || !result.archive || result.archive.source !== 'sharepoint' || !result.archive.stored || !Number.isFinite(Date.parse(result.archive.cached_at)) || !Array.isArray(result.invoices) || !result.pagination || typeof result.pagination.has_more !== 'boolean') throw new Error('Invalid archived invoice page');
+      if (tenant && tenant.tenant_id !== result.tenant.tenant_id) throw new Error('Archived organisation changed');
+      tenant=result.tenant; if (!oldest || Date.parse(result.archive.cached_at)<Date.parse(oldest)) oldest=result.archive.cached_at;
+      result.invoices.forEach(function(r) { if (!r || !r.invoice_id) {skipped++;return;} if (seen.has(r.invoice_id)) {duplicates++;return;} seen.add(r.invoice_id); if (r.type === 'ACCREC' && ['AUTHORISED','PAID'].includes(r.status)) { if (!Number.isFinite(r.amount_due) || !Number.isFinite(r.amount_paid) || !r.currency) {skipped++;return;} invoices.push(r); } });
+      return snapshot();
+    }
+    return {add:add,snapshot:snapshot};
+  }
+  return { createArchiveAccumulator:createArchiveAccumulator, saveSnapshot:saveSnapshot, loadSnapshot:loadSnapshot, fetchWithRetry:fetchWithRetry, createPageAccumulator:createPageAccumulator };
 }));

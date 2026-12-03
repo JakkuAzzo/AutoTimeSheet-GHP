@@ -59,7 +59,7 @@ globalThis.fetch = async (input, init = {}) => {
   }
   if (url.includes('/api.xro/2.0/Invoices?')) {
     xeroReads += 1;
-    if (invoiceErrorStatus) return new Response(JSON.stringify({Message:'private provider details'}),{status:invoiceErrorStatus});
+    if (invoiceErrorStatus) return new Response(JSON.stringify({Message:'private provider details'}),{status:invoiceErrorStatus,headers:{'retry-after':'45'}});
     if (malformedInvoiceResponse) return new Response('{"Message":"unexpected response"}', { status: 200 });
     const page = Number(new URL(url).searchParams.get('page'));
     const invoices = page === 1 ? [{ InvoiceID: 'invoice-1', InvoiceNumber: 'INV-1', Status: 'AUTHORISED', Type: 'ACCREC', Contact: { Name: 'Acme' }, Total: 42 }]
@@ -108,6 +108,12 @@ try {
     'a successful HTTP status without a valid Invoices array is a failed page, not an empty complete page');
   assert.equal(uploadCount, writesBeforeMalformedResponse, 'invalid Xero payloads are never archived');
   malformedInvoiceResponse = false;
+
+  const archivedOnly=await listXeroInvoices(env,connection.tenant_id,{limit:100,page:1,archiveOnly:true});
+  assert.equal(archivedOnly.archive.source,'sharepoint');
+  const readsBeforeMissingArchive=xeroReads;
+  const missingArchive=await listXeroInvoices(env,connection.tenant_id,{limit:100,page:999,archiveOnly:true});
+  assert.equal(missingArchive.archive.missing,true); assert.equal(xeroReads,readsBeforeMissingArchive);
 
   const readsBeforeCachedRead = xeroReads;
   const cached = await listXeroInvoices(env, connection.tenant_id, { limit: 100, page: 1 });
@@ -159,7 +165,7 @@ try {
     'a full final allowed page remains explicitly incomplete because records may exist beyond the hard page limit');
   assert.equal(lastAllowedPage.invoices.length, 100);
   invoiceErrorStatus = 429;
-  await assert.rejects(() => listXeroInvoices(env, connection.tenant_id, {limit:100,page:1,live:true}), error => error.status === 502 && /429/.test(error.publicMessage) && !error.publicMessage.includes('private provider details'));
+  await assert.rejects(() => listXeroInvoices(env, connection.tenant_id, {limit:100,page:1,live:true}), error => error.status === 429 && error.retryAfter === 45 && /429/.test(error.publicMessage) && !error.publicMessage.includes('private provider details'));
   invoiceErrorStatus = 0;
 
 } finally {
