@@ -376,7 +376,7 @@ html[data-viewport-effects-ready="true"] [data-scroll-reveal]:not(.is-visible):n
 .job-card-history-layout { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); gap: .75rem; width: 100%; min-width: 0; }
 .job-card-history-layout > * { min-width: 0; }
 .job-card-history-layout > .record-invoice-links { grid-column: 1 / -1; }
-.estimate-history-panel .estimate-history-list { grid-template-columns: minmax(0, 1fr); width: 100%; min-width: 0; }
+.estimate-history-panel .estimate-history-list { grid-auto-rows: max-content; align-content: start; grid-template-columns: minmax(0, 1fr); width: 100%; min-width: 0; }
 .estimate-history-panel .estimate-history-item { box-sizing: border-box; width: 100%; min-width: 0; overflow-wrap: anywhere; }
 .estimate-history-panel .estimate-history-item strong,
 .estimate-history-panel .estimate-history-item small { overflow-wrap: anywhere; }

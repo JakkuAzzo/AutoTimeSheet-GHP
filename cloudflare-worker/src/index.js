@@ -5318,6 +5318,9 @@ async function listRecords(request, env, identity, payPeriods = defaultPayPeriod
         ? [identity.oid, identity.upn, limit]
         : (kind ? (viewAll ? [kind, limit] : [identity.oid, identity.upn, kind, limit]) : [identity.oid, identity.upn, limit]);
   let pagedSql = sql.replace(/ORDER BY r\.updated_at DESC LIMIT \?/g, 'ORDER BY r.updated_at DESC, r.record_id ASC LIMIT ? OFFSET ?');
+  if (kind === 'job-cards' && url.searchParams.get('excludeArchiveImports') === '1') {
+    pagedSql = pagedSql.replace(' ORDER BY r.updated_at', " AND COALESCE(r.action, '') <> 'archive_import' ORDER BY r.updated_at");
+  }
   const queryBindings = bindings.slice(0, -1);
   if (monthPeriod) {
     const cycleStart = String(monthPeriod.start || '');

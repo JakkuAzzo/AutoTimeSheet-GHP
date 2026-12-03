@@ -133,6 +133,7 @@
       }
     }
     var optionsValue = options || {};
+    if (value === "job-cards" && optionsValue.excludeArchiveImports === true) path += "&excludeArchiveImports=1";
     if (optionsValue.source === "sharepoint-check") path += "&source=sharepoint-check";
     if (optionsValue.offset !== undefined && optionsValue.offset !== null && optionsValue.offset !== "") {
       var numericOffset = Number(optionsValue.offset);

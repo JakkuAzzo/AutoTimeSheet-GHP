@@ -16,6 +16,7 @@ db.exec(`CREATE TABLE records (
   reconciled_at TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 )`);
 db.exec(migration);
+db.exec(`CREATE TABLE pay_month_start_settings (month_key TEXT, start_date TEXT); CREATE TABLE dispatch_queue (record_id TEXT, status TEXT, attempts INTEGER, queued_at TEXT, last_sent_at TEXT, last_error TEXT)`);
 
 const tableNames = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type IN ('table','view')").all().map(({ name }) => name));
 for (const table of ['job_card_import_batches', 'job_card_source_files', 'job_card_upload_sessions', 'job_card_archive', 'job_card_archive_fts', 'job_card_archive_review_audit']) {
@@ -240,6 +241,14 @@ const call = async (path, token, { method = 'GET', body } = {}) => worker.fetch(
   ...(body ? { body: JSON.stringify(body) } : {})
 }), routeEnv, {});
 try {
+  db.prepare("INSERT INTO records (record_id, owner_oid, owner_upn, employee_name, kind, action, status, submitted_at, updated_at, payload_json) VALUES ('submitted-card', 'employee-oid', 'jason@gmt-services.co.uk', 'Jason', 'job-cards', 'new', 'Received', '2026-01-01', '2026-01-01', '{}')").run();
+  const submittedHistory = await call('/api/history?kind=job-cards&excludeArchiveImports=1&limit=1', employeeToken);
+  assert.equal(submittedHistory.status, 200, await submittedHistory.clone().text());
+  const submittedBody = await submittedHistory.json();
+  assert.deepEqual(submittedBody.records.map(row => row.source_record_id), ['submitted-card'], 'archive imports are excluded before applying the history limit');
+  const allHistory = await call('/api/history?kind=job-cards&limit=2', employeeToken);
+  assert.equal(allHistory.status, 200);
+  assert.ok((await allHistory.json()).records.some(row => row.action === 'archive_import'), 'ordinary history still includes archive records');
   const employeeSearch = await call('/api/job-cards/archive/search?q=ACME', employeeToken);
   assert.equal(employeeSearch.status, 200, 'staff can search shared job cards');
   assert.ok(!JSON.stringify(await employeeSearch.clone().json()).includes('private-sharepoint-item'));
