@@ -17,8 +17,17 @@
     'receivables': 'Filter by company, invoice number, due dates or currency. Use the chart to compare paid and outstanding amounts by due month and select a period. Review the matching tables and follow-up information. Check Xero before relying on balances.',
     'invoices': 'Find invoices in the register and filter by number, customer, status or dates. To prepare an invoice, select a customer and add lines. Review the preview before saving a draft. Nothing is saved or sent in the example.'
   };
+  transcripts['stats'] = 'Choose a topic and period to explore your authorised recorded activity. Switch chart views or open the table and detailed records. History gaps can make totals incomplete.';
+  var clockTranscripts = {
+    'clock-workshop': 'Choose In office for workshop work. Check your name, select Clock in or Clock out, and check the date and time before submitting. Use the lunch buttons when recording breaks. The example does not submit.',
+    'clock-offsite': 'Choose Off-site and select an appointment assigned to you. Enter the site staff details and save them, then enter the road or site name. Choose Arrive or Departure and review before submitting. Off-site attendance is separate from timesheets. The example does not submit.'
+  };
+  var clockOptions = document.querySelector('[data-clock-video-options]');
+  var clockButtons = Array.prototype.slice.call(document.querySelectorAll('[data-clock-video]'));
   var selected = null;
   var training = {
+    'clock': 'clock-workshop',
+    'stats': 'stats',
     'submissions': 'submissions',
     'offsite': 'offsite',
     'estimates': 'estimates',
@@ -30,6 +39,18 @@
     'tasks': 'task-request'
   };
 
+  function showClockVideo(clip) {
+    if (!selected || selected.dataset.toolCard !== 'clock' || !clockTranscripts[clip]) return;
+    video.pause();
+    video.src = '../training/media/gmt-training-' + clip + '.mp4';
+    video.poster = '../training/media/' + clip + '.png';
+    video.setAttribute('aria-label', (clip === 'clock-workshop' ? 'In workshop' : 'Off-site') + ' clock training video');
+    clockButtons.forEach(function (button) { button.setAttribute('aria-pressed', String(button.dataset.clockVideo === clip)); });
+    transcript.hidden = false;
+    transcript.open = false;
+    transcriptText.textContent = clockTranscripts[clip];
+  }
+  clockButtons.forEach(function (button) { button.addEventListener('click', function () { showClockVideo(button.dataset.clockVideo); }); });
   function select(card) {
     if (!card || card.hidden) return;
     selected = card;
@@ -47,6 +68,7 @@
     open.textContent = card.dataset.toolCard === 'offsite' ? 'Open appointment tool' : 'Open ' + name;
     open.hidden = false;
     placeholderTitle.textContent = name;
+    clockOptions.hidden = card.dataset.toolCard !== 'clock';
     var transcriptCopy = transcripts[card.dataset.toolCard];
     transcript.hidden = !transcriptCopy;
     transcript.open = false;
@@ -59,6 +81,7 @@
       video.src = '../training/media/gmt-training-' + clip + '.mp4';
       video.poster = '../training/media/' + clip + '.png';
       video.setAttribute('aria-label', name + ' training video');
+      if (card.dataset.toolCard === 'clock') showClockVideo('clock-workshop');
     } else {
       video.removeAttribute('src');
       video.removeAttribute('poster');
