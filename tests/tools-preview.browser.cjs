@@ -22,6 +22,10 @@ const { existsSync } = require('node:fs');
     assert.ok((await page.locator('[data-preview-video]').getAttribute('src')).includes(`gmt-training-${key}.mp4`));
     assert.equal(await page.locator('[data-preview-transcript]').isVisible(), true);
   }
+  await page.locator('[data-tool-card="offsite"]').click();
+  assert.equal(await page.locator('[data-preview-title]').textContent(), 'Make an Off-Site Appointment');
+  assert.equal(await page.locator('[data-preview-open]').textContent(), 'Open appointment tool');
+  assert.equal(await page.locator('[data-preview-open]').getAttribute('href'), '../portal/offsite-clock.html');
   await page.locator('[data-tool-card="calendar"]').click();
   assert.equal(await page.locator('[data-preview-title]').textContent(),'Calendar');
   assert.ok((await page.locator('[data-preview-video]').getAttribute('src')).includes('gmt-training-calendar-request.mp4'));
