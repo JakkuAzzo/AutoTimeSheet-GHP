@@ -378,11 +378,14 @@ try {
   await page.waitForFunction(() => document.querySelector('#job-card-archive-preview')?.src.startsWith('blob:'), null, { timeout: 5000 });
   assert.equal(await page.locator('#job-card-archive-review-form').count(), 1, 'employees can enter missing fields');
   await page.locator('#job-card-archive-review-form [name=amount]').fill('125.50');
+  await page.locator('#job-card-archive-review-form [name=invoiceNumber]').fill('INV-582');
   await page.locator('#job-card-archive-review-form button[type=submit]').click();
   await page.getByText('Card details saved.').waitFor({ state: 'visible' });
   assert.equal(reviews.at(-1).body.confirmedFields.amount, '125.50', 'staff input is submitted');
+  assert.equal(reviews.at(-1).body.confirmedFields.invoiceNumber, 'INV-582', 'staff can save invoice number while reviewing the card');
   await page.reload({ waitUntil: 'load' });
   await page.waitForFunction(() => document.querySelector('#job-card-archive-review-form [name=amount]')?.value === '125.50');
+  assert.equal(await page.locator('#job-card-archive-review-form [name=invoiceNumber]').inputValue(), 'INV-582', 'invoice number remains after reload');
   await page.locator('#job-card-archive-review-form [name=customer]').fill('');
   await page.locator('#job-card-archive-review-form button[type=submit]').click();
   await page.getByText('Card details saved.').waitFor({ state: 'visible' });

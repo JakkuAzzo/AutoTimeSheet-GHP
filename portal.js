@@ -398,7 +398,7 @@
   function archiveFieldLabel(field) {
     return ({
       cardNumber: 'Job card number', date: 'Date', customer: 'Customer', orderNumber: 'Order / PO',
-      site: 'Site', engineer: 'Engineer', report: 'Work description', amount: 'Amount'
+      site: 'Site', engineer: 'Engineer', report: 'Work description', amount: 'Amount', invoiceNumber: 'Invoice number'
     })[field] || field;
   }
 
@@ -443,7 +443,7 @@
     if (!detail) return;
     const candidates = record.candidates || {};
     const confirmed = record.confirmed_fields || {};
-    const fields = ['cardNumber', 'date', 'customer', 'orderNumber', 'site', 'engineer', 'report', 'amount'];
+    const fields = ['cardNumber', 'date', 'customer', 'orderNumber', 'site', 'engineer', 'report', 'amount', 'invoiceNumber'];
     const values = fields.map((field) => `<div><dt>${safe(archiveFieldLabel(field))}</dt><dd>${safe(archiveValue(confirmed, candidates, field) || 'Not captured')}</dd></div>`).join('');
     const isConfirmed = record.review_state === 'confirmed';
     const reviewForm = `<form class="job-card-archive-review-form" id="job-card-archive-review-form" data-job-card-review="${safe(record.record_id)}">
@@ -456,6 +456,7 @@
       <label>Engineer<input name="engineer" value="${safe(archiveValue(confirmed, candidates, 'engineer') || '')}" maxlength="500"></label>
       <label data-wide>Work description<textarea name="report" maxlength="6000">${safe(archiveValue(confirmed, candidates, 'report') || '')}</textarea></label>
       <label>Amount<input name="amount" value="${safe(archiveValue(confirmed, candidates, 'amount') || '')}" maxlength="240"></label>
+      <label>Invoice number<input name="invoiceNumber" value="${safe(archiveValue(confirmed, candidates, 'invoiceNumber') || '')}" maxlength="255" placeholder="Enter when known"></label>
       <label>Review status<select name="state"><option value="confirmed" ${isConfirmed ? 'selected' : ''}>Confirmed</option><option value="needs-review" ${isConfirmed ? '' : 'selected'}>Needs more review</option></select></label>
       <label data-wide>Review note<textarea name="note" maxlength="2000">${safe(record.review_note || '')}</textarea></label>
       <div class="job-card-archive-review-actions"><button type="submit">Save card details</button><span class="small-text" data-job-card-review-status role="status"></span></div>
@@ -554,7 +555,7 @@
 
   async function saveJobCardArchiveReview(form) {
     const recordId = form.dataset.jobCardReview;
-    const fields = Object.fromEntries(['cardNumber', 'date', 'customer', 'orderNumber', 'site', 'engineer', 'report', 'amount'].map((name) => [name, form.elements[name]?.value.trim() || '']));
+    const fields = Object.fromEntries(['cardNumber', 'date', 'customer', 'orderNumber', 'site', 'engineer', 'report', 'amount', 'invoiceNumber'].map((name) => [name, form.elements[name]?.value.trim() || '']));
     const status = form.elements.state?.value || 'needs-review';
     const note = form.elements.note?.value.trim() || '';
     const feedback = form.querySelector('[data-job-card-review-status]');

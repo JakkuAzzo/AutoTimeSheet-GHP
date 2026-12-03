@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
 import { jobCardBatchId, upsertJobCardArchive, queryJobCardArchive } from '../cloudflare-worker/src/job-card-archive.js';
 import worker from '../cloudflare-worker/src/index.js';
+import { linkArchivedJobCardInvoice } from '../cloudflare-worker/src/job-card-invoice-link.js';
 
 const migration = await readFile(new URL('../cloudflare-worker/migrations/0010_job_card_archive.sql', import.meta.url), 'utf8');
 const db = new DatabaseSync(':memory:');
@@ -16,6 +17,7 @@ db.exec(`CREATE TABLE records (
   reconciled_at TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 )`);
 db.exec(migration);
+db.exec(await readFile(new URL('../cloudflare-worker/migrations/0006_xero_invoice_management.sql', import.meta.url), 'utf8'));
 db.exec(`CREATE TABLE pay_month_start_settings (month_key TEXT, start_date TEXT); CREATE TABLE dispatch_queue (record_id TEXT, status TEXT, attempts INTEGER, queued_at TEXT, last_sent_at TEXT, last_error TEXT)`);
 
 const tableNames = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type IN ('table','view')").all().map(({ name }) => name));
@@ -305,17 +307,34 @@ try {
 
   const hrSearch = await call('/api/job-cards/archive/search?q=ACME', hrToken);
   assert.equal(hrSearch.status, 200, 'HR staff can access the shared scanned archive');
-  const employeeReview = await call(`/api/job-cards/archive/${pageEntry.recordId}/review`, employeeToken, { method: 'PATCH', body: { confirmedFields: { cardNumber: 'EC09200' }, state: 'confirmed' } });
+  const employeeReview = await call(`/api/job-cards/archive/${pageEntry.recordId}/review`, employeeToken, { method: 'PATCH', body: { confirmedFields: { cardNumber: 'EC09200', invoiceNumber: 'INV-JOB-58372' }, state: 'needs-review' } });
   assert.equal(employeeReview.status, 200, 'signed-in staff can enter missing card details');
   const savedDetail = await call(`/api/job-cards/archive/${pageEntry.recordId}`, employeeToken);
-  assert.equal((await savedDetail.json()).record.confirmed_fields.cardNumber, 'EC09200', 'saved staff input is returned when reopening the card');
+  const savedFields = (await savedDetail.json()).record.confirmed_fields;
+  assert.equal(savedFields.cardNumber, 'EC09200', 'saved staff input is returned when reopening the card');
+  assert.equal(savedFields.invoiceNumber, 'INV-JOB-58372', 'invoice number is saved even before review is complete');
+  assert.ok((await queryJobCardArchive({ DB: d1 }, { q: 'INV-JOB-58372' })).records.some(row => row.record_id === pageEntry.recordId), 'saved invoice numbers are searchable');
   assert.equal(db.prepare('SELECT actor_oid FROM job_card_archive_review_audit WHERE record_id=? ORDER BY created_at DESC LIMIT 1').get(pageEntry.recordId).actor_oid, 'employee-oid', 'manual edits retain the staff identity in the audit');
   const anonymousReview = await call(`/api/job-cards/archive/${pageEntry.recordId}/review`, '', { method: 'PATCH', body: { confirmedFields: { cardNumber: 'X' } } });
   assert.equal(anonymousReview.status, 401, 'anonymous users cannot edit archive details');
   const review = await call(`/api/job-cards/archive/${pageEntry.recordId}/review`, accountsToken, { method: 'PATCH', body: { confirmedFields: { cardNumber: 'EC09200', date: '2026-10-06', customer: 'ACME Electrical Ltd' }, state: 'confirmed', note: 'Verified against scan.' } });
   assert.equal(review.status, 200);
-  assert.deepEqual((await review.json()).confirmedFields, { cardNumber: 'EC09200', date: '2026-10-06', customer: 'ACME Electrical Ltd' });
+  assert.deepEqual((await review.json()).confirmedFields, { cardNumber: 'EC09200', invoiceNumber: 'INV-JOB-58372', date: '2026-10-06', customer: 'ACME Electrical Ltd' });
 
+  const lookupInvoice = async () => ({ tenant: { tenant_id: 'tenant-1' }, invoices: [{ invoice_id: 'invoice-1', invoice_number: 'INV-JOB-58372', status: 'AUTHORISED' }] });
+  db.prepare("INSERT INTO xero_invoice_links VALUES ('tenant-1', 'invoice-1', 'other-card', 'job-cards', 'someone@gmt-services.co.uk', '2026-01-01')").run();
+  const linked = await linkArchivedJobCardInvoice({ DB: d1 }, pageEntry.recordId, 'INV-JOB-58372', { oid: 'employee-oid', upn: 'jason@gmt-services.co.uk' }, lookupInvoice);
+  assert.equal(linked.linked, true);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM xero_invoice_links WHERE invoice_id='invoice-1'").get().n, 2, 'linking a card does not remove other cards');
+  await linkArchivedJobCardInvoice({ DB: d1 }, pageEntry.recordId, 'INV-JOB-58372', { oid: 'employee-oid', upn: 'jason@gmt-services.co.uk' }, lookupInvoice);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM xero_invoice_links WHERE invoice_id='invoice-1'").get().n, 2, 'link retries are idempotent');
+  const noMatch = await linkArchivedJobCardInvoice({ DB: d1 }, pageEntry.recordId, 'UNKNOWN', { oid: 'employee-oid', upn: 'jason@gmt-services.co.uk' }, async () => ({ tenant: { tenant_id: 'tenant-1' }, invoices: [] }));
+  assert.equal(noMatch.linked, false, 'missing invoices are not falsely linked');
+  await assert.rejects(() => linkArchivedJobCardInvoice({ DB: d1 }, pageEntry.recordId, 'INV-JOB-58372', { oid: 'employee-oid', upn: 'jason@gmt-services.co.uk' }, async () => { throw new Error('Xero unavailable'); }), /Xero unavailable/);
+  const afterFailure = await call(`/api/job-cards/archive/${pageEntry.recordId}`, employeeToken);
+  assert.equal((await afterFailure.json()).record.confirmed_fields.invoiceNumber, 'INV-JOB-58372', 'Xero errors do not erase the saved invoice number');
+  const ambiguous = await linkArchivedJobCardInvoice({ DB: d1 }, pageEntry.recordId, 'DUPLICATE', { oid: 'employee-oid', upn: 'jason@gmt-services.co.uk' }, async () => ({ tenant: { tenant_id: 'tenant-1' }, invoices: [{ invoice_id: 'a', invoice_number: 'DUPLICATE' }, { invoice_id: 'b', invoice_number: 'DUPLICATE' }] }));
+  assert.equal(ambiguous.linked, false, 'ambiguous invoice numbers are not linked');
   const content = await call(`/api/job-cards/archive/${pageEntry.recordId}/content`, employeeToken);
   assert.equal(content.status, 200, 'staff can preview an indexed shared job card');
   assert.match(content.headers.get('content-type') || '', /application\/pdf/);
