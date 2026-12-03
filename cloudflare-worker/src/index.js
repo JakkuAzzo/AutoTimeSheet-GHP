@@ -1,4 +1,4 @@
-import { addCellRecord, listCellRecords, validateCellRecord } from './receivables-cell-records.js';
+import { addCellRecord, listCellRecords, removeCellRecord, validateCellRecord } from './receivables-cell-records.js';
 import { fiveYearCutoff, refreshFromXero, signPage, verifyPages, publishPointer, validateSnapshotRows, checkBaselineFromXero } from './receivables-shared-cache.js';
 import { listFollowups, saveFollowup } from './receivables-followup.js';
 import payPeriods from '../../pay-periods.js';
@@ -5581,13 +5581,13 @@ async function handle(request, env, ctx) {
   if (url.pathname === '/api/xero/receivables/cell-records' && request.method === 'GET') {
     requireXeroAdmin(identity);
     const connection = await selectXeroConnection(env, url.searchParams.get('tenantId') || '');
-    return json({tenant_id:connection.tenant_id, records:await listCellRecords(env.DB, connection.tenant_id)},200,origin || '');
+    return json({tenant_id:connection.tenant_id, version:2, records:await listCellRecords(env.DB, connection.tenant_id)},200,origin || '');
   }
   const cellImageMatch = url.pathname.match(/^\/api\/xero\/receivables\/cell-records\/([0-9a-f-]{36})\/image$/i);
   if (cellImageMatch && request.method === 'GET') {
     requireXeroAdmin(identity);
     const connection = await selectXeroConnection(env, url.searchParams.get('tenantId') || '');
-    const record = await env.DB.prepare('SELECT image_path, image_type FROM receivables_cell_records WHERE tenant_id=? AND id=?').bind(connection.tenant_id,cellImageMatch[1]).first();
+    const record = await env.DB.prepare('SELECT image_path, image_type FROM receivables_cell_records WHERE tenant_id=? AND id=? AND deleted_at IS NULL').bind(connection.tenant_id,cellImageMatch[1]).first();
     if (!record?.image_path || !record.image_path.startsWith(`Invoices/Xero/${archiveFilename(connection.tenant_id)}/Receivables/CellImages/`)) throw Object.assign(new Error('Image not found'),{status:404});
     const response = await graphSharePointRequest(env, `/root:/${encodeDrivePath(record.image_path)}:/content`);
     if (!response.ok) throw Object.assign(new Error('Image could not be loaded from SharePoint'),{status:503});
@@ -5597,22 +5597,31 @@ async function handle(request, env, ctx) {
     return json({image_type:record.image_type, data:btoa(binary)},200,origin || '');
   }
   const cellRecordMatch = url.pathname.match(/^\/api\/xero\/receivables\/cell-records\/([^/]+)$/);
+  if (cellRecordMatch && request.method === 'DELETE') {
+    requireXeroAdmin(identity);
+    const tenant = url.searchParams.get('tenantId') || '';
+    if (!tenant) throw Object.assign(new Error('Xero organisation is required'),{status:400});
+    const connection = await selectXeroConnection(env,tenant);
+    await removeCellRecord(env.DB,connection.tenant_id,decodeURIComponent(cellRecordMatch[1]),identity.upn);
+    return json({removed:true},200,origin || '');
+  }
   if (cellRecordMatch && request.method === 'POST') {
     requireXeroAdmin(identity);
     const body = await readBoundedJson(request, 2_700_000);
     if (!body.tenant_id || typeof body.tenant_id !== 'string') throw Object.assign(new Error('Xero organisation is required'),{status:400});
     const connection = await selectXeroConnection(env, body.tenant_id);
-    const input = {tenant:connection.tenant_id,invoice:decodeURIComponent(cellRecordMatch[1]),field:body.field,message:body.message || '',actor:identity.upn,id:body.id,imagePath:'',imageType:body.image_type || ''};
+    const input = {tenant:connection.tenant_id,invoice:decodeURIComponent(cellRecordMatch[1]),field:body.field,title:body.title || '',message:body.message || '',actor:identity.upn,id:body.id,imagePath:'',imageType:body.image_type || ''};
     const image = body.image_data || '';
     if (typeof image !== 'string' || image.length > 2_666_668) throw Object.assign(new Error('Image must be at most 2 MB'),{status:413});
     if (!image) input.imageType = '';
     validateCellRecord({...input,imagePath:image ? 'pending-image' : ''});
     const imageHashBytes = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(String(image)));
     input.imageHash = Array.from(new Uint8Array(imageHashBytes), n=>n.toString(16).padStart(2,'0')).join('');
-    const existing = await env.DB.prepare('SELECT id,tenant_id,invoice_id,field,message,image_type,image_hash,created_at,created_by FROM receivables_cell_records WHERE id=?').bind(input.id).first();
+    const existing = await env.DB.prepare('SELECT id,tenant_id,invoice_id,field,title,message,image_type,image_hash,created_at,created_by,deleted_at FROM receivables_cell_records WHERE id=?').bind(input.id).first();
     if (existing) {
-      if (existing.tenant_id!==input.tenant || existing.invoice_id!==input.invoice || existing.field!==input.field || existing.message!==String(input.message).trim() || existing.image_type!==input.imageType || existing.image_hash!==input.imageHash) throw Object.assign(new Error('This entry was already saved with different content. Close and start a new entry.'),{status:409});
-      return json({record:{id:existing.id,invoice_id:existing.invoice_id,field:existing.field,message:existing.message,image_type:existing.image_type,created_at:existing.created_at,created_by:existing.created_by}},200,origin || '');
+      if (existing.deleted_at) throw Object.assign(new Error('This entry has been removed; start a new entry'),{status:409});
+      if (existing.tenant_id!==input.tenant || existing.invoice_id!==input.invoice || existing.field!==input.field || existing.title!==input.title.trim() || existing.message!==String(input.message).trim() || existing.image_type!==input.imageType || existing.image_hash!==input.imageHash) throw Object.assign(new Error('This entry was already saved with different content. Close and start a new entry.'),{status:409});
+      return json({record:{id:existing.id,invoice_id:existing.invoice_id,field:existing.field,title:existing.title,message:existing.message,image_type:existing.image_type,created_at:existing.created_at,created_by:existing.created_by}},200,origin || '');
     }
 
     if (image) {
