@@ -6,7 +6,7 @@ import worker from '../cloudflare-worker/src/index.js';
 const db = new DatabaseSync(':memory:');
 db.exec(await readFile(new URL('../cloudflare-worker/schema.sql', import.meta.url), 'utf8'));
 let clockInRaceBarrier = null;
-for (const name of ['0011_portal_access_assignments.sql', '0012_pay_month_start_settings.sql', '0013_offsite_clock.sql', '0014_job_card_attachments.sql', '0015_offsite_attendance_workflow.sql']) {
+for (const name of ['0011_portal_access_assignments.sql', '0012_pay_month_start_settings.sql', '0013_offsite_clock.sql', '0014_job_card_attachments.sql', '0015_offsite_attendance_workflow.sql', '0022_offsite_appointments.sql']) {
   db.exec(await readFile(new URL(`../cloudflare-worker/migrations/${name}`, import.meta.url), 'utf8'));
 }
 const migrationDb = new DatabaseSync(':memory:');
@@ -103,6 +103,15 @@ async function call(actor, path, method = 'GET', body) {
 }
 
 try {
+  const planned = await call('engineer', '/api/offsite-appointments', 'POST', {requestId:'new-appointment-integration-01',workDate:'2099-01-01',eta:'10:00',site:'Test Road',contact:'0123456789'});
+  assert.equal(planned.status, 201);
+  const planId = planned.body.appointment.id;
+  assert.equal((await call('other', `/api/offsite-appointments/${planId}/assignment`, 'POST', {engineerUpn:'other@example.test',updatedAt:planned.body.appointment.updatedAt})).status, 200);
+  const attendance = await call('other', `/api/offsite-appointments/${planId}/attendance`, 'POST', {requestId:'new-attendance-integration-01',action:'arrival',time:'2099-01-01T10:00:00.000Z',site:'Test Road',firstName:'Sam',lastName:'Smith',role:'Manager'});
+  assert.equal(attendance.status, 201);
+  const appointmentHistory = await call('other', '/api/history?kind=clock');
+  assert.doesNotMatch(JSON.stringify(appointmentHistory.body), new RegExp(planId));
+
   const managerAccess = await call('manager', '/api/access');
   assert.equal(managerAccess.status, 200);
   assert.equal(managerAccess.body.canReviewOffsite, true);

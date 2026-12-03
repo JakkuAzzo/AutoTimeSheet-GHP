@@ -1,3 +1,4 @@
+import { offsiteAppointmentsEndpoint } from './offsite-appointments.js';
 import { addCellRecord, listCellRecords, removeCellRecord, validateCellRecord } from './receivables-cell-records.js';
 import { fiveYearCutoff, refreshFromXero, signPage, verifyPages, publishPointer, validateSnapshotRows, checkBaselineFromXero } from './receivables-shared-cache.js';
 import { listFollowups, saveFollowup } from './receivables-followup.js';
@@ -5529,6 +5530,8 @@ async function handle(request, env, ctx) {
       canManagePayMonthStarts: identity.canManagePayMonthStarts,
       roles: identity.assignedRoles || [] }, 200, origin || '');
   }
+  const appointmentResponse = await offsiteAppointmentsEndpoint(request, env, identity, readJson);
+  if (appointmentResponse) return json(appointmentResponse.body, appointmentResponse.status, origin || '');
   const offsiteClockResponse = await offsiteClockEndpoint(request, env, identity, readJson);
   if (offsiteClockResponse) return json(offsiteClockResponse.body, offsiteClockResponse.status, origin || '');
   if (url.pathname === '/api/pay-month-starts' && ['GET', 'POST'].includes(request.method)) {
