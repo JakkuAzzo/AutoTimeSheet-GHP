@@ -34,8 +34,12 @@
 .receivable-cell button.cell-add { width:100%; text-align:left; min-height:2.4rem; background:transparent; border:1px dashed #8da38b; border-radius:.4rem; cursor:pointer; }
 .cell-bubble { background:#e8f1e5; border:1px solid #c3d6bf; border-radius:.65rem; padding:.4rem .55rem; max-width:20rem; overflow-wrap:anywhere; white-space:pre-wrap; }
 .cell-bubble small { display:block; color:#425845; margin-top:.25rem; }
-#cell-dialog, #cell-image-dialog { width:min(42rem,94vw); max-height:90vh; overflow:auto; border:0; border-radius:.75rem; padding:1.5rem; }
-#cell-dialog::backdrop, #cell-image-dialog::backdrop { background:rgba(0,0,0,.55); }
+#cell-dialog, #cell-image-dialog, #cell-detail-dialog { width:min(42rem,94vw); max-height:90vh; overflow:auto; border:0; border-radius:.75rem; padding:1.5rem; }
+#cell-dialog::backdrop, #cell-image-dialog::backdrop, #cell-detail-dialog::backdrop { background:rgba(0,0,0,.55); }
 #cell-form, #cell-form label { display:grid; gap:.5rem; }
 #cell-image { display:block; max-width:100%; max-height:65vh; object-fit:contain; }
 #cell-image[hidden] { display:none; }
+
+button.cell-bubble { text-align:left; cursor:pointer; color:inherit; width:100%; font:inherit; }
+.cell-detail-body { white-space:pre-wrap; overflow-wrap:anywhere; }
+#cell-remove-confirm { margin-top:1rem; }
