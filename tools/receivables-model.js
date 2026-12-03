@@ -52,6 +52,13 @@
   function togglePeriod(current, selected) { return current === selected ? '' : selected; }
   function resizePeriod(range, side, month) { return side === 'start' ? {start:month > range.end ? range.end : month,end:range.end} : {start:range.start,end:month < range.start ? range.start : month}; }
   function followupChoice(value) { var key=String(value || '').trim().toLowerCase(); return key === 'paid' ? 'Paid' : key === 'unpaid' ? 'Unpaid' : key === 'n/a' ? 'N/A' : ''; }
+  function collectionsStage(dueDate, today) {
+    var due=String(dueDate || '').slice(0,10), date=new Date(due + 'T00:00:00Z'), now=new Date(today + 'T00:00:00Z');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(due) || !Number.isFinite(date.getTime()) || date.toISOString().slice(0,10)!==due || !Number.isFinite(now.getTime())) return null;
+    var days=Math.floor((now.getTime()-date.getTime())/86400000); if (days<0) return null;
+    var stage=days<30 ? 0 : days<37 ? 1 : days<45 ? 2 : days<52 ? 3 : days<61 ? 4 : days<68 ? 5 : days<75 ? 6 : 7;
+    return {days:days,stage:stage};
+  }
   function splitOutstanding(rows, today) {
     var groups = {outstanding:[], notYetDue:[], undated:[]};
     rows.forEach(function (r) {
@@ -75,5 +82,5 @@
     var next = months.findIndex(function (m) { return m > month; });
     return (next < 0 ? months.length : next) / months.length;
   }
-  return { followupChoice:followupChoice, splitOutstanding:splitOutstanding, dueCutoffPosition:dueCutoffPosition, resizePeriod:resizePeriod, groupInvoices: groupInvoices, filterInvoices: filterInvoices, monthlyTotals: monthlyTotals, axisScale:axisScale, barPercent:barPercent, togglePeriod:togglePeriod };
+  return { collectionsStage:collectionsStage, followupChoice:followupChoice, splitOutstanding:splitOutstanding, dueCutoffPosition:dueCutoffPosition, resizePeriod:resizePeriod, groupInvoices: groupInvoices, filterInvoices: filterInvoices, monthlyTotals: monthlyTotals, axisScale:axisScale, barPercent:barPercent, togglePeriod:togglePeriod };
 }));

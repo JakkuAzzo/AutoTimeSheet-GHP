@@ -66,3 +66,12 @@ assert.equal(followupChoice('Paid'),'Paid');
 assert.equal(followupChoice('unpaid'),'Unpaid');
 assert.equal(followupChoice('N/A'),'N/A');
 assert.equal(followupChoice('Chasing'),'');
+
+const collectionsStage = require('../tools/receivables-model.js').collectionsStage;
+for (const [days,stage] of [[0,0],[29,0],[30,1],[36,1],[37,2],[44,2],[45,3],[51,3],[52,4],[60,4],[61,5],[67,5],[68,6],[74,6],[75,7],[90,7],[140,7]]) {
+  const now = new Date('2026-12-03T00:00:00Z'); now.setUTCDate(now.getUTCDate()-days);
+  const result = collectionsStage(now.toISOString().slice(0,10),'2026-12-03');
+  assert.equal(result.days,days); assert.equal(result.stage,stage);
+}
+assert.equal(collectionsStage('2026-12-04','2026-12-03'),null);
+assert.equal(collectionsStage('2026-02-30','2026-12-03'),null);
