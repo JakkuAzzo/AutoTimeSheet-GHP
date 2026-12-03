@@ -5601,7 +5601,9 @@ async function handle(request, env, ctx) {
     const connection = await selectXeroConnection(env, body.tenant_id);
     const input = {tenant:connection.tenant_id,invoice:decodeURIComponent(cellRecordMatch[1]),field:body.field,message:body.message || '',actor:identity.upn,id:body.id,imagePath:'',imageType:body.image_type || ''};
     const image = body.image_data || '';
+    if (typeof image !== 'string' || image.length > 2_666_668) throw Object.assign(new Error('Image must be at most 2 MB'),{status:413});
     if (!image) input.imageType = '';
+    validateCellRecord({...input,imagePath:image ? 'pending-image' : ''});
     const imageHashBytes = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(String(image)));
     input.imageHash = Array.from(new Uint8Array(imageHashBytes), n=>n.toString(16).padStart(2,'0')).join('');
     const existing = await env.DB.prepare('SELECT id,tenant_id,invoice_id,field,message,image_type,image_hash,created_at,created_by FROM receivables_cell_records WHERE id=?').bind(input.id).first();
@@ -5610,7 +5612,6 @@ async function handle(request, env, ctx) {
       return json({record:{id:existing.id,invoice_id:existing.invoice_id,field:existing.field,message:existing.message,image_type:existing.image_type,created_at:existing.created_at,created_by:existing.created_by}},200,origin || '');
     }
 
-    if (typeof image !== 'string' || image.length > 2_666_668) throw Object.assign(new Error('Image must be at most 2 MB'),{status:413});
     if (image) {
       if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(image)) throw Object.assign(new Error('Invalid image'),{status:400});
       let raw; try { raw=atob(image); } catch (_) { throw Object.assign(new Error('Invalid image'),{status:400}); }
