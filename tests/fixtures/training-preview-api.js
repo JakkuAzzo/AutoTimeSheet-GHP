@@ -7,11 +7,12 @@
   ];
   const page = {tenant, invoices, pagination:{has_more:false,page_limit:1000}, archive:{source:'sharepoint',stored:true,cached_at:'2026-12-01T12:00:00Z'}};
   const record = {kind:'tasks',source_record_id:'demo-task',task_title:'Training example: inspect a motor',employee_name:'Demo Employee',employee_upn:'demo.employee@example.invalid',record_date:'2026-11-12',status:'Pending'};
+  const timesheet = {kind:'timesheets',source_record_id:'demo-timesheet',employee_name:'Demo Employee',employee_upn:'demo.employee@example.invalid',record_date:'2026-12-02',status:'Submitted',payload:{rows:[{date:'2026-12-02',start:'08:00',finish:'17:00',lunchMinutes:60}]}};
   window.GMTPortalApi = {
     enabled:()=>true,
     access:async()=>({isAdmin:true,isXeroAdmin:true,cacheOwner:'training'}),
-    history:async kind=>({records:kind==='job-cards'?[{kind:'job-cards',source_record_id:'demo-job',job_ref:'DEMO-001',client:'Example Client'}]:[record],meta:{visible_scope:'training example'}}),
-    offsiteAppointments:async()=>({appointments:[]}),
+    history:async kind=>({records:kind==='job-cards'?[{kind:'job-cards',source_record_id:'demo-job',job_ref:'DEMO-001',client:'Example Client'}]:[record,timesheet],meta:{visible_scope:'training example'}}),
+    offsiteAppointments:async()=>({appointments:[{id:'demo-appointment',workDate:'2026-12-18',eta:'09:30',site:'Example Client, Croydon',assignedUpn:'demo.employee@example.invalid'}]}),
     receivablesSharedCache:async()=>({snapshot:{...tenant,complete:true,refreshed_at:'2026-12-01T12:00:00Z',older_paid_as_of:'2026-12-01T12:00:00Z',invoices}}),
     receivablesFollowups:async()=>({tenant_id:tenant.tenant_id,followups:[]}),
     receivablesCellRecords:async()=>({tenant_id:tenant.tenant_id,records:[],version:2}),

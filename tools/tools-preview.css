@@ -26,3 +26,8 @@
 .preview-open:hover, .preview-open:focus-visible { background:#164b2b; color:white; }
 @media (max-width:700px) { .tools-layout { grid-template-columns:1fr; gap:1rem; } .tools-list { padding:1.1rem; } .tool-preview { scroll-margin-top:1rem; } }
 .tools-list .portal-feature-card[hidden] { display:none; }
+
+.preview-video-options { display:flex; gap:.5rem; padding:1rem 1.5rem 0; flex-wrap:wrap; }
+.preview-video-options[hidden] { display:none; }
+.preview-video-options button { padding:.55rem .9rem; border:1px solid #8ab697; border-radius:8px; background:#fff; color:#163d2b; cursor:pointer; }
+.preview-video-options button[aria-pressed="true"] { background:#21643a; color:#fff; border-color:#21643a; }

@@ -140,6 +140,50 @@ async function record(key, steps) {
 }
 
 const demos = {
+  'clock-workshop': {
+    path: '/portal/', synthetic: true,
+    run: async ({ page, pause, highlight, callout }) => {
+      await callout('Clock in / clock out', 'Recording work in the workshop', 'Use the In office setting for workshop work. This example does not submit a record.'); await pause(2600);
+      await highlight('[name="clock_location_mode"]', 'Step 1', 'Choose In office', 'The In office setting is used for workshop clock records.');
+      await page.locator('[name="clock_location_mode"]').selectOption('in_office');
+      await highlight('[name="employee_name"]', 'Step 2', 'Check your name', 'Your signed-in profile normally supplies your name and account identity.');
+      await highlight('[data-clock-action="clock_in"]', 'Step 3', 'Choose Clock in', 'Select the event you want to record. Lunch start and lunch end are available for breaks.');
+      await page.locator('[data-clock-action="clock_out"]').click();
+      await highlight('[data-clock-action="clock_out"]', 'Step 4', 'Choose Clock out when leaving', 'Check that the correct event is highlighted.');
+      await highlight('[name="clock_date"]', 'Final check', 'Check date and time', 'Review the displayed date and time, then submit the event once. This example leaves submission untouched.'); await pause(1800);
+    }
+  },
+  'clock-offsite': {
+    path: '/portal/', synthetic: true,
+    run: async ({ page, pause, highlight, callout }) => {
+      await callout('Clock in / clock out', 'Recording off-site attendance', 'Use an appointment assigned to you. This example is fictional and does not submit.'); await pause(2600);
+      await highlight('[name="clock_location_mode"]', 'Step 1', 'Choose Off-site', 'Off-site attendance is recorded separately from timesheets.');
+      await page.locator('[name="clock_location_mode"]').selectOption('off_site');
+      await page.waitForSelector('[name="offsite_appointment"] option[value="demo-appointment"]', { state: 'attached' });
+      await highlight('[name="offsite_appointment"]', 'Step 2', 'Select your appointment', 'Only appointments assigned to your account appear in this list.');
+      await page.locator('[name="offsite_appointment"]').selectOption('demo-appointment');
+      await highlight('dialog [name="firstName"]', 'Step 3', 'Enter site staff details', 'Check the time and enter the first name, last name and role of the site contact.');
+      await page.locator('dialog [name="firstName"]').fill('Demo'); await page.locator('dialog [name="lastName"]').fill('Contact'); await page.locator('dialog [name="role"]').fill('Site manager');
+      await page.locator('dialog button[type="submit"]').click();
+      await highlight('[name="clock_location"]', 'Step 4', 'Enter the site or road', 'You can type the location. Using current location shares approximate coordinates with a mapping provider.');
+      await page.locator('[name="clock_location"]').fill('Example Road, Croydon');
+      await highlight('[data-clock-action="clock_out"]', 'Step 5', 'Choose Arrive or Departure', 'Select the event that matches your visit.');
+      await page.locator('[data-clock-action="clock_out"]').click();
+      await highlight('[data-clock-submit]', 'Final check', 'Review before submitting', 'The example leaves submission untouched. Confirm the portal response when recording a real visit.'); await pause(1800);
+    }
+  },
+  'stats': {
+    path: '/tools/stats.html', synthetic: true,
+    run: async ({ page, pause, highlight, callout }) => {
+      await callout('Activity statistics', 'Explore recorded activity', 'This walkthrough uses fictional records; your account only sees its authorised history.'); await pause(2600);
+      await highlight('.stats-topics', 'Step 1', 'Choose an activity', 'Switch between worked days, hours and other available topics.');
+      await highlight('#stats-period', 'Step 2', 'Choose a period', 'Use a pay month, calendar year or all available history.');
+      await page.locator('#stats-period').selectOption('all');
+      await highlight('#stats-chart', 'Step 3', 'Review the chart', 'Change chart style or view the same data as a table.');
+      await page.locator('[data-chart-type="line"]').click();
+      await highlight('#stats-activity-details summary', 'Final check', 'Open the detailed records', 'Source gaps can make statistics incomplete; check the underlying history where needed.'); await pause(1800);
+    }
+  },
   'submissions': {
     path: '/portal/submissions.html', synthetic: true,
     run: async ({ page, pause, highlight, callout }) => {
