@@ -84,3 +84,13 @@ assert.deepEqual(dateCountdown('2026-11-08','2026-12-03'),{dueIn:-25,stageIn:5})
 assert.deepEqual(require('../tools/receivables-model.js').visiblePeriod('', '', null), {start:'', end:''});
 assert.deepEqual(require('../tools/receivables-model.js').visiblePeriod('2025-01', '2025-12', {start:'2025-03',end:'2026-01'}), {start:'2025-03',end:'2025-12'});
 assert.deepEqual(require('../tools/receivables-model.js').visiblePeriod('', '', {start:'2026-02',end:'2026-02'}), {start:'2026-02',end:'2026-02'});
+const dueBucket = require('../tools/receivables-model.js').dueBucket;
+assert.equal(dueBucket('2026-12-02','2026-12-03'), 'overdue');
+assert.equal(dueBucket('2026-12-03','2026-12-03'), 'today');
+assert.equal(dueBucket('2026-12-10','2026-12-03'), 'week');
+assert.equal(dueBucket('2026-12-11','2026-12-03'), 'fortnight');
+assert.equal(dueBucket('2026-12-17','2026-12-03'), 'fortnight');
+assert.equal(dueBucket('2026-12-18','2026-12-03'), 'month');
+assert.equal(dueBucket('2027-01-02','2026-12-03'), 'month');
+assert.equal(dueBucket('2027-01-03','2026-12-03'), 'later');
+assert.equal(dueBucket('invalid','2026-12-03'), null);
