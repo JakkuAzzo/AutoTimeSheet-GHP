@@ -25,6 +25,7 @@
       });
       group.hidden = !visible;
     });
+    document.dispatchEvent(new CustomEvent("tools-access-updated"));
   }
 
   function setStatus(message, role, canRetry) {
