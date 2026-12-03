@@ -11,6 +11,9 @@ await assert.rejects(()=>saveFollowup(db,'tenant-a','invoice-a',{version:0,notes
 const second = await saveFollowup(db,'tenant-a','invoice-a',{...first,notes:'Called again'},'other@example.test');
 assert.equal(second.version,2);
 assert.equal((await listFollowups(db,'tenant-a'))[0].notes,'Called again');
+const labelled=await saveFollowup(db,'tenant-a','invoice-a',{...second,status:'Paid'},'accounts@example.test');
+assert.equal(labelled.status,'Paid'); assert.equal(labelled.notes,'Called again');
+assert.equal((await listFollowups(db,'tenant-a'))[0].status,'Paid');
 assert.deepEqual(await listFollowups(db,'tenant-b'),[]);
 await assert.rejects(()=>saveFollowup(db,'tenant-a','invoice-b',{version:0,next_action_date:'not a date'},'x'),e=>e.status===400);
 console.log('receivables follow-up persistence passed');

@@ -51,6 +51,19 @@
   function barPercent(value, max) { return max > 0 ? Math.max(0, Math.min(100, Number(value) / max * 100)) : 0; }
   function togglePeriod(current, selected) { return current === selected ? '' : selected; }
   function resizePeriod(range, side, month) { return side === 'start' ? {start:month > range.end ? range.end : month,end:range.end} : {start:range.start,end:month < range.start ? range.start : month}; }
+  function followupChoice(value) { var key=String(value || '').trim().toLowerCase(); return key === 'paid' ? 'Paid' : key === 'unpaid' ? 'Unpaid' : key === 'n/a' ? 'N/A' : ''; }
+  function splitOutstanding(rows, today) {
+    var groups = {outstanding:[], notYetDue:[], undated:[]};
+    rows.forEach(function (r) {
+      if (!(Number(r.amount_due) > 0)) return;
+      var date = String(r.due_date || '').slice(0,10);
+      var parsed = new Date(date + 'T00:00:00Z');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0,10) !== date) groups.undated.push(r);
+      else if (date <= today) groups.outstanding.push(r);
+      else groups.notYetDue.push(r);
+    });
+    return groups;
+  }
   function dueCutoffPosition(months, today) {
     if (!months.length) return null;
     var month = today.slice(0,7), index = months.indexOf(month);
@@ -62,5 +75,5 @@
     var next = months.findIndex(function (m) { return m > month; });
     return (next < 0 ? months.length : next) / months.length;
   }
-  return { dueCutoffPosition:dueCutoffPosition, resizePeriod:resizePeriod, groupInvoices: groupInvoices, filterInvoices: filterInvoices, monthlyTotals: monthlyTotals, axisScale:axisScale, barPercent:barPercent, togglePeriod:togglePeriod };
+  return { followupChoice:followupChoice, splitOutstanding:splitOutstanding, dueCutoffPosition:dueCutoffPosition, resizePeriod:resizePeriod, groupInvoices: groupInvoices, filterInvoices: filterInvoices, monthlyTotals: monthlyTotals, axisScale:axisScale, barPercent:barPercent, togglePeriod:togglePeriod };
 }));

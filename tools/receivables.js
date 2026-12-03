@@ -4,7 +4,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var owner = '', tenantId = '', rows = [], followups = {}, followupsLoaded = false, hasSnapshot = false, isPartial = false, editing = null, sharedSnapshot = null;
   var chartData = {}, selectedRange = null, dragSide = null;
-  var tableExpanded = {amount_due:true, amount_paid:true};
+  var tableExpanded = {outstanding:true, notYetDue:true, undated:true, paid:true};
   var cellRecords = [], cellRecordsLoaded = false, cellEditing = null, cellViewing = null;
   var cellLabels = {notes:'Notes / chasing history',correspondence:'Correspondence / follow-up',status:'Follow-up status',next_action_date:'Next-action date',owner:'Responsible owner',promised_payment_date:'Promised-payment date'};
   function londonToday() { return new Intl.DateTimeFormat('en-CA', {timeZone:'Europe/London',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()); }
@@ -65,11 +65,18 @@
     contents += entries.map(function (r) { return '<button type="button" class="cell-bubble" data-cell-entry="' + esc(r.id) + '">' + esc(r.title || r.message || 'Image') + '<small>' + esc(new Date(r.created_at).toLocaleString('en-GB')) + ' · ' + esc(r.created_by) + '</small></button>'; }).join('');
     return '<td class="receivable-cell" data-cell-invoice="' + esc(invoice) + '" data-cell-field="' + esc(field) + '"><div class="cell-entries">' + contents + '<button type="button" class="cell-add" data-cell-invoice="' + esc(invoice) + '" data-cell-field="' + esc(field) + '" aria-label="Add ' + esc(cellLabels[field]) + ' for invoice ' + esc(invoice) + '"' + (cellRecordsLoaded ? '' : ' disabled') + '>+ Add entry</button></div></td>';
   }
-  function table(title, items, amount) {
+  function statusCell(invoice, value, key) {
+    var choice = model.followupChoice(value), name = 'followup-' + key + '-' + invoice;
+    var controls = ['Paid','Unpaid','N/A'].map(function (v) { return '<label><input type="radio" name="' + esc(name) + '" data-followup-status="' + esc(invoice) + '" value="' + v + '"' + (choice === v ? ' checked' : '') + (followupsLoaded ? '' : ' disabled') + '> ' + v + '</label>'; }).join('');
+    var previous = value && !choice ? '<small>Previous status: ' + esc(value) + '</small>' : '';
+    var history = cellRecords.filter(function (r) { return r.invoice_id === invoice && r.field === 'status'; }).map(function (r) { return '<button type="button" class="cell-bubble" data-cell-entry="' + esc(r.id) + '">' + esc(r.title || r.message || 'Image') + '<small>' + esc(new Date(r.created_at).toLocaleString('en-GB')) + ' · ' + esc(r.created_by) + '</small></button>'; }).join('');
+    return '<td><fieldset class="followup-status-options" aria-label="Follow-up status for invoice ' + esc(invoice) + '">' + controls + '</fieldset>' + previous + history + '</td>';
+  }
+  function table(title, items, amount, key) {
     var total = items.reduce(function (sum,r) { return sum + Math.round(r[amount]*100); },0)/100;
-    return '<section class="receivable-table"><div class="receivable-table-header"><h2>' + esc(title) + ' · ' + money(total,$('currency').value) + '</h2><button type="button" class="secondary" data-table-toggle="' + amount + '" aria-expanded="' + tableExpanded[amount] + '" aria-controls="table-' + amount + '">' + (tableExpanded[amount] ? 'Minimise' : 'Maximise') + '<span class="visually-hidden"> ' + esc(title) + '</span></button></div><div id="table-' + amount + '" class="table-scroll"' + (tableExpanded[amount] ? '' : ' hidden') + '><table class="portal-table"><thead><tr><th>Due date</th><th>Company</th><th>Invoice</th><th>Reference</th><th>Payment status</th><th>Amount</th><th>Notes / chasing history</th><th>Correspondence / follow-up</th><th>Follow-up status</th><th>Next-action date</th><th>Responsible owner</th><th>Promised-payment date</th><th>Actions</th></tr></thead><tbody>' + (items.length ? items.map(function (r) {
+    return '<section class="receivable-table"><div class="receivable-table-header"><h2>' + esc(title) + ' · ' + money(total,$('currency').value) + '</h2><button type="button" class="secondary" data-table-toggle="' + key + '" aria-expanded="' + tableExpanded[key] + '" aria-controls="table-' + key + '">' + (tableExpanded[key] ? 'Minimise' : 'Maximise') + '<span class="visually-hidden"> ' + esc(title) + '</span></button></div><div id="table-' + key + '" class="table-scroll"' + (tableExpanded[key] ? '' : ' hidden') + '><table class="portal-table"><thead><tr><th>Due date</th><th>Company</th><th>Invoice</th><th>Reference</th><th>Payment status</th><th>Amount</th><th>Notes / chasing history</th><th>Correspondence / follow-up</th><th>Follow-up status</th><th>Next-action date</th><th>Responsible owner</th><th>Promised-payment date</th><th>Actions</th></tr></thead><tbody>' + (items.length ? items.map(function (r) {
       var f = followups[r.invoice_id] || {};
-      return '<tr><td>' + esc(String(r.due_date || '').slice(0,10) || 'Missing') + (r.amount_due > 0 && /^\d{4}-\d{2}-\d{2}$/.test(String(r.due_date || '').slice(0,10)) && String(r.due_date).slice(0,10) < today ? ' · overdue' : '') + '</td><td>' + esc(r.contact_name) + '</td><td>' + esc(r.invoice_number) + '</td><td>' + esc(r.reference) + '</td><td>' + esc(r.payment_status) + '</td><td>' + money(r[amount],r.currency) + '</td>' + cell(r.invoice_id,'notes',f.notes) + cell(r.invoice_id,'correspondence',f.correspondence) + cell(r.invoice_id,'status',f.status) + cell(r.invoice_id,'next_action_date',f.next_action_date) + cell(r.invoice_id,'owner',f.owner) + cell(r.invoice_id,'promised_payment_date',f.promised_payment_date) + '<td><button type="button" class="secondary" data-edit="' + esc(r.invoice_id) + '"' + (followupsLoaded ? '' : ' disabled') + '>Edit follow-up</button></td></tr>';
+      return '<tr><td>' + esc(String(r.due_date || '').slice(0,10) || 'Missing') + (r.amount_due > 0 && /^\d{4}-\d{2}-\d{2}$/.test(String(r.due_date || '').slice(0,10)) && String(r.due_date).slice(0,10) < today ? ' · overdue' : '') + '</td><td>' + esc(r.contact_name) + '</td><td>' + esc(r.invoice_number) + '</td><td>' + esc(r.reference) + '</td><td>' + esc(r.payment_status) + '</td><td>' + money(r[amount],r.currency) + '</td>' + cell(r.invoice_id,'notes',f.notes) + cell(r.invoice_id,'correspondence',f.correspondence) + statusCell(r.invoice_id,f.status,key) + cell(r.invoice_id,'next_action_date',f.next_action_date) + cell(r.invoice_id,'owner',f.owner) + cell(r.invoice_id,'promised_payment_date',f.promised_payment_date) + '<td><button type="button" class="secondary" data-edit="' + esc(r.invoice_id) + '"' + (followupsLoaded ? '' : ' disabled') + '>Edit follow-up</button></td></tr>';
     }).join('') : '<tr><td colspan="13">No matching invoices.</td></tr>') + '</tbody></table></div></section>';
   }
   function render() {
@@ -82,7 +89,8 @@
     var filtered = model.filterInvoices(rows,{company:$('company').value,query:$('search').value,from:from,to:to}).filter(function (r) {return r.currency === $('currency').value;});
     chart(filtered);
     var selected = filtered.filter(function (r) { var month = String(r.due_date || '').slice(0,7); return !selectedRange || (month >= selectedRange.start && month <= selectedRange.end); });
-    $('results').innerHTML = table(isPartial ? 'Amount outstanding (incomplete)' : 'Amount outstanding',selected.filter(function (r) {return r.amount_due > 0;}),'amount_due') + table(isPartial ? 'Amount paid (incomplete)' : 'Amount paid',selected.filter(function (r) {return r.amount_paid > 0;}),'amount_paid');
+    var dueGroups = model.splitOutstanding(selected,today), incomplete = isPartial ? ' (incomplete)' : '';
+    $('results').innerHTML = table('Amount outstanding' + incomplete,dueGroups.outstanding,'amount_due','outstanding') + table('Not yet due' + incomplete,dueGroups.notYetDue,'amount_due','notYetDue') + (dueGroups.undated.length ? table('Due date missing or invalid' + incomplete,dueGroups.undated,'amount_due','undated') : '') + table('Amount paid' + incomplete,selected.filter(function (r) {return r.amount_paid > 0;}),'amount_paid','paid');
   }
   async function loadFollowups() {
     followupsLoaded = false; followups = {}; cellRecordsLoaded = false; cellRecords = []; $('followup-status').textContent = 'Loading shared follow-up notes…'; render();
@@ -185,6 +193,18 @@
   $('chart').addEventListener('focusin', showTooltip);
   $('chart').addEventListener('pointerout', function (event) { if (!event.relatedTarget || !event.relatedTarget.closest('[data-month]')) $('chart-tooltip').hidden = true; });
   $('chart').addEventListener('focusout', function () { $('chart-tooltip').hidden = true; });
+  $('results').addEventListener('change',async function (e) {
+    var input=e.target.closest('[data-followup-status]'); if (!input || !followupsLoaded) return;
+    var invoice=input.dataset.followupStatus, selected=input.value, previous=followups[invoice] || {}, currentTenant=tenantId;
+    Array.from($('results').querySelectorAll('[data-followup-status]')).filter(function (el) { return el.dataset.followupStatus === invoice; }).forEach(function (el) {el.disabled=true;});
+    $('followup-status').textContent='Saving follow-up status…';
+    try {
+      var data={version:Number(previous.version || 0), notes:previous.notes || '', correspondence:previous.correspondence || '', status:selected, next_action_date:previous.next_action_date || '', owner:previous.owner || '', promised_payment_date:previous.promised_payment_date || ''};
+      var result=await api.saveReceivablesFollowup(currentTenant,invoice,data);
+      if (!result || !result.followup || result.followup.invoice_id !== invoice || result.followup.status !== selected) throw new Error('Save could not be confirmed');
+      if (tenantId === currentTenant) { followups[invoice]=result.followup; $('followup-status').textContent='Follow-up status saved in the portal.'; render(); }
+    } catch(error) { if (tenantId === currentTenant) { $('followup-status').textContent=(error.message || 'Could not save follow-up status') + ' Refresh the page before retrying.'; render(); } }
+  });
   $('results').addEventListener('click',function (e) {
     var entry=e.target.closest('[data-cell-entry]'); if (entry) { showCellDetail(entry.dataset.cellEntry); return; }
     var add = e.target.closest('[data-cell-invoice]'); if (add && cellRecordsLoaded) { cellEditing = {invoice:add.dataset.cellInvoice,field:add.dataset.cellField,id:crypto.randomUUID()}; $('cell-form').reset(); $('cell-status').textContent=''; $('cell-title').textContent='Add ' + cellLabels[cellEditing.field]; var invoice=rows.find(function(r) { return r.invoice_id===cellEditing.invoice; }); $('cell-invoice').textContent=(invoice && invoice.invoice_number || cellEditing.invoice) + ' · ' + (invoice && invoice.contact_name || ''); $('cell-dialog').showModal(); return; }
@@ -193,7 +213,7 @@
     var button = e.target.closest('[data-edit]'); if (!button || !followupsLoaded) return;
     editing = button.dataset.edit; var item = rows.find(function (r) {return r.invoice_id === editing;}); var f = followups[editing] || {};
     $('followup-invoice').textContent = (item.invoice_number || editing) + ' · ' + (item.contact_name || '');
-    ['notes','correspondence','status','next_action_date','owner','promised_payment_date'].forEach(function (name) {$('followup-form').elements[name].value = f[name] || '';});
+    ['notes','correspondence','next_action_date','owner','promised_payment_date'].forEach(function (name) {$('followup-form').elements[name].value = f[name] || '';});
     $('followup-form').dataset.version = String(f.version || 0); $('edit-status').textContent = ''; $('followup-dialog').showModal();
   });
   function showCellDetail(id) { var entry=cellRecords.find(function (r) { return r.id===id; }); if (!entry) return; cellViewing=entry; $('cell-detail-heading').textContent=entry.title || cellLabels[entry.field] || 'Entry'; $('cell-detail-meta').textContent=new Date(entry.created_at).toLocaleString('en-GB') + ' · ' + entry.created_by; $('cell-detail-body').textContent=entry.message || ''; $('cell-detail-image').hidden=!entry.image_type; $('cell-detail-status').textContent=''; $('cell-remove-confirm').hidden=true; $('cell-detail-remove').hidden=!cellRecordsLoaded; $('cell-detail-dialog').showModal(); }
@@ -209,7 +229,8 @@
   $('cancel-edit').addEventListener('click',function () {$('followup-dialog').close();});
   $('followup-form').addEventListener('submit',async function (e) {
     e.preventDefault(); var form = e.currentTarget, button = form.querySelector('[type=submit]'), data = {version:Number(form.dataset.version)};
-    ['notes','correspondence','status','next_action_date','owner','promised_payment_date'].forEach(function (name) {data[name] = form.elements[name].value;});
+    ['notes','correspondence','next_action_date','owner','promised_payment_date'].forEach(function (name) {data[name] = form.elements[name].value;});
+    data.status = (followups[editing] || {}).status || '';
     button.disabled = true; $('edit-status').textContent = 'Saving…';
     try { var result = await api.saveReceivablesFollowup(tenantId,editing,data); if (!result || !result.followup || result.followup.invoice_id !== editing) throw new Error('Save could not be confirmed'); followups[editing] = result.followup; $('followup-dialog').close(); render(); }
     catch (error) { $('edit-status').textContent = (error.message || 'Save failed') + ' Your edits remain here.'; }

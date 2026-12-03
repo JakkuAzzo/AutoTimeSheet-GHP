@@ -45,3 +45,6 @@ button.cell-bubble { text-align:left; cursor:pointer; color:inherit; width:100%;
 #cell-remove-confirm { margin-top:1rem; }
 
 .due-cutoff-line { position:absolute; top:0; height:9rem; width:3px; transform:translateX(-50%); background:#ffcf00; box-shadow:0 0 0 1px #715b00; z-index:3; pointer-events:none; }
+
+.followup-status-options { border:0; padding:0; margin:0; display:flex; flex-wrap:wrap; gap:.35rem .6rem; min-width:12rem; }
+.followup-status-options label { display:inline-flex; align-items:center; gap:.25rem; white-space:nowrap; }
