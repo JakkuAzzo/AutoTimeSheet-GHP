@@ -1050,7 +1050,7 @@
     pendingJobCardSubmission = null;
     jobCardRevisionSource = null;
     if (status) status.textContent = '';
-    button.textContent = 'Create job card';
+    button.textContent = 'Submit';
     button.disabled = false;
     const revisionNotice = $('#job-revision-notice');
     if (revisionNotice) revisionNotice.textContent = '';
