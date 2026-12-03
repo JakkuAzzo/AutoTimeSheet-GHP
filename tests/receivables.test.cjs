@@ -81,3 +81,6 @@ const dateCountdown=require('../tools/receivables-model.js').dateCountdown;
 assert.deepEqual(dateCountdown('2026-12-05','2026-12-03'),{dueIn:2,stageIn:32});
 assert.deepEqual(dateCountdown('2026-12-03','2026-12-03'),{dueIn:0,stageIn:30});
 assert.deepEqual(dateCountdown('2026-11-08','2026-12-03'),{dueIn:-25,stageIn:5});
+assert.deepEqual(require('../tools/receivables-model.js').visiblePeriod('', '', null), {start:'', end:''});
+assert.deepEqual(require('../tools/receivables-model.js').visiblePeriod('2025-01', '2025-12', {start:'2025-03',end:'2026-01'}), {start:'2025-03',end:'2025-12'});
+assert.deepEqual(require('../tools/receivables-model.js').visiblePeriod('', '', {start:'2026-02',end:'2026-02'}), {start:'2026-02',end:'2026-02'});

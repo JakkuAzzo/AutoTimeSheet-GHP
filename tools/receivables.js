@@ -16,6 +16,18 @@
   function esc(value) { return String(value == null ? '' : value).replace(/[&<>"']/g, function (c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
   function money(value, currency) { try { return new Intl.NumberFormat('en-GB',{style:'currency',currency:currency}).format(value); } catch (_) { return esc(currency) + ' ' + Number(value).toFixed(2); } }
   function monthLabel(month) { return new Intl.DateTimeFormat('en-GB',{month:'short',year:'numeric',timeZone:'UTC'}).format(new Date(month + '-01T12:00:00Z')); }
+  function periodLabel(from, to, selected) {
+    var period=model.visiblePeriod(from,to,selected);
+    if (period.start && period.end && period.start > period.end) return 'No months in selected range';
+    if (period.start && period.end) return monthLabel(period.start) + (period.start === period.end ? '' : ' – ' + monthLabel(period.end));
+    if (period.start) return 'From ' + monthLabel(period.start);
+    if (period.end) return 'Until ' + monthLabel(period.end);
+    return 'All time';
+  }
+  function incompleteBadge(id) {
+    if (!isPartial) return '';
+    return ' <span class="incomplete-help"><button type="button" class="incomplete-trigger" aria-describedby="' + id + '">Incomplete <span aria-hidden="true">ⓘ</span></button><span class="incomplete-tooltip" role="tooltip" id="' + id + '">This view does not include every invoice. Figures may be incomplete or out of date. The SharePoint archive may contain records saved at different times. Check Xero before relying on these totals; the label will clear when a complete refresh succeeds.</span></span>';
+  }
   function options(id, values, allLabel) {
     var node = $(id), previous = node.value;
     node.replaceChildren();
@@ -39,7 +51,7 @@
     var every = Math.max(1, Math.ceil(monthly.length / Math.max(2, Math.floor(width / 90))));
     chartData = Object.fromEntries(monthly.map(function (r) { return [r.month,r]; }));
     var chosen = selectedRange;
-    $('selection-status').textContent = chosen ? 'Showing ' + monthLabel(chosen.start) + (chosen.start === chosen.end ? '' : ' – ' + monthLabel(chosen.end)) : 'Showing all months';
+    $('selection-status').textContent = chosen ? 'Showing ' + monthLabel(chosen.start) + (chosen.start === chosen.end ? '' : ' – ' + monthLabel(chosen.end)) : 'Showing all time';
     $('clear-period').hidden = !chosen;
     if (!monthly.length) { $('cutoff-description').textContent = 'No months are available to show today’s cutoff.'; $('chart').innerHTML = '<p>No dated invoices match the filters.</p>'; return; }
     var selectedMonths = chosen ? monthly.filter(function (r) { return r.month >= chosen.start && r.month <= chosen.end; }) : [];
@@ -83,7 +95,7 @@
   function table(title, items, amount, key) {
     var total = items.reduce(function (sum,r) { return sum + Math.round(r[amount]*100); },0)/100;
     var isOutstanding = key === 'outstanding', isUpcoming = key === 'notYetDue';
-    return '<section class="receivable-table"><div class="receivable-table-header"><h2>' + esc(title) + ' · ' + money(total,$('currency').value) + '</h2><button type="button" class="secondary" data-table-toggle="' + key + '" aria-expanded="' + tableExpanded[key] + '" aria-controls="table-' + key + '">' + (tableExpanded[key] ? 'Minimise' : 'Maximise') + '<span class="visually-hidden"> ' + esc(title) + '</span></button></div>' + (isUpcoming ? '<p class="receivable-stage-explanation">Includes invoices not yet due and invoices less than 30 days overdue (before stage 1).</p>' : '') + '<p class="receivable-scroll-hint">Scroll within the table to see more rows and columns.</p><div id="table-' + key + '" class="receivable-table-content"' + (tableExpanded[key] ? '' : ' hidden') + '><div class="receivable-table-area"><div class="table-scroll" data-table-window="' + key + '" tabindex="0" aria-label="Scroll ' + esc(title) + ' table vertically and horizontally"><table class="portal-table receivable-grid" data-table-kind="' + key + '"><thead><tr><th>Due date</th>' + (isOutstanding ? '<th>Days overdue</th><th>Debtor action stage</th>' : isUpcoming ? '<th>Days till overdue</th>' : '') + '<th>Company</th><th>Invoice</th><th>Reference</th><th>Payment status</th><th>Amount</th><th>Notes / chasing history</th><th>Correspondence / follow-up</th><th>Follow-up status</th><th>Next-action date</th><th>Responsible owner</th><th>Promised-payment date</th><th>Actions</th></tr></thead><tbody>' + (items.length ? items.map(function (r) {
+    return '<section class="receivable-table"><div class="receivable-table-header"><h2>' + esc(title) + incompleteBadge('incomplete-' + key) + ' · ' + money(total,$('currency').value) + '</h2><button type="button" class="secondary" data-table-toggle="' + key + '" aria-expanded="' + tableExpanded[key] + '" aria-controls="table-' + key + '">' + (tableExpanded[key] ? 'Minimise' : 'Maximise') + '<span class="visually-hidden"> ' + esc(title) + '</span></button></div>' + (isUpcoming ? '<p class="receivable-stage-explanation">Includes invoices not yet due and invoices less than 30 days overdue (before stage 1).</p>' : '') + '<p class="receivable-scroll-hint">Scroll within the table to see more rows and columns.</p><div id="table-' + key + '" class="receivable-table-content"' + (tableExpanded[key] ? '' : ' hidden') + '><div class="receivable-table-area"><div class="table-scroll" data-table-window="' + key + '" tabindex="0" aria-label="Scroll ' + esc(title) + ' table vertically and horizontally"><table class="portal-table receivable-grid" data-table-kind="' + key + '"><thead><tr><th>Due date</th>' + (isOutstanding ? '<th>Days overdue</th><th>Debtor action stage</th>' : isUpcoming ? '<th>Days till overdue</th>' : '') + '<th>Company</th><th>Invoice</th><th>Reference</th><th>Payment status</th><th>Amount</th><th>Notes / chasing history</th><th>Correspondence / follow-up</th><th>Follow-up status</th><th>Next-action date</th><th>Responsible owner</th><th>Promised-payment date</th><th>Actions</th></tr></thead><tbody>' + (items.length ? items.map(function (r) {
       var f = followups[r.invoice_id] || {};
       var stage = isOutstanding ? model.collectionsStage(r.due_date,today) : null;
       var countdown = isUpcoming ? model.dateCountdown(r.due_date,today) : null;
@@ -97,16 +109,16 @@
     today = londonToday();
     $('partial-notice').hidden = !isPartial;
     $('partial-notice').textContent = isArchiveFallback ? 'Archived invoices are incomplete and may be out of date. Do not rely on these totals until Xero refreshes.' : 'Chart and table totals are incomplete and may change when more invoices are loaded.';
-    $('chart-title').textContent = isPartial ? 'Amounts by due month (incomplete)' : 'Amounts by due month';
+    $('chart-title').innerHTML = 'Amounts by due month · ' + esc(periodLabel($('from').value,$('to').value,null)) + incompleteBadge('incomplete-chart');
     var from = $('from').value, to = $('to').value;
     if (from && to && from > to) { $('chart').innerHTML = ''; $('results').textContent = 'The start month must be before the end month.'; return; }
     var filtered = model.filterInvoices(rows,{company:$('company').value,query:$('search').value,from:from,to:to}).filter(function (r) {return r.currency === $('currency').value;});
     chart(filtered);
     var selected = filtered.filter(function (r) { var month = String(r.due_date || '').slice(0,7); return !selectedRange || (month >= selectedRange.start && month <= selectedRange.end); });
-    var dueGroups = model.splitOutstanding(selected,today), incomplete = isPartial ? ' (incomplete)' : '';
+    var dueGroups = model.splitOutstanding(selected,today), period = ' · ' + periodLabel(from,to,selectedRange);
     var outstanding = dueGroups.outstanding.filter(function (r) { var stage=model.collectionsStage(r.due_date,today); return !stageFilter.size || (stage && stageFilter.has(stage.stage)); });
     $('results').querySelectorAll('[data-table-window]').forEach(function (box) { tablePositions[box.dataset.tableWindow] = {top:box.scrollTop,left:box.scrollLeft}; });
-    $('results').innerHTML = table('Amount outstanding' + incomplete + (stageFilter.size ? ' · filtered' : ''),outstanding,'amount_due','outstanding') + table('Not yet due' + incomplete,dueGroups.notYetDue,'amount_due','notYetDue') + (dueGroups.undated.length ? table('Due date missing or invalid' + incomplete,dueGroups.undated,'amount_due','undated') : '') + table('Amount paid' + incomplete,selected.filter(function (r) {return r.amount_paid > 0;}),'amount_paid','paid');
+    $('results').innerHTML = table('Amount outstanding' + period + (stageFilter.size ? ' · filtered' : ''),outstanding,'amount_due','outstanding') + table('Not yet due' + period,dueGroups.notYetDue,'amount_due','notYetDue') + (dueGroups.undated.length ? table('Due date missing or invalid' + period,dueGroups.undated,'amount_due','undated') : '') + table('Amount paid' + period,selected.filter(function (r) {return r.amount_paid > 0;}),'amount_paid','paid');
     requestAnimationFrame(sizeTableWindows);
   }
   function sizeTableWindows() {
