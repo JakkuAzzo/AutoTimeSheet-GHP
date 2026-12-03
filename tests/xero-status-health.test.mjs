@@ -365,5 +365,7 @@ test('Accounts entries persist per tenant and retries do not duplicate', async (
     const saved=await worker.fetch(new Request('https://gmt-services.co.uk/api/xero/receivables/cell-records/invoice-1',{method:'POST',headers,body:JSON.stringify(imageBody)}),graphEnv); assert.equal(saved.status,201);
     const img=await worker.fetch(new Request('https://gmt-services.co.uk/api/xero/receivables/cell-records/'+imageBody.id+'/image?tenantId=xero-tenant-1',{headers}),graphEnv); assert.equal(img.status,200); assert.equal((await img.json()).data,png);
     const invalid=await worker.fetch(new Request('https://gmt-services.co.uk/api/xero/receivables/cell-records/invoice-1',{method:'POST',headers,body:JSON.stringify({...imageBody,id:'8b9ea300-5f46-4c7b-9d02-819cc2e76d83',image_data:'aGVsbG8='})}),graphEnv); assert.equal(invalid.status,400);
+    const goodFetch=globalThis.fetch; globalThis.fetch=async (url,init={})=>String(url).includes('graph.microsoft.com') && init.method==='PUT' ? new Response('',{status:503}) : goodFetch(url,init);
+    const failed=await worker.fetch(new Request('https://gmt-services.co.uk/api/xero/receivables/cell-records/invoice-1',{method:'POST',headers,body:JSON.stringify({...imageBody,id:'8b9ea300-5f46-4c7b-9d02-819cc2e76d84'})}),graphEnv); assert.equal(failed.status,503); assert.equal(sqlite.prepare('SELECT COUNT(*) AS count FROM receivables_cell_records').get().count,2);
   } finally {globalThis.fetch=originalFetch;}
 });
