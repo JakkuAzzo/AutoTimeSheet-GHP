@@ -67,6 +67,7 @@
     if (!response.ok) {
       var error = new Error(body && body.error ? body.error : "Protected portal request failed (" + response.status + ")");
       error.status = response.status;
+      if (body && Number.isInteger(body.retry_after_seconds)) error.retryAfterSeconds = body.retry_after_seconds;
       throw error;
     }
     return body;
@@ -496,8 +497,9 @@
     return request("/api/xero/invoices" + (params.toString() ? "?" + params.toString() : ""), { method: "GET" });
   }
 
+  function xeroReceivablesArchivePage(page, tenantId) { return request('/api/xero/invoices?archiveOnly=1&limit=100&page=' + encodeURIComponent(page) + (tenantId ? '&tenantId=' + encodeURIComponent(tenantId) : ''), {method:'GET'}); }
   function xeroReceivablesPage(page, tenantId, cacheRun) {
-    return request("/api/xero/invoices?live=1&limit=100&page=" + encodeURIComponent(page) + (tenantId ? "&tenantId=" + encodeURIComponent(tenantId) : "") + (cacheRun ? "&cacheRun=" + encodeURIComponent(cacheRun) : ""), { method: "GET" });
+    return request("/api/xero/invoices?live=1&limit=" + (cacheRun ? 500 : 100) + "&page=" + encodeURIComponent(page) + (tenantId ? "&tenantId=" + encodeURIComponent(tenantId) : "") + (cacheRun ? "&cacheRun=" + encodeURIComponent(cacheRun) : ""), { method: "GET" });
   }
 
   function receivablesSharedCache(tenantId) {
@@ -647,6 +649,7 @@
     xeroStatus: xeroStatus,
     xeroInvoices: xeroInvoices,
     xeroReceivablesPage: xeroReceivablesPage,
+    xeroReceivablesArchivePage: xeroReceivablesArchivePage,
     receivablesSharedCache: receivablesSharedCache,
     updateReceivablesSharedCache: updateReceivablesSharedCache,
     receivablesCellRecords: receivablesCellRecords,

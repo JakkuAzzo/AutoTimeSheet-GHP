@@ -2,7 +2,7 @@
   'use strict';
   var api = window.GMTPortalApi, model = window.GMTReceivables, loading = window.GMTReceivablesLoading;
   var $ = function (id) { return document.getElementById(id); };
-  var owner = '', tenantId = '', rows = [], followups = {}, followupsLoaded = false, hasSnapshot = false, isPartial = false, editing = null, sharedSnapshot = null;
+  var owner = '', tenantId = '', rows = [], followups = {}, followupsLoaded = false, hasSnapshot = false, isPartial = false, isArchiveFallback = false, retryBlockedUntil = 0, requestInFlight = false, archiveFallbackSupported = false, editing = null, sharedSnapshot = null;
   var chartData = {}, selectedRange = null, dragSide = null;
   var tableExpanded = {outstanding:true, notYetDue:true, undated:true, paid:true};
   var stageFilter = new Set();
@@ -96,6 +96,7 @@
     if (!hasSnapshot) return;
     today = londonToday();
     $('partial-notice').hidden = !isPartial;
+    $('partial-notice').textContent = isArchiveFallback ? 'Archived invoices are incomplete and may be out of date. Do not rely on these totals until Xero refreshes.' : 'Chart and table totals are incomplete and may change when more invoices are loaded.';
     $('chart-title').textContent = isPartial ? 'Amounts by due month (incomplete)' : 'Amounts by due month';
     var from = $('from').value, to = $('to').value;
     if (from && to && from > to) { $('chart').innerHTML = ''; $('results').textContent = 'The start month must be before the end month.'; return; }
@@ -129,28 +130,58 @@
   }
   function displayShared(snapshot) {
     if (!snapshot || snapshot.complete !== true || !snapshot.tenant_id || !Array.isArray(snapshot.invoices) || !Number.isFinite(Date.parse(snapshot.refreshed_at)) || !Number.isFinite(Date.parse(snapshot.older_paid_as_of))) throw new Error('Shared snapshot is invalid');
-    rows = snapshot.invoices; tenantId = snapshot.tenant_id; sharedSnapshot = snapshot; hasSnapshot = true; isPartial = false;
+    rows = snapshot.invoices; tenantId = snapshot.tenant_id; sharedSnapshot = snapshot; hasSnapshot = true; isPartial = false; isArchiveFallback = false;
     var savedAt = new Date(snapshot.refreshed_at).toLocaleString('en-GB');
     var historicalAt = new Date(snapshot.older_paid_as_of).toLocaleString('en-GB');
     $('cache-status').textContent = 'SharePoint snapshot for ' + (snapshot.tenant_name || 'Xero organisation') + ' · recent and older outstanding invoices checked ' + savedAt + ' · older paid history cached as at ' + historicalAt + '. Values can change in Xero.';
     setupFilters(); render();
   }
   async function refreshShared() {
-    $('refresh').disabled = true; $('progress').hidden = false;
+    requestInFlight = true; $('refresh').disabled = true; $('progress').hidden = false;
     $('status').textContent = 'Refreshing the last five years and older outstanding invoices from Xero…';
     try {
       var result = await loading.fetchWithRetry(function () { return api.updateReceivablesSharedCache({mode:'refresh',tenant_id:tenantId}); }, function (attempt) { $('status').textContent = 'Xero is refreshing its authorisation. Retrying (' + attempt + ' of 4)…'; });
       if (!result || !result.snapshot) throw new Error('Shared snapshot refresh returned an invalid response');
       displayShared(result.snapshot); $('status').textContent = 'Xero refresh complete; the shared SharePoint snapshot has been updated.';
       await loadFollowups();
-    } catch (error) { $('status').textContent = 'Could not refresh Xero: ' + (error.message || 'Please try again.') + ' The previous shared snapshot is still shown.'; }
-    finally { $('progress').hidden = true; $('refresh').disabled = false; }
+    } catch (error) { rememberRetry(error); $('status').textContent = 'Could not refresh Xero: ' + (error.message || 'Please try again.') + ' The previous shared snapshot is still shown.'; }
+    finally { requestInFlight = false; $('progress').hidden = true; updateRefreshAvailability(); }
+  }
+  function rememberRetry(error) {
+    if (error.status !== 429 || !Number.isInteger(error.retryAfterSeconds) || error.retryAfterSeconds <= 0) return;
+    var stored=0; try { stored=Number(localStorage.getItem('gmt-xero-receivables-retry-until')) || 0; } catch (_) {}
+    if (stored-Date.now()>86400000) stored=0;
+    retryBlockedUntil=Math.max(retryBlockedUntil,stored,Date.now()+Math.min(error.retryAfterSeconds,86400)*1000);
+    try { localStorage.setItem('gmt-xero-receivables-retry-until',String(retryBlockedUntil)); } catch (_) {}
+  }
+  function updateRefreshAvailability() {
+    var seconds=Math.ceil((retryBlockedUntil-Date.now())/1000);
+    if (seconds <= 0) { retryBlockedUntil=0; $('refresh').disabled=requestInFlight; $('refresh').textContent='Refresh from Xero'; return; }
+    $('refresh').disabled=true; $('refresh').textContent='Retry in ' + (seconds >= 60 ? Math.ceil(seconds/60) + ' min' : seconds + ' sec');
+  }
+  async function loadArchivedFallback(reason) {
+    if (!archiveFallbackSupported) { $('status').textContent=reason; return false; }
+    var archive=loading.createArchiveAccumulator(), first=true, last=null;
+    for (var page=1;page<=10;page++) {
+      $('status').textContent=reason + ' Loading archived page ' + page + ' of up to 10…';
+      var result=await api.xeroReceivablesArchivePage(page,tenantId);
+      if (!result || !result.archive || result.archive.missing) break;
+      last=archive.add(result); rows=last.invoices; tenantId=last.tenant.tenant_id; hasSnapshot=true; isPartial=true; isArchiveFallback=true;
+      $('cache-status').textContent='Partial SharePoint invoice archive · ' + page + ' page' + (page===1 ? '' : 's') + ' loaded · oldest page ' + new Date(last.oldest).toLocaleString('en-GB') + '. Pages may be inconsistent or out of date; totals are incomplete.';
+      setupFilters(); render();
+      if (first) {first=false; await loadFollowups();}
+      if (!result.pagination.has_more) break;
+    }
+    if (last) $('status').textContent=reason + ' Showing up to 1,000 archived invoices; refresh when Xero permits.';
+    else $('status').textContent=reason;
+    return !!last;
   }
   async function load() {
+    if (retryBlockedUntil > Date.now()) { if (!hasSnapshot) { requestInFlight=true; $('progress').hidden=false; try { if (!await loadArchivedFallback('Xero is rate-limited.')) $('cache-status').textContent='No complete cached snapshot is available yet.'; } catch (_) { $('cache-status').textContent='No complete cached snapshot or readable archive is available.'; } finally {requestInFlight=false; $('progress').hidden=true; updateRefreshAvailability();} } return; }
     if (sharedSnapshot) { await refreshShared(); return; }
-    $('refresh').disabled = true; $('progress').hidden = false;
+    requestInFlight = true; $('refresh').disabled = true; $('progress').hidden = false;
     var cachedRows = rows, cachedStatus = $('cache-status').textContent, cachedTenant = tenantId;
-    var hadComplete = hasSnapshot && !isPartial, cachedFollowups = followups, cachedFollowupsLoaded = followupsLoaded;
+    var hadComplete = hasSnapshot && !isPartial, hadArchive = hasSnapshot && isArchiveFallback, cachedFollowups = followups, cachedFollowupsLoaded = followupsLoaded;
     var tracker = loading.createPageAccumulator(), partial = null, proofs = [];
     var run = globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function' ? globalThis.crypto.randomUUID() : '';
     try {
@@ -161,7 +192,7 @@
         partial = tracker.add(result, page);
         if (run && result.cache_proof) proofs.push(result.cache_proof); else run = '';
         if (tenantId !== partial.tenant.tenant_id) { tenantId = partial.tenant.tenant_id; followups = {}; followupsLoaded = false; cellRecords = []; cellRecordsLoaded = false; }
-        rows = partial.invoices; hasSnapshot = true; isPartial = !partial.complete;
+        rows = partial.invoices; hasSnapshot = true; isPartial = !partial.complete; isArchiveFallback = false;
         $('cache-status').textContent = isPartial ? 'Loading in progress: displayed values are incomplete and will change as more invoices arrive.' : '';
         setupFilters(); render();
         if (page === 1 && !followupsLoaded) await loadFollowups();
@@ -178,24 +209,32 @@
           if (!saved || !saved.snapshot) throw new Error('Shared snapshot save was not confirmed');
           displayShared(saved.snapshot); $('status').textContent = 'Live invoices loaded and saved to the shared SharePoint snapshot.';
         } catch (cacheError) {
+          rememberRetry(cacheError);
           $('status').textContent = 'Live invoices loaded, but the shared snapshot could not be saved: ' + (cacheError.message || 'Please retry.');
           try { var newer = await api.receivablesSharedCache(tenantId); if (newer && newer.snapshot) { displayShared(newer.snapshot); $('status').textContent = 'Another complete shared snapshot is available.'; } } catch (_) {}
         }
       } else $('status').textContent = 'Live invoices loaded, but a shared snapshot could not be created in this browser.';
       await loadFollowups();
     } catch (error) {
-      $('status').textContent = 'Could not refresh complete receivables: ' + (error.message || 'Please try again.');
+      var failureMessage = 'Could not refresh complete receivables: ' + (error.message || 'Please try again.');
+      $('status').textContent = failureMessage;
+      rememberRetry(error);
       if (hadComplete) {
         rows = cachedRows; tenantId = cachedTenant; followups = cachedFollowups; followupsLoaded = cachedFollowupsLoaded; hasSnapshot = true; isPartial = false;
         $('cache-status').textContent = 'Showing previously loaded data. ' + cachedStatus;
+      } else if (hadArchive && !partial) {
+        rows=cachedRows; tenantId=cachedTenant; followups=cachedFollowups; followupsLoaded=cachedFollowupsLoaded; hasSnapshot=true; isPartial=true; isArchiveFallback=true; $('cache-status').textContent=cachedStatus;
       } else if (partial) {
         hasSnapshot = true; isPartial = true; $('cache-status').textContent = 'Loading stopped. Displayed values are incomplete; retry to load the full register.';
       } else {
         hasSnapshot = false; isPartial = false; $('cache-status').textContent = 'No complete cached snapshot is available yet.';
+        try { await loadArchivedFallback(failureMessage); } catch (archiveError) { if (hasSnapshot) $('status').textContent=failureMessage + ' Archived loading stopped; displayed values are incomplete.'; else $('cache-status').textContent='No complete cached snapshot or readable archive is available.'; }
       }
       if (hasSnapshot) { setupFilters(); render(); }
-    } finally { $('progress').hidden = true; $('refresh').disabled = false; }
+    } finally { requestInFlight=false; $('progress').hidden = true; updateRefreshAvailability(); }
   }
+  window.addEventListener('storage',function(event) { if (event.key === 'gmt-xero-receivables-retry-until') { var until=Number(event.newValue); if (Number.isFinite(until) && until>Date.now() && until-Date.now()<=86400000) { retryBlockedUntil=Math.max(retryBlockedUntil,until); updateRefreshAvailability(); } } });
+  setInterval(function () { if (retryBlockedUntil) updateRefreshAvailability(); },1000);
   $('chart').addEventListener('click',function (e) {var button = e.target.closest('[data-month]'); if (button) { var month = button.dataset.month; selectedRange = selectedRange && selectedRange.start === month && selectedRange.end === month ? null : {start:month,end:month}; $('period').value = selectedRange ? month : ''; $('chart-tooltip').hidden = true; render(); }});
   $('clear-period').addEventListener('click', function () { selectedRange = null; $('period').value = ''; $('chart-tooltip').hidden = true; render(); });
   function resizeRange(side, month, focus) { if (!selectedRange || !month) return; selectedRange = model.resizePeriod(selectedRange, side, month); $('period').value = selectedRange.start === selectedRange.end ? selectedRange.start : ''; render(); if (focus) { var handle = $('chart').querySelector('[data-range-handle="' + side + '"]'); if (handle) handle.focus(); } }
@@ -273,11 +312,12 @@
   (async function () {
     try {
       var access = await api.access(); if (!access || (!access.isAdmin && !access.isXeroAdmin)) throw new Error('Accounts or administrator access is required.');
-      owner = access.cacheOwner || ''; $('gate').hidden = true; $('content').hidden = false;
+      owner = access.cacheOwner || ''; try { var savedRetry=Number(localStorage.getItem('gmt-xero-receivables-retry-until')); if (Number.isFinite(savedRetry) && savedRetry>Date.now() && savedRetry-Date.now()<=86400000) retryBlockedUntil=savedRetry; } catch (_) {} updateRefreshAvailability(); $('gate').hidden = true; $('content').hidden = false;
       var local = loading.loadSnapshot(sessionStorage,owner);
       if (local) { rows = local.invoices; tenantId = local.tenant_id; hasSnapshot = true; $('cache-status').textContent = 'Browser snapshot for ' + local.tenant_name + ', retrieved ' + new Date(local.saved_at).toLocaleString('en-GB') + '. Values may be out of date.'; setupFilters(); render(); }
       try {
         var shared = await api.receivablesSharedCache(tenantId);
+        archiveFallbackSupported = !!(shared && shared.archive_only_supported === true);
         if (shared && shared.snapshot) { displayShared(shared.snapshot); $('status').textContent = 'Loaded from the shared SharePoint snapshot. Use Refresh from Xero for the latest five-year and older outstanding amounts.'; await loadFollowups(); return; }
       } catch (error) { $('status').textContent = 'SharePoint cache unavailable: ' + (error.message || 'loading Xero instead.'); }
       if (local) await loadFollowups();

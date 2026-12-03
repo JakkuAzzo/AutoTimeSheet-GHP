@@ -11,7 +11,7 @@ sql.prepare('INSERT INTO xero_connections (tenant_id,connection_id,tenant_name,t
 const oldId='11111111-1111-4111-8111-111111111111', recentId='22222222-2222-4222-8222-222222222222';
 const old={InvoiceID:oldId,InvoiceNumber:'OLD',Type:'ACCREC',Status:'AUTHORISED',DateString:'2020-01-01',DueDateString:'2020-02-01',AmountDue:100,AmountPaid:0,CurrencyCode:'GBP'};
 const recent={InvoiceID:recentId,InvoiceNumber:'NEW',Type:'ACCREC',Status:'AUTHORISED',DateString:'2025-01-01',DueDateString:'2025-02-01',AmountDue:50,AmountPaid:50,CurrencyCode:'GBP'};
-const files=new Map(),calls=[]; let scenario='baseline', failure=false, failWrite=false, refreshCounter=0;
+const files=new Map(),calls=[]; let scenario='baseline', failure=false, failWrite=false, throttle=false, refreshCounter=0;
 const originalFetch=globalThis.fetch;
 globalThis.fetch=async (input,init={})=>{
  const u=String(input); calls.push(u);
@@ -19,6 +19,7 @@ globalThis.fetch=async (input,init={})=>{
  if(u.includes('login.microsoftonline.com') && u.includes('/oauth2/v2.0/token')) return Response.json({access_token:'graph-token',expires_in:3600});
  if(u.startsWith('https://xero.test/api.xro/2.0/Invoices?')) {
    const params=new URL(u).searchParams, where=params.get('where')||'';
+   if(throttle) return new Response('',{status:429,headers:{'retry-after':'87'}});
    if(failure && where.includes('Date<')) return new Response('temporary',{status:503});
    if(scenario==='baseline') return Response.json({Invoices:[old,recent],pagination:{page:1,pageSize:Number(params.get('pageSize')),pageCount:1,itemCount:2}});
    if(params.has('IDs')) return Response.json({Invoices:[{...old,Status:'PAID',AmountDue:0,AmountPaid:100}],pagination:{page:1,pageSize:100,pageCount:1,itemCount:1}});
@@ -36,7 +37,7 @@ const request=(method,body)=>new Request('https://example.test/api/xero/receivab
 try {
  const noCache=await sharedReceivablesEndpoint(request('GET'),env,identity,origin); assert.equal((await noCache.json()).snapshot,null);
  const run='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
- const page=await listXeroInvoices(env,'tenant-1',{limit:100,page:1,live:true,cacheRun:run}); assert.ok(page.cache_proof);
+ const page=await listXeroInvoices(env,'tenant-1',{limit:500,page:1,live:true,cacheRun:run}); assert.ok(page.cache_proof); assert.equal(page.page_size,500); assert.ok(calls.some(u=>u.includes('pageSize=500') && u.includes('summaryOnly=true')));
  const beforeTamper=sql.prepare('SELECT COUNT(*) AS n FROM receivables_cache_snapshots').get().n;
  await assert.rejects(()=>sharedReceivablesEndpoint(request('POST',{mode:'baseline',tenant_id:'tenant-1',pages:[{...page.cache_proof,invoices:[]}]}),env,identity,origin),/signature/i);
  assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM receivables_cache_snapshots').get().n,beforeTamper);
@@ -51,7 +52,7 @@ try {
  assert.ok(calls.some(u=>u.includes('Invoices?') && (new URL(u).searchParams.get('where') || '').includes('Date<'))); const before=sql.prepare('SELECT snapshot_path,version FROM receivables_cache_snapshots').get(); failure=true;
  await assert.rejects(()=>sharedReceivablesEndpoint(request('POST',{mode:'refresh',tenant_id:'tenant-1'}),env,identity,origin));
  assert.deepEqual(sql.prepare('SELECT snapshot_path,version FROM receivables_cache_snapshots').get(),before);
- failure=false; failWrite=true; await assert.rejects(()=>sharedReceivablesEndpoint(request('POST',{mode:'refresh',tenant_id:'tenant-1'}),env,identity,origin),/could not be saved/i);
+ failure=false; throttle=true; await assert.rejects(()=>sharedReceivablesEndpoint(request('POST',{mode:'refresh',tenant_id:'tenant-1'}),env,identity,origin), e=>e.status===429 && e.retryAfter===87); assert.deepEqual(sql.prepare('SELECT snapshot_path,version FROM receivables_cache_snapshots').get(),before); throttle=false; failWrite=true; await assert.rejects(()=>sharedReceivablesEndpoint(request('POST',{mode:'refresh',tenant_id:'tenant-1'}),env,identity,origin),/could not be saved/i);
  assert.deepEqual(sql.prepare('SELECT snapshot_path,version FROM receivables_cache_snapshots').get(),before);
  await assert.rejects(()=>sharedReceivablesEndpoint(request('GET'),env,{isXeroAdmin:false},origin), e=>e.status===403);
  console.log('Shared receivables end-to-end fixture passed');

@@ -4582,13 +4582,18 @@ async function lookupXeroInvoiceEndpoint(request, env, identity, origin) {
 async function listXeroInvoices(env, tenantId = '', options = {}) {
   const connection = await selectXeroConnection(env, tenantId);
   const requestedLimit = Number(options.limit ?? 50);
-  const limit = Number.isFinite(requestedLimit) ? Math.min(Math.max(Math.trunc(requestedLimit), 1), 100) : 50;
+  const maxLimit = options.live === true && options.cacheRun ? 500 : 100;
+  const limit = Number.isFinite(requestedLimit) ? Math.min(Math.max(Math.trunc(requestedLimit), 1), maxLimit) : 50;
   const page = Number(options.page ?? 1);
   if (!Number.isInteger(page) || page < 1 || page > 1000) {
     throw Object.assign(new Error('Invoice page must be an integer between 1 and 1000'), { status: 400 });
   }
   const status = text(options.status, '', 40);
   const cachePath = xeroInvoiceArchivePagePath(connection.tenant_id, page, limit, status);
+  if (options.archiveOnly === true) {
+    const cached = await readXeroInvoiceArchivePage(env, connection, page, limit, status);
+    return {tenant:{tenant_id:connection.tenant_id,tenant_name:connection.tenant_name},invoices:cached ? cached.invoices : [],page,page_size:limit,pagination:{page_limit:1000,has_more:!!cached && cached.invoices.length===limit},refreshed_at:cached?.cached_at || '',archive:{source:'sharepoint',stored:!!cached,missing:!cached,cached_at:cached?.cached_at || ''}};
+  }
   if (options.refresh !== true && options.live !== true) {
     const cached = await readXeroInvoiceArchivePage(env, connection, page, limit, status);
     if (cached) {
@@ -4607,7 +4612,7 @@ async function listXeroInvoices(env, tenantId = '', options = {}) {
   const settings = xeroSettings(env);
   const token = await refreshXeroAccessToken(env, connection);
   const params = new URLSearchParams({ page: String(page), pageSize: String(limit) });
-  if (options.cacheRun) params.set('order', 'InvoiceId ASC');
+  if (options.cacheRun) { params.set('order', 'InvoiceId ASC'); if (limit === 500) params.set('summaryOnly','true'); }
   if (status) params.set('where', `Status=="${status.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`);
   const endpoint = `${settings.apiUrl}/api.xro/2.0/Invoices?${params.toString()}`;
   const response = await fetch(endpoint, { headers: xeroApiHeaders(token.accessToken, connection.tenant_id) });
@@ -4617,13 +4622,21 @@ async function listXeroInvoices(env, tenantId = '', options = {}) {
   if (!response.ok) {
     const code = Number(response.status);
     console.warn('Xero invoice list request failed', {upstreamStatus:code});
-    const detail = code === 429 ? 'Xero has temporarily rate-limited invoice requests.' : code === 401 || code === 403 ? 'Xero rejected access to invoices.' : code >= 500 ? 'Xero is temporarily unavailable.' : 'Xero rejected the invoice request.';
-    throw Object.assign(new Error(xeroErrorMessage(body, `Xero invoice list failed (${code})`)), {status:502,publicMessage:`${detail} (Xero HTTP ${code})`});
+    const retryAfter = Number(response.headers.get('retry-after'));
+    const wait = Number.isInteger(retryAfter) && retryAfter > 0 && retryAfter <= 86400 ? retryAfter : 0;
+    const detail = code === 429 ? 'Xero has temporarily rate-limited invoice requests.' + (wait ? ` Retry after ${wait} seconds.` : '') : code === 401 || code === 403 ? 'Xero rejected access to invoices.' : code >= 500 ? 'Xero is temporarily unavailable.' : 'Xero rejected the invoice request.';
+    throw Object.assign(new Error(xeroErrorMessage(body, `Xero invoice list failed (${code})`)), {status:code === 429 ? 429 : 502,retryAfter:wait,publicMessage:`${detail} (Xero HTTP ${code})`});
   }
   if (!Array.isArray(body?.Invoices)) {
     throw Object.assign(new Error('Xero invoice list returned an invalid response'), { status: 502 });
   }
   const invoices = body.Invoices;
+  let hasMore = invoices.length >= limit;
+  if (options.cacheRun && limit === 500) {
+    const paging=body.pagination || body.Pagination, actualPage=Number(paging?.page), actualSize=Number(paging?.pageSize), pageCount=Number(paging?.pageCount);
+    if (!Number.isInteger(actualPage) || actualPage!==page || !Number.isInteger(actualSize) || actualSize<1 || actualSize>500 || !Number.isInteger(pageCount) || pageCount<0 || (pageCount<page && invoices.length>0) || invoices.length>actualSize || (pageCount>page && invoices.length!==actualSize)) throw Object.assign(new Error('Xero invoice pagination metadata is missing or inconsistent'),{status:502,publicMessage:'Xero returned incomplete invoice pagination. Please retry.'});
+    hasMore=page<pageCount;
+  }
   const cachedAt = now();
   let stored = false;
   try {
@@ -4645,11 +4658,11 @@ async function listXeroInvoices(env, tenantId = '', options = {}) {
   const result = {
     tenant: { tenant_id: connection.tenant_id, tenant_name: connection.tenant_name },
     invoices: projection, page, page_size: limit,
-    pagination: { page_limit: 1000, has_more: invoices.length >= limit },
+    pagination: { page_limit: 1000, has_more: hasMore },
     refreshed_at: cachedAt, archive: { source: 'xero', stored, cached_at: stored ? cachedAt : '' }
   };
   if (options.cacheRun) {
-    if (options.live !== true || status || limit !== 100 || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(options.cacheRun)) throw Object.assign(new Error('Invalid snapshot capture'),{status:400});
+    if (options.live !== true || status || ![100,500].includes(limit) || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(options.cacheRun)) throw Object.assign(new Error('Invalid snapshot capture'),{status:400});
     const proof = {run:options.cacheRun,tenant_id:connection.tenant_id,page,has_more:result.pagination.has_more,invoices:projection,captured_at:cachedAt};
     proof.signature = await signPage(await receivablesProofKey(settings),proof);
     result.cache_proof = proof;
@@ -4698,7 +4711,8 @@ async function listXeroInvoicesEndpoint(request, env, identity, origin) {
     status: url.searchParams.get('status') || '',
     refresh: url.searchParams.get('refresh') === '1',
     live: url.searchParams.get('live') === '1',
-    cacheRun: url.searchParams.get('cacheRun') || ''
+    cacheRun: url.searchParams.get('cacheRun') || '',
+    archiveOnly: url.searchParams.get('archiveOnly') === '1'
   }), 200, origin || '');
 }
 
@@ -4738,6 +4752,12 @@ async function readReceivablesXeroPage(settings, token, connection, cutoff, scop
     params.set('IDs',ids.join(','));
   } else if (scope !== 'baseline') throw new Error('Invalid Xero refresh scope');
   const response = await fetch(`${settings.apiUrl}/api.xro/2.0/Invoices?${params}`,{headers:xeroApiHeaders(token.accessToken,connection.tenant_id)});
+  if (response.status === 429) {
+    const retryAfter=Number(response.headers.get('retry-after'));
+    const wait=Number.isInteger(retryAfter) && retryAfter>0 && retryAfter<=86400 ? retryAfter : 0;
+    const message='Xero has temporarily rate-limited invoice requests.' + (wait ? ` Retry after ${wait} seconds.` : '');
+    throw Object.assign(new Error(message),{status:429,retryAfter:wait,publicMessage:message});
+  }
   let data; try { data = await response.json(); } catch (_) { throw new Error('Xero returned an invalid invoice page'); }
   if (!response.ok || !Array.isArray(data?.Invoices)) throw new Error(xeroErrorMessage(data,`Xero invoice refresh failed (${response.status})`));
   const paging = data.pagination || data.Pagination;
@@ -4746,6 +4766,7 @@ async function readReceivablesXeroPage(settings, token, connection, cutoff, scop
   return {invoices:data.Invoices.map(xeroInvoiceProjection),has_more:page < pageCount,page_count:pageCount};
 }
 function receivablesRefreshError(error) {
+  if (error?.status === 429) return error;
   const detail = String(error?.message || '');
   const message = /safe limit/i.test(detail)
     ? 'The Xero refresh exceeds the safe page limit. The previous shared snapshot is preserved.'
@@ -4759,7 +4780,7 @@ async function sharedReceivablesEndpoint(request, env, identity, origin) {
   const url = new URL(request.url);
   if (request.method === 'GET') {
     const connection = await selectXeroConnection(env,url.searchParams.get('tenantId') || '');
-    return json(await readReceivablesSharedSnapshot(env,connection),200,origin || '');
+    return json({...await readReceivablesSharedSnapshot(env,connection),archive_only_supported:true},200,origin || '');
   }
   const body = await readBoundedJson(request, 9_000_000);
   if (typeof body.tenant_id !== 'string' || !body.tenant_id) throw Object.assign(new Error('Xero organisation is required'),{status:400});
@@ -5835,7 +5856,7 @@ export default {
       const status = Number(error && error.status) || 500;
       const message = error?.publicMessage || (status >= 500 ? 'GMT portal service is temporarily unavailable' : (error.message || 'Request failed'));
       const origin = allowedOrigin(request, env);
-      return json({ error: message }, status, origin || '');
+      return json({ error: message, ...(status === 429 && error?.retryAfter ? {retry_after_seconds:error.retryAfter} : {}) }, status, origin || '', status === 429 && error?.retryAfter ? {'retry-after':String(error.retryAfter)} : {});
     }
   },
 
