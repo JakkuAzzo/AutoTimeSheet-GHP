@@ -500,6 +500,9 @@
   function updateReceivablesSharedCache(body) {
     return request('/api/xero/receivables/shared-cache', {method:'POST',body:body});
   }
+  function receivablesCellRecords(tenantId) { return request('/api/xero/receivables/cell-records?tenantId=' + encodeURIComponent(tenantId)); }
+  function addReceivablesCellRecord(tenantId, invoiceId, data) { return request('/api/xero/receivables/cell-records/' + encodeURIComponent(invoiceId), {method:'POST',body:Object.assign({},data,{tenant_id:tenantId})}); }
+  function receivablesCellImage(tenantId, id) { return request('/api/xero/receivables/cell-records/' + encodeURIComponent(id) + '/image?tenantId=' + encodeURIComponent(tenantId)); }
   function receivablesFollowups(tenantId) {
     return request('/api/xero/receivables/followups?tenantId=' + encodeURIComponent(tenantId), { method:'GET' });
   }
@@ -627,6 +630,9 @@
     xeroReceivablesPage: xeroReceivablesPage,
     receivablesSharedCache: receivablesSharedCache,
     updateReceivablesSharedCache: updateReceivablesSharedCache,
+    receivablesCellRecords: receivablesCellRecords,
+    addReceivablesCellRecord: addReceivablesCellRecord,
+    receivablesCellImage: receivablesCellImage,
     receivablesFollowups: receivablesFollowups,
     saveReceivablesFollowup: saveReceivablesFollowup,
     xeroSetupData: xeroSetupData,
