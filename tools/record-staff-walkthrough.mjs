@@ -48,6 +48,10 @@ async function record(key, steps) {
   });
   const page = await context.newPage();
   await page.route('**/*', (route) => {
+    if (steps.synthetic && new URL(route.request().url()).pathname === '/portal-api.js') {
+      return route.fulfill({ status: 200, contentType: 'text/javascript', body: readFileSync(resolve(repoRoot, 'tests/fixtures/training-preview-api.js'), 'utf8') });
+    }
+    if (route.request().method() !== 'GET') return route.abort();
     const url = new URL(route.request().url());
     if (url.origin === baseUrl || (route.request().method() === 'GET' && ['cdn.jsdelivr.net', 'cdnjs.cloudflare.com', 'unpkg.com'].includes(url.hostname))) {
       return route.continue();
@@ -77,7 +81,10 @@ async function record(key, steps) {
       padding: '16px 20px', background: '#123c24', color: '#fff', border: '2px solid #d5b64a',
       borderRadius: '8px', boxShadow: '0 16px 36px rgba(0,0,0,.35)', fontFamily: 'system-ui, sans-serif'
     });
-    document.body.append(cursor, caption);
+    const banner = document.createElement('div');
+    banner.textContent = 'TRAINING EXAMPLE · SYNTHETIC DATA · NO SUBMISSIONS';
+    Object.assign(banner.style, {position:'fixed',zIndex:'100001',left:'16px',top:'12px',padding:'7px 12px',background:'#123c24',color:'#fff',border:'1px solid #d5b64a',borderRadius:'5px',font:'bold 12px system-ui'});
+    document.body.append(cursor, caption, banner);
   });
 
   async function pause(ms = 1800) { await page.waitForTimeout(ms); }
@@ -133,6 +140,72 @@ async function record(key, steps) {
 }
 
 const demos = {
+  'submissions': {
+    path: '/portal/submissions.html', synthetic: true,
+    run: async ({ page, pause, highlight, callout }) => {
+      await callout('Submitted documents', 'Find your work history', 'This demonstration uses fictional records. Your account only shows documents you are permitted to see.'); await pause(2600);
+      await highlight('[data-submission-tab="timesheets"]', 'Step 1', 'Start with timesheets', 'Choose a pay month and select a sheet to see its daily rows.');
+      await highlight('#submissions-pay-month', 'Step 2', 'Narrow the list', 'Use the pay month, staff member or day filters available to your account.');
+      await highlight('[data-submission-tab="tasks"]', 'Step 3', 'Choose a record type', 'Switch tabs to review the other submissions available to you.');
+      await page.locator('[data-submission-tab="tasks"]').click();
+      await highlight('#submissions-list', 'Step 4', 'Select a record', 'Choose an item to see its details in the preview.');
+      const item = page.locator('#submissions-list button').first(); if (await item.count()) await item.click();
+      await highlight('#submissions-preview', 'Final check', 'Review the details', 'Check the record and its status. Available actions depend on your permissions.'); await pause(1800);
+    }
+  },
+  'offsite': {
+    path: '/portal/offsite-clock.html', synthetic: true,
+    run: async ({ page, pause, highlight, callout }) => {
+      await callout('Off-site appointments', 'Book an off-site visit', 'This is an example only. The appointment is not submitted.'); await pause(2600);
+      await highlight('[name="workDate"]', 'Step 1', 'Choose the date and ETA', 'Enter the date of the visit and the expected arrival time.');
+      await page.locator('[name="workDate"]').fill('2026-12-18'); await page.locator('[name="eta"]').fill('09:30');
+      await highlight('[name="site"]', 'Step 2', 'Add the location and contact', 'Provide a site name and a contact email or phone number.');
+      await page.locator('[name="site"]').fill('Example Client, Croydon'); await page.locator('[name="contact"]').fill('demo@example.invalid');
+      await highlight('[name="jobCard"]', 'Step 3', 'Link a job card if useful', 'Select a job card available to your account, or leave it unlinked.');
+      await page.locator('[name="jobCard"]').selectOption('demo-job');
+      await highlight('[data-appointment-form] button[type="submit"]', 'Final check', 'Review before submitting', 'After booking, use the shared calendar to assign an engineer. This example does not submit.'); await pause(1800);
+    }
+  },
+  'estimates': {
+    path: '/tools/estimates.html', synthetic: true,
+    run: async ({ page, pause, highlight, callout }) => {
+      await callout('Estimates', 'Prepare a client estimate', 'All names, prices and references in this example are fictional. Nothing is sent.'); await pause(2600);
+      await highlight('#estimate-company', 'Step 1', 'Enter the client details', 'Add the contact, company and client email, then give the estimate a clear subject.');
+      await page.locator('#estimate-attention').fill('Demo Contact'); await page.locator('#estimate-company').fill('Example Client'); await page.locator('#estimate-client-email').fill('client@example.invalid'); await page.locator('#estimate-reference').fill('Motor inspection and repair');
+      await highlight('[data-line="description"]', 'Step 2', 'Add the pricing', 'Enter a description, quantity and unit price for each line.');
+      await page.locator('[data-line="description"]').first().fill('Motor inspection'); await page.locator('[data-line="unit"]').first().fill('250');
+      await highlight('#estimate-preview', 'Step 3', 'Review the client preview', 'The estimate updates as you type, including the VAT and total.');
+      await highlight('#send-estimate', 'Final check', 'Review before sending', 'Check the email, pricing and terms. Sending is left untouched in this demonstration.'); await pause(1800);
+    }
+  },
+  'receivables': {
+    path: '/tools/receivables.html', synthetic: true,
+    run: async ({ page, pause, highlight, callout }) => {
+      await page.waitForSelector('#content:not([hidden])');
+      await callout('Receivables', 'Review amounts by due date', 'This example uses fictional invoices and amounts. Check Xero before relying on balances.'); await pause(2600);
+      await highlight('#company', 'Step 1', 'Filter the view', 'Filter by company, invoice number, due dates or currency.');
+      await highlight('#chart', 'Step 2', 'Explore due months', 'Compare outstanding and paid totals. Select a month to narrow the displayed period.');
+      await page.locator('#chart button[data-month]').first().click();
+      await highlight('#results', 'Step 3', 'Review the tables', 'The tables show matching invoices and their follow-up information.');
+      await highlight('#refresh', 'Final check', 'Refresh when appropriate', 'Refresh from Xero updates the shared snapshot. This demonstration leaves refresh untouched.'); await pause(1800);
+    }
+  },
+  'invoices': {
+    path: '/tools/invoices.html', synthetic: true,
+    run: async ({ page, pause, highlight, callout }) => {
+      await page.waitForSelector('#xero-invoice-main:not([hidden])');
+      await callout('Invoices', 'Review the invoice register', 'The organisation and invoices shown here are fictional. Nothing is sent or saved.'); await pause(2600);
+      await highlight('#xero-invoice-table', 'Step 1', 'Find an invoice', 'The register shows invoice number, customer, status, dates and amounts.');
+      await highlight('#xero-invoice-search', 'Step 2', 'Filter the register', 'Search by customer or invoice number, or use the status and date filters.');
+      await page.locator('#xero-invoice-search').fill('DEMO-101');
+      await highlight('#xero-invoice-editor', 'Step 3', 'Prepare an invoice', 'Select a customer and add lines. New invoices are saved as drafts in Xero.');
+      await page.locator('#xero-contact').selectOption('demo-contact');
+      await page.locator('#xero-invoice-lines [data-line="description"]').first().fill('Motor inspection');
+      await page.locator('#xero-invoice-lines [data-line="unit"]').first().fill('250');
+      await highlight('#xero-invoice-preview', 'Step 4', 'Review the preview', 'Check the customer, lines and total before saving a draft.');
+      await highlight('#xero-create-invoice', 'Final check', 'Save only when ready', 'This demonstration leaves all saving and sending actions untouched.'); await pause(1800);
+    }
+  },
   'portal-profile': {
     path: '/portal/account.html',
     run: async ({ page, pause, highlight, callout }) => {

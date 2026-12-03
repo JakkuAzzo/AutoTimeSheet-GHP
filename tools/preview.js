@@ -8,8 +8,22 @@
   var video = document.querySelector('[data-preview-video]');
   var placeholder = document.querySelector('[data-preview-placeholder]');
   var placeholderTitle = document.querySelector('[data-preview-placeholder-title]');
+  var transcript = document.querySelector('[data-preview-transcript]');
+  var transcriptText = document.querySelector('[data-preview-transcript-text]');
+  var transcripts = {
+    'submissions': 'Choose a pay month, staff member or day to narrow the list. Switch record type tabs, select an item and review its details and status. Actions depend on your permissions.',
+    'offsite': 'Enter the visit date and estimated arrival time, location and contact. Optionally link a job card. Review before submitting; assign an engineer from the shared calendar. The example is not submitted.',
+    'estimates': 'Enter the client contact, company, email and subject. Add line descriptions, quantities and unit prices. Review the client preview, VAT, total and terms before sending. Nothing is sent in the example.',
+    'receivables': 'Filter by company, invoice number, due dates or currency. Use the chart to compare paid and outstanding amounts by due month and select a period. Review the matching tables and follow-up information. Check Xero before relying on balances.',
+    'invoices': 'Find invoices in the register and filter by number, customer, status or dates. To prepare an invoice, select a customer and add lines. Review the preview before saving a draft. Nothing is saved or sent in the example.'
+  };
   var selected = null;
   var training = {
+    'submissions': 'submissions',
+    'offsite': 'offsite',
+    'estimates': 'estimates',
+    'receivables': 'receivables',
+    'invoices': 'invoices',
     'calendar': 'calendar-request',
     'timesheets': 'weekly-timesheet',
     'job-cards': 'job-card',
@@ -33,6 +47,10 @@
     open.textContent = 'Open ' + name;
     open.hidden = false;
     placeholderTitle.textContent = name;
+    var transcriptCopy = transcripts[card.dataset.toolCard];
+    transcript.hidden = !transcriptCopy;
+    transcript.open = false;
+    transcriptText.textContent = transcriptCopy || '';
     video.pause();
     var clip = training[card.dataset.toolCard];
     video.hidden = !clip;

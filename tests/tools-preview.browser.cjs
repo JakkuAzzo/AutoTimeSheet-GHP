@@ -17,6 +17,11 @@ const { existsSync } = require('node:fs');
   await page.locator('[data-tool-card="estimates"]').click();
   assert.equal(await page.locator('[data-preview-title]').textContent(),'Estimates');
   assert.equal(await page.locator('[data-preview-open]').getAttribute('href'),'estimates.html');
+  for (const key of ['submissions','offsite','estimates','receivables','invoices']) {
+    await page.locator(`[data-tool-card="${key}"]`).click();
+    assert.ok((await page.locator('[data-preview-video]').getAttribute('src')).includes(`gmt-training-${key}.mp4`));
+    assert.equal(await page.locator('[data-preview-transcript]').isVisible(), true);
+  }
   await page.locator('[data-tool-card="calendar"]').click();
   assert.equal(await page.locator('[data-preview-title]').textContent(),'Calendar');
   assert.ok((await page.locator('[data-preview-video]').getAttribute('src')).includes('gmt-training-calendar-request.mp4'));
