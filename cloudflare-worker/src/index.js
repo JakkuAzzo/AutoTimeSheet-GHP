@@ -4634,6 +4634,7 @@ async function listXeroInvoices(env, tenantId = '', options = {}) {
   let hasMore = invoices.length >= limit;
   if (options.cacheRun && limit === 500) {
     const paging=body.pagination || body.Pagination, actualPage=Number(paging?.page), actualSize=Number(paging?.pageSize), pageCount=Number(paging?.pageCount);
+    console.warn('Xero invoice pagination shape', {requestedPage:page, invoiceCount:invoices.length, metadataPresent:!!paging, metadataKeys:paging && typeof paging === 'object' ? Object.keys(paging) : [], page: Number.isFinite(actualPage) ? actualPage : null, pageSize: Number.isFinite(actualSize) ? actualSize : null, pageCount: Number.isFinite(pageCount) ? pageCount : null});
     if (!Number.isInteger(actualPage) || actualPage!==page || !Number.isInteger(actualSize) || actualSize<1 || actualSize>500 || !Number.isInteger(pageCount) || pageCount<0 || (pageCount<page && invoices.length>0) || invoices.length>actualSize || (pageCount>page && invoices.length!==actualSize)) throw Object.assign(new Error('Xero invoice pagination metadata is missing or inconsistent'),{status:502,publicMessage:'Xero returned incomplete invoice pagination. Please retry.'});
     hasMore=page<pageCount;
   }
