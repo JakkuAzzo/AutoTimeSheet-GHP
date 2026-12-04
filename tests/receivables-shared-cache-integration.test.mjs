@@ -21,7 +21,8 @@ globalThis.fetch=async (input,init={})=>{
    const params=new URL(u).searchParams, where=params.get('where')||'';
    if(throttle) return new Response('',{status:429,headers:{'retry-after':'87'}});
    if(failure && where.includes('Date<')) return new Response('temporary',{status:503});
-   if(scenario==='baseline') return Response.json({Invoices:[old,recent],pagination:{page:1,pageSize:Number(params.get('pageSize')),pageCount:1,itemCount:2}});
+   if(scenario==='large') return Response.json({Invoices:Number(params.get('page'))===1 ? Array.from({length:500},(_,i)=>({...recent,InvoiceID:'invoice-'+i})) : []});
+   if(scenario==='baseline') return Response.json({Invoices:[old,recent]});
    if(params.has('IDs')) return Response.json({Invoices:[{...old,Status:'PAID',AmountDue:0,AmountPaid:100}],pagination:{page:1,pageSize:100,pageCount:1,itemCount:1}});
    if(where.includes('Date<')) return Response.json({Invoices:[],pagination:{page:1,pageSize:500,pageCount:0,itemCount:0}});
    return Response.json({Invoices:[{...recent,AmountDue:20,AmountPaid:80}],pagination:{page:1,pageSize:500,pageCount:1,itemCount:1}});
@@ -37,6 +38,7 @@ const request=(method,body)=>new Request('https://example.test/api/xero/receivab
 try {
  const noCache=await sharedReceivablesEndpoint(request('GET'),env,identity,origin); assert.equal((await noCache.json()).snapshot,null);
  const run='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+ scenario='large'; const full=await listXeroInvoices(env,'tenant-1',{limit:500,page:1,live:true,cacheRun:run}); assert.equal(full.pagination.has_more,true); const end=await listXeroInvoices(env,'tenant-1',{limit:500,page:2,live:true,cacheRun:run}); assert.equal(end.pagination.has_more,false); assert.equal(end.invoices.length,0); scenario='baseline';
  const page=await listXeroInvoices(env,'tenant-1',{limit:500,page:1,live:true,cacheRun:run}); assert.ok(page.cache_proof); assert.equal(page.page_size,500); assert.ok(calls.some(u=>u.includes('pageSize=500') && u.includes('summaryOnly=true')));
  const beforeTamper=sql.prepare('SELECT COUNT(*) AS n FROM receivables_cache_snapshots').get().n;
  await assert.rejects(()=>sharedReceivablesEndpoint(request('POST',{mode:'baseline',tenant_id:'tenant-1',pages:[{...page.cache_proof,invoices:[]}]}),env,identity,origin),/signature/i);

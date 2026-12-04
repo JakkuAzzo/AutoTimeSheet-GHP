@@ -4633,10 +4633,15 @@ async function listXeroInvoices(env, tenantId = '', options = {}) {
   const invoices = body.Invoices;
   let hasMore = invoices.length >= limit;
   if (options.cacheRun && limit === 500) {
-    const paging=body.pagination || body.Pagination, actualPage=Number(paging?.page), actualSize=Number(paging?.pageSize), pageCount=Number(paging?.pageCount);
-    console.warn('Xero invoice pagination shape', {requestedPage:page, invoiceCount:invoices.length, metadataPresent:!!paging, metadataKeys:paging && typeof paging === 'object' ? Object.keys(paging) : [], page: Number.isFinite(actualPage) ? actualPage : null, pageSize: Number.isFinite(actualSize) ? actualSize : null, pageCount: Number.isFinite(pageCount) ? pageCount : null});
-    if (!Number.isInteger(actualPage) || actualPage!==page || !Number.isInteger(actualSize) || actualSize<1 || actualSize>500 || !Number.isInteger(pageCount) || pageCount<0 || (pageCount<page && invoices.length>0) || invoices.length>actualSize || (pageCount>page && invoices.length!==actualSize)) throw Object.assign(new Error('Xero invoice pagination metadata is missing or inconsistent'),{status:502,publicMessage:'Xero returned incomplete invoice pagination. Please retry.'});
-    hasMore=page<pageCount;
+    const paging=body.pagination || body.Pagination;
+    if (paging) {
+      const actualPage=Number(paging.page), actualSize=Number(paging.pageSize), pageCount=Number(paging.pageCount);
+      if (!Number.isInteger(actualPage) || actualPage!==page || !Number.isInteger(actualSize) || actualSize<1 || actualSize>500 || !Number.isInteger(pageCount) || pageCount<0 || (pageCount<page && invoices.length>0) || invoices.length>actualSize || (pageCount>page && invoices.length!==actualSize)) throw Object.assign(new Error('Xero invoice pagination metadata is inconsistent'),{status:502,publicMessage:'Xero returned incomplete invoice pagination. Please retry.'});
+      hasMore=page<pageCount;
+    } else {
+      if (invoices.length>limit) throw Object.assign(new Error('Xero returned an oversized invoice page'),{status:502});
+      hasMore=invoices.length===limit;
+    }
   }
   const cachedAt = now();
   let stored = false;
@@ -4762,8 +4767,12 @@ async function readReceivablesXeroPage(settings, token, connection, cutoff, scop
   let data; try { data = await response.json(); } catch (_) { throw new Error('Xero returned an invalid invoice page'); }
   if (!response.ok || !Array.isArray(data?.Invoices)) throw new Error(xeroErrorMessage(data,`Xero invoice refresh failed (${response.status})`));
   const paging = data.pagination || data.Pagination;
-  const actualPage = Number(paging?.page), actualSize = Number(paging?.pageSize), pageCount = Number(paging?.pageCount);
-  if (!Number.isInteger(actualPage) || actualPage !== page || !Number.isInteger(actualSize) || actualSize < 1 || actualSize > pageSize || !Number.isInteger(pageCount) || pageCount < 0 || (pageCount < page && data.Invoices.length > 0) || data.Invoices.length > actualSize || (pageCount > page && data.Invoices.length !== actualSize)) throw new Error('Xero invoice pagination metadata is missing or inconsistent');
+  if (!paging) {
+    if (data.Invoices.length > pageSize) throw new Error('Xero returned an oversized invoice page');
+    return {invoices:data.Invoices.map(xeroInvoiceProjection),has_more:data.Invoices.length===pageSize};
+  }
+  const actualPage = Number(paging.page), actualSize = Number(paging.pageSize), pageCount = Number(paging.pageCount);
+  if (!Number.isInteger(actualPage) || actualPage !== page || !Number.isInteger(actualSize) || actualSize < 1 || actualSize > pageSize || !Number.isInteger(pageCount) || pageCount < 0 || (pageCount < page && data.Invoices.length > 0) || data.Invoices.length > actualSize || (pageCount > page && data.Invoices.length !== actualSize)) throw new Error('Xero invoice pagination metadata is inconsistent');
   return {invoices:data.Invoices.map(xeroInvoiceProjection),has_more:page < pageCount,page_count:pageCount};
 }
 function receivablesRefreshError(error) {
