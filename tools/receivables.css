@@ -115,5 +115,5 @@ button.cell-bubble { text-align:left; cursor:pointer; color:inherit; width:100%;
 .incomplete-tooltip { display:none; position:absolute; z-index:20; left:0; top:calc(100% + .35rem); width:min(23rem, 80vw); padding:.7rem .85rem; border-radius:.45rem; color:#fff; background:#183d28; box-shadow:0 4px 14px #0003; font-size:.85rem; font-weight:400; line-height:1.4; }
 .incomplete-help:hover .incomplete-tooltip, .incomplete-help:focus-within .incomplete-tooltip { display:block; }
 
-.receivable-grid[data-table-kind="paid"][data-followups-visible="false"] tr > :nth-child(n+7) { display:none; }
+.receivable-grid[data-table-kind="paid"][data-followups-visible="false"] tr > :nth-child(n+6) { display:none; }
 .paid-columns-toggle { white-space:nowrap; }
