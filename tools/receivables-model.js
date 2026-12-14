@@ -77,7 +77,11 @@
   function splitOutstanding(rows, today) {
     var groups = {outstanding:[], notYetDue:[], undated:[]};
     rows.forEach(function (r) {
-      if (!(Number(r.amount_due) > 0)) return;
+      // Payment state comes from Xero, never from the internal follow-up label.
+      // Only a Xero-confirmed paid invoice (or its fully-paid projection) leaves
+      // the unpaid tables. The Accounts follow-up label is deliberately ignored.
+      var xeroPaid = String(r.status || '').trim().toUpperCase() === 'PAID' || (String(r.payment_status || '').trim().toLowerCase() === 'paid' && Number(r.amount_due) <= 0);
+      if (xeroPaid || !(Number(r.amount_due) > 0)) return;
       var date = String(r.due_date || '').slice(0,10);
       var parsed = new Date(date + 'T00:00:00Z');
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0,10) !== date) groups.undated.push(r);

@@ -335,7 +335,7 @@ test('receivables cell records and images require Accounts access', async () => 
   const payloadOther=encode({aud:audience,tid:testTenant,iss:`https://login.microsoftonline.com/${testTenant}/v2.0`,exp:Math.floor(Date.now()/1000)+3600,oid:'ordinary-user',preferred_username:'staff@example.test'});
   const sig=await crypto.subtle.sign('RSASSA-PKCS1-v1_5',keyPair.privateKey,new TextEncoder().encode(`${header}.${payloadOther}`));
   const token=`${header}.${payloadOther}.${Buffer.from(sig).toString('base64url')}`;
-  for (const [path,method] of [['/api/xero/receivables/cell-records?tenantId=xero-tenant-1','GET'],['/api/xero/receivables/cell-records/invoice-1','POST'],['/api/xero/receivables/cell-records/8b9ea300-5f46-4c7b-9d02-819cc2e76d81?tenantId=xero-tenant-1','DELETE'],['/api/xero/receivables/cell-records/8b9ea300-5f46-4c7b-9d02-819cc2e76d81/image?tenantId=xero-tenant-1','GET']]) {
+  for (const [path,method] of [['/api/xero/receivables/cell-records?tenantId=xero-tenant-1','GET'],['/api/xero/receivables/cell-records/invoice-1','POST'],['/api/xero/receivables/cell-records/8b9ea300-5f46-4c7b-9d02-819cc2e76d81?tenantId=xero-tenant-1','PUT'],['/api/xero/receivables/cell-records/8b9ea300-5f46-4c7b-9d02-819cc2e76d81?tenantId=xero-tenant-1','DELETE'],['/api/xero/receivables/cell-records/8b9ea300-5f46-4c7b-9d02-819cc2e76d81/image?tenantId=xero-tenant-1','GET']]) {
     const response=await worker.fetch(new Request('https://gmt-services.co.uk'+path,{method,headers:{Authorization:`Bearer ${token}`}}),env);
     assert.equal(response.status,403);
   }
@@ -346,6 +346,7 @@ test('Accounts entries persist per tenant and retries do not duplicate', async (
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec(readFileSync(new URL('../cloudflare-worker/migrations/0020_receivables_cell_records.sql',import.meta.url),'utf8'));
   sqlite.exec(readFileSync(new URL('../cloudflare-worker/migrations/0021_receivables_entry_details.sql',import.meta.url),'utf8'));
+  sqlite.exec(readFileSync(new URL('../cloudflare-worker/migrations/0023_receivables_entry_edits.sql',import.meta.url),'utf8'));
   const base = testDb();
   const DB = {...base, prepare(sql) { if (!sql.includes('receivables_cell_records')) return base.prepare(sql); return {bind(...args) { const stmt=sqlite.prepare(sql); return {async run() {const r=stmt.run(...args);return {meta:{changes:Number(r.changes)}};}, async all(){return {results:stmt.all(...args)};}, async first(){return stmt.get(...args)||null;}};}};}};
   const env = {...settings,DB};
@@ -356,6 +357,9 @@ test('Accounts entries persist per tenant and retries do not duplicate', async (
   const retry=await save(); assert.equal(retry.status,200);
   const list=await worker.fetch(new Request('https://gmt-services.co.uk/api/xero/receivables/cell-records?tenantId=xero-tenant-1',{headers}),env);
   const data=await list.json(); assert.equal(data.records.length,1); assert.equal(data.records[0].invoice_id,'invoice-1');
+  const edit=await worker.fetch(new Request('https://gmt-services.co.uk/api/xero/receivables/cell-records/'+savedRecord.id+'?tenantId=xero-tenant-1',{method:'PUT',headers,body:JSON.stringify({tenant_id:'xero-tenant-1',title:'Chased twice',message:'Promised to pay Friday',updated_at:''})}),env);
+  assert.equal(edit.status,200); const edited=(await edit.json()).record; assert.equal(edited.invoice_id,'invoice-1'); assert.equal(edited.message,'Promised to pay Friday'); assert.equal(edited.created_at,savedRecord.created_at); assert.ok(edited.updated_at);
+  const staleEdit=await worker.fetch(new Request('https://gmt-services.co.uk/api/xero/receivables/cell-records/'+savedRecord.id+'?tenantId=xero-tenant-1',{method:'PUT',headers,body:JSON.stringify({tenant_id:'xero-tenant-1',title:'Stale',message:'Should conflict',updated_at:''})}),env); assert.equal(staleEdit.status,409);
   const changed=await worker.fetch(new Request('https://gmt-services.co.uk/api/xero/receivables/cell-records/invoice-1',{method:'POST',headers,body:JSON.stringify({...body,message:'Changed'})}),env); assert.equal(changed.status,409);
   const originalFetch=globalThis.fetch, stored=new Map();
   const graphEnv={...env,SHAREPOINT_GRAPH_CLIENT_ID:'fixture-client',SHAREPOINT_GRAPH_CLIENT_SECRET:'fixture-secret',SHAREPOINT_SITE_ID:'fixture-site',SHAREPOINT_DRIVE_ID:'fixture-drive'};
@@ -363,7 +367,8 @@ test('Accounts entries persist per tenant and retries do not duplicate', async (
   try {
     const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aN0AAAAASUVORK5CYII=';
     const imageBody={...body,id:'8b9ea300-5f46-4c7b-9d02-819cc2e76d82',field:'correspondence',message:'',image_type:'image/png',image_data:png};
-    const saved=await worker.fetch(new Request('https://gmt-services.co.uk/api/xero/receivables/cell-records/invoice-1',{method:'POST',headers,body:JSON.stringify(imageBody)}),graphEnv); assert.equal(saved.status,201);
+    const saved=await worker.fetch(new Request('https://gmt-services.co.uk/api/xero/receivables/cell-records/invoice-1',{method:'POST',headers,body:JSON.stringify(imageBody)}),graphEnv); assert.equal(saved.status,201); const imageRecord=(await saved.json()).record;
+    const editedImage=await worker.fetch(new Request('https://gmt-services.co.uk/api/xero/receivables/cell-records/'+imageRecord.id+'?tenantId=xero-tenant-1',{method:'PUT',headers,body:JSON.stringify({tenant_id:'xero-tenant-1',title:'Receipt',message:'Checked against the invoice',updated_at:''})}),graphEnv); assert.equal(editedImage.status,200); assert.equal((await editedImage.json()).record.image_type,'image/png');
     const img=await worker.fetch(new Request('https://gmt-services.co.uk/api/xero/receivables/cell-records/'+imageBody.id+'/image?tenantId=xero-tenant-1',{headers}),graphEnv); assert.equal(img.status,200); assert.equal((await img.json()).data,png);
     const invalid=await worker.fetch(new Request('https://gmt-services.co.uk/api/xero/receivables/cell-records/invoice-1',{method:'POST',headers,body:JSON.stringify({...imageBody,id:'8b9ea300-5f46-4c7b-9d02-819cc2e76d83',image_data:'aGVsbG8='})}),graphEnv); assert.equal(invalid.status,400);
     const del=await worker.fetch(new Request('https://gmt-services.co.uk/api/xero/receivables/cell-records/'+imageBody.id+'?tenantId=xero-tenant-1',{method:'DELETE',headers}),graphEnv); assert.equal(del.status,200);

@@ -56,10 +56,14 @@ const groupedDue = splitOutstanding([
   {invoice_id:'later',due_date:'2026-12-04',amount_due:30},
   {invoice_id:'missing',due_date:'',amount_due:40},
   {invoice_id:'invalid',due_date:'2026-02-30',amount_due:50},
-  {invoice_id:'paid',due_date:'2026-12-02',amount_due:0}
+  {invoice_id:'paid',due_date:'2026-12-02',amount_due:0,status:'PAID',payment_status:'Paid'},
+  {invoice_id:'paid-status-with-stale-balance',due_date:'2026-12-02',amount_due:5,status:'PAID',payment_status:'Paid'},
+  {invoice_id:'fully-paid-projection',due_date:'2026-12-02',amount_due:0,status:'AUTHORISED',payment_status:'Paid'},
+  {invoice_id:'part-paid',due_date:'2026-12-02',amount_due:5,status:'AUTHORISED',payment_status:'Part-paid'},
+  {invoice_id:'internal-paid-label-only',due_date:'2026-12-02',amount_due:7,status:'AUTHORISED',payment_status:'Unpaid',followup_status:'Paid'}
 ], '2026-12-03');
 assert.deepEqual(groupedDue.outstanding.map(x=>x.invoice_id), ['stage1']);
-assert.deepEqual(groupedDue.notYetDue.map(x=>x.invoice_id), ['before','today','later']);
+assert.deepEqual(groupedDue.notYetDue.map(x=>x.invoice_id), ['before','today','later','part-paid','internal-paid-label-only']);
 assert.deepEqual(groupedDue.undated.map(x=>x.invoice_id), ['missing','invalid']);
 
 const followupChoice = require('../tools/receivables-model.js').followupChoice;
