@@ -108,9 +108,15 @@ export async function runHostedContract(manifest,secret,fetchImpl=fetch,control)
     if(!result.ok)fail('provider uncertainty fixture unavailable');
     const evidence=await result.json();if(evidence.state!=='unresolved' || evidence.calls!==1)fail('provider retry was not safely blocked');
   }
+  const nextOperationId=randomUUID(),claimSignature=createHmac('sha256',secret).update(nonce+':claim:'+operationId+':'+nextOperationId).digest('hex');
+  const claim=()=>fetchImpl(manifest.baseUrl+'/__activity-test/provider-claim',{method:'POST',headers:{'content-type':'application/json','X-GMT-Activity-Version':manifest.versionId},body:JSON.stringify({nonce,operationId,nextOperationId,signature:claimSignature}),redirect:'error'});
+  if((await claim()).status!==409)fail('uncertain provider target was not locked');
   const reviewPath='/api/activity/operations/'+encodeURIComponent(operationId), reviewBody={decision:'effect_confirmed',note:'Checked the synthetic invoice history'};
   if((await call(reviewPath+'/resolve',ordinary,'POST',reviewBody)).status!==403)fail('provider review authorization failed');
   if((await call(reviewPath+'/resolve',staff,'POST',reviewBody)).status!==200)fail('provider review fixture failed');
+  const oldRetry=await fetchImpl(manifest.baseUrl+'/__activity-test/provider-uncertain',{method:'POST',headers:{'content-type':'application/json','X-GMT-Activity-Version':manifest.versionId},body:JSON.stringify({nonce,operationId,signature:providerSignature}),redirect:'error'});
+  if(!oldRetry.ok)fail('provider replay evidence unavailable');const oldEvidence=await oldRetry.json();if(oldEvidence.state!=='unresolved' || oldEvidence.calls!==1)fail('reviewed provider operation replayed');
+  if((await claim()).status!==200)fail('reviewed provider target did not allow a new claim');
   if((await call(reviewPath+'/review',ordinary)).status!==403 || (await call(reviewPath+'/review',otherxero)).status!==404)fail('provider review read authorization failed');
   const review=await call(reviewPath+'/review',staff);if(review.status!==200 || (await review.json()).note!==reviewBody.note)fail('provider review evidence unavailable');
   const filtered=await call('/api/activity?scope=mine&type=xero_operation_reviewed&actor=staff',staff);

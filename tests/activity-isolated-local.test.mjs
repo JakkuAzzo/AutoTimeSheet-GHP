@@ -33,9 +33,15 @@ try {
  assert.equal((await call('/api/records/'+rollbackId,staff)).status,404);
  const operationId=randomUUID(),signature=createHmac('sha256',secret).update(nonce+':provider:'+operationId).digest('hex');
  for(let attempt=0;attempt<2;attempt++){const result=await localFetch(base+'/__activity-test/provider-uncertain',{method:'POST',headers:{'content-type':'application/json','X-GMT-Activity-Version':proof.proof.versionId},body:JSON.stringify({nonce,operationId,signature})});assert.equal(result.status,200);assert.deepEqual(await result.json(),{state:'unresolved',calls:1});}
+ const nextOperationId=randomUUID(),claimSignature=createHmac('sha256',secret).update(nonce+':claim:'+operationId+':'+nextOperationId).digest('hex');
+ const claim=()=>localFetch(base+'/__activity-test/provider-claim',{method:'POST',headers:{'content-type':'application/json','X-GMT-Activity-Version':proof.proof.versionId},body:JSON.stringify({nonce,operationId,nextOperationId,signature:claimSignature})});
+ assert.equal((await localFetch(base+'/__activity-test/provider-claim',{method:'POST',headers:{'content-type':'application/json','X-GMT-Activity-Version':proof.proof.versionId},body:JSON.stringify({nonce,operationId,nextOperationId,signature:'wrong'})})).status,403);
+ assert.equal((await claim()).status,409,'an uncertain operation must keep the target locked');
  const reviewBody={decision:'effect_confirmed',note:'Checked the synthetic invoice history'};
  assert.equal((await call('/api/activity/operations/'+operationId+'/resolve',ordinary,'POST',reviewBody)).status,403);
  assert.equal((await call('/api/activity/operations/'+operationId+'/resolve',staff,'POST',reviewBody)).status,200);
+ const oldRetry=await localFetch(base+'/__activity-test/provider-uncertain',{method:'POST',headers:{'content-type':'application/json','X-GMT-Activity-Version':proof.proof.versionId},body:JSON.stringify({nonce,operationId,signature})});assert.deepEqual(await oldRetry.json(),{state:'unresolved',calls:1},'the original operation must never replay');
+ assert.equal((await claim()).status,200,'an audited review permits a new, separately initiated claim');
  const review=await call('/api/activity/operations/'+operationId+'/review',staff);assert.equal(review.status,200);assert.equal((await review.json()).note,reviewBody.note);
  const filtered=await call('/api/activity?scope=mine&type=xero_operation_reviewed&actor=staff',staff);assert.equal(filtered.status,200);assert.ok((await filtered.json()).entries.some(e=>e.review_operation_id===operationId));
  const uploadId=randomUUID(),entryId=randomUUID(),uploadSignature=createHmac('sha256',secret).update(nonce+':upload:'+uploadId+':'+entryId).digest('hex');

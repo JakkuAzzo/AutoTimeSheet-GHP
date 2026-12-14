@@ -1,6 +1,6 @@
 // Test-only gateway. It is never imported by the production Worker.
 import portal from '../src/index.js';
-import { executeProviderOperation } from '../src/provider-operations.js';
+import { executeProviderOperation, claimProviderOperation } from '../src/provider-operations.js';
 const forbiddenDatabase='911701fb-bad4-4615-a715-98f92b41144c';
 const tenant='activity-test-tenant', audience='activity-test-audience';
 let keys;
@@ -57,6 +57,15 @@ export default {
       const row=await env.DB.prepare('SELECT state FROM xero_activity_operations WHERE operation_id=?').bind(operation.id).first();
       const count=await env.DB.prepare('SELECT calls FROM activity_test_provider_calls WHERE operation_id=?').bind(operation.id).first();
       return Response.json({state:row?.state || '',calls:Number(count?.calls || 0)});
+    }
+    if (url.pathname==='/__activity-test/provider-claim' && request.method==='POST') {
+      const body=await request.json().catch(()=>null),uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      if(!/^[0-9a-f]{48}$/.test(body?.nonce || '') || !uuid.test(body?.operationId || '') || !uuid.test(body?.nextOperationId || '') || body.operationId===body.nextOperationId || !same(body.signature,await signature(env.ACTIVITY_TEST_SECRET,`${body.nonce}:claim:${body.operationId}:${body.nextOperationId}`)))return new Response('Forbidden',{status:403});
+      const target='fixture-'+body.operationId,oid='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+      const parent=await env.DB.prepare('SELECT operation_id FROM xero_activity_operations WHERE operation_id=? AND tenant_id=? AND target_id=? AND actor_oid=?').bind(body.operationId,tenant,target,oid).first();
+      if(!parent)return new Response('Fixture unavailable',{status:404});
+      try {const result=await claimProviderOperation(env.DB,{id:body.nextOperationId,tenant,action:'update',target,fingerprint:'a'.repeat(64),identity:{oid,upn:'staff@activity.invalid',name:'staff'}});return result.claimed ? Response.json({claimed:true}) : new Response('Already claimed',{status:409});}
+      catch(error){if(error.status===409)return new Response('Target locked',{status:409});throw error;}
     }
     if (url.pathname==='/__activity-test/pending-image' && request.method==='POST') {
       const body=await request.json().catch(()=>null),uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
