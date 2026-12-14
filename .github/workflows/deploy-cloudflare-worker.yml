@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'cloudflare-worker/**'
+      - 'tests/activity-log.test.mjs'
       - 'tests/xero-integration-contract.mjs'
       - 'tests/xero-status-health.test.mjs'
       - 'tests/receivables-cell-records.test.mjs'
@@ -38,6 +39,9 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Verify activity log
+        run: node tests/activity-log.test.mjs
 
       - name: Verify Xero integration contract
         run: npm run test:xero:integration-contract

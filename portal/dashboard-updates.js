@@ -625,6 +625,11 @@
   if (statisticsMonth) populateStatisticsMonths([]);
   if (window.GMTPortalApi && typeof window.GMTPortalApi.access === "function") {
     window.GMTPortalApi.access().then(function (access) {
+      var activityLink = document.querySelector("[data-admin-activity-link]");
+      if (activityLink && access && access.isAdmin) {
+        activityLink.hidden = false;
+        activityLink.removeAttribute("aria-hidden");
+      }
       var userManagement = document.querySelector("[data-admin-users-link]");
       if (userManagement && access && access.isAdmin) {
         userManagement.hidden = false;

@@ -1,3 +1,4 @@
+import { recordActivity, listActivity, tryRecordActivity } from './activity-log.js';
 import { offsiteAppointmentsEndpoint } from './offsite-appointments.js';
 import { addCellRecord, listCellRecords, removeCellRecord, updateCellRecord, validateCellRecord } from './receivables-cell-records.js';
 import { fiveYearCutoff, refreshFromXero, signPage, verifyPages, publishPointer, validateSnapshotRows, checkBaselineFromXero } from './receivables-shared-cache.js';
@@ -4804,7 +4805,9 @@ async function sharedReceivablesEndpoint(request, env, identity, origin) {
     try { await checkBaselineFromXero(invoices, page => readReceivablesXeroPage(settings,token,connection,'','baseline',page)); }
     catch (error) { throw receivablesRefreshError(error); }
     const timestamp = body.pages[0].captured_at;
-    return json(await publishReceivablesSharedSnapshot(env,connection,{schema_version:1,complete:true,tenant_id:connection.tenant_id,tenant_name:connection.tenant_name,refreshed_at:timestamp,older_paid_as_of:timestamp,cutoff:fiveYearCutoff(timestamp),invoices},0),200,origin || '');
+    const published = await publishReceivablesSharedSnapshot(env,connection,{schema_version:1,complete:true,tenant_id:connection.tenant_id,tenant_name:connection.tenant_name,refreshed_at:timestamp,older_paid_as_of:timestamp,cutoff:fiveYearCutoff(timestamp),invoices},0);
+    await tryRecordActivity(env.DB, identity, 'xero_snapshot_refreshed', { key:`xero-snapshot:${connection.tenant_id}:${published.version}` });
+    return json(published,200,origin || '');
   }
   if (body.mode !== 'refresh' || !current.snapshot) throw Object.assign(new Error('A complete shared snapshot is required before refreshing'),{status:400});
   const settings = xeroSettings(env), token = await refreshXeroAccessToken(env,connection), timestamp = now(), cutoff = fiveYearCutoff(timestamp);
@@ -4812,7 +4815,9 @@ async function sharedReceivablesEndpoint(request, env, identity, origin) {
   try { invoices = await refreshFromXero({baseline:current.snapshot.invoices,cutoff,fetchPage:(scope,page,ids) => readReceivablesXeroPage(settings,token,connection,cutoff,scope,page,ids)}); }
   catch (error) { throw receivablesRefreshError(error); }
   const snapshot = {schema_version:1,complete:true,tenant_id:connection.tenant_id,tenant_name:connection.tenant_name,refreshed_at:timestamp,older_paid_as_of:current.snapshot.older_paid_as_of,cutoff,invoices};
-  return json(await publishReceivablesSharedSnapshot(env,connection,snapshot,current.version),200,origin || '');
+  const published = await publishReceivablesSharedSnapshot(env,connection,snapshot,current.version);
+  await tryRecordActivity(env.DB, identity, 'xero_snapshot_refreshed', { key:`xero-snapshot:${connection.tenant_id}:${published.version}` });
+  return json(published,200,origin || '');
 }
 
 function xeroInvoiceApiBase(settings) {
@@ -5161,8 +5166,10 @@ async function validateXeroRecordLinks(env, recordIds) {
 }
 
 async function writeXeroInvoiceAudit(env, connection, invoiceId, action, beforeStatus, afterStatus, identity) {
+  const auditId = randomBase64Url(18);
   await env.DB.prepare(`INSERT INTO xero_invoice_audit (audit_id, tenant_id, invoice_id, action, before_status, after_status, actor_upn, occurred_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).bind(randomBase64Url(18), connection.tenant_id, invoiceId, action, beforeStatus || '', afterStatus || '', identity.upn, now()).run();
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).bind(auditId, connection.tenant_id, invoiceId, action, beforeStatus || '', afterStatus || '', identity.upn, now()).run();
+  await tryRecordActivity(env.DB, identity, 'xero_invoice_changed', { key:`xero-invoice:${auditId}`, target:invoiceId });
 }
 
 async function storeXeroInvoiceLinks(env, connection, invoiceId, records, identity) {
@@ -5568,6 +5575,16 @@ async function handle(request, env, ctx) {
   const identity = await authenticate(request, env);
   if (!env.DB) throw Object.assign(new Error('Protected storage is not configured'), { status: 503 });
 
+  if (url.pathname === '/api/activity/session' && request.method === 'POST') {
+    const body = await readBoundedJson(request, 1000);
+    if (!/^[0-9a-f-]{36}$/i.test(String(body.sessionId || ''))) throw Object.assign(new Error('Invalid session ID'), { status: 400 });
+    await recordActivity(env.DB, identity, 'login', { key: `login:${identity.oid}:${body.sessionId}` });
+    return json({ ok: true }, 200, origin || '');
+  }
+  if (url.pathname === '/api/admin/activity' && request.method === 'GET') {
+    return json(await listActivity(env.DB, identity, url.searchParams.get('before') || ''), 200, origin || '');
+  }
+
   if (url.pathname === '/api/access' && request.method === 'GET') {
     return json({ cacheOwner: identity.oid, isAdmin: identity.isAdmin, isHrAdmin: identity.isHrAdmin, isXeroAdmin: identity.isXeroAdmin,
       isOperationsAdmin: identity.isOperationsAdmin, isJobCardAdmin: identity.isJobCardAdmin,
@@ -5694,7 +5711,14 @@ async function handle(request, env, ctx) {
       const uploaded = await graphSharePointRequest(env, `/root:/${encodeDrivePath(input.imagePath)}:/content`, {method:'PUT',headers:{'content-type':input.imageType},body:bytes});
       if (!uploaded.ok) throw Object.assign(new Error('Image could not be saved to SharePoint'),{status:503});
     }
-    return json({record:await addCellRecord(env.DB,input)},201,origin || '');
+    const added = await addCellRecord(env.DB,input);
+    let reference = '';
+    try {
+      const shared = await readReceivablesSharedSnapshot(env, connection);
+      reference = shared.snapshot?.invoices?.find((invoice) => invoice.invoice_id === input.invoice)?.invoice_number || '';
+    } catch (_) { /* An unavailable reference must not undo an already saved entry. */ }
+    await tryRecordActivity(env.DB, identity, 'receivables_entry_added', { key:`receivables:${input.id}`, target:reference || input.invoice });
+    return json({record:added},201,origin || '');
   }
   if (url.pathname === '/api/xero/receivables/followups' && request.method === 'GET') {
     requireXeroAdmin(identity);
@@ -5776,6 +5800,9 @@ async function handle(request, env, ctx) {
     validatePortalRequestMutation(body, existing, identity);
     const input = normaliseInput(body, existing && (identity.isAdmin || identity.isSubmissionAdmin || (identity.isOperationsAdmin && existing.kind !== 'timesheets' && existing.kind !== 'clock') || (existing.kind === 'job-cards' && identity.isJobCardAdmin)) ? { ...identity, name: existing.employee_name } : identity, existing, env, payPeriods);
     const result = await saveRecord(env, input, identity, existing);
+    if (input.kind === 'timesheets' && (result.created || result.changed) && !/^(draft|test)/i.test(input.status)) {
+      await tryRecordActivity(env.DB, identity, result.created ? 'timesheet_submitted' : 'timesheet_updated', { key:`timesheet:${crypto.randomUUID()}` });
+    }
     return json({ ok: true, record_id: input.recordId, ...result }, result.created ? 201 : 200, origin || '');
   }
 
@@ -5850,6 +5877,9 @@ async function handle(request, env, ctx) {
       validatePortalRequestMutation(body, existing, identity);
       const input = normaliseInput({ ...body, recordId }, (identity.isAdmin || identity.isSubmissionAdmin || (identity.isOperationsAdmin && existing.kind !== 'timesheets' && existing.kind !== 'clock') || (existing.kind === 'job-cards' && identity.isJobCardAdmin)) ? { ...identity, name: existing.employee_name } : identity, existing, env, payPeriods);
       const result = await saveRecord(env, input, identity, existing);
+      if (input.kind === 'timesheets' && result.changed && !/^(draft|test)/i.test(input.status)) {
+        await tryRecordActivity(env.DB, identity, 'timesheet_updated', { key:`timesheet:${crypto.randomUUID()}` });
+      }
       return json({ ok: true, record_id: input.recordId, ...result }, 200, origin || '');
     }
     if (request.method === 'DELETE') {

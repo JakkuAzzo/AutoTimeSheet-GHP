@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow">
+<title>Activity log | GMT Staff Portal</title>
+<link rel="stylesheet" href="../styles.css"><link rel="stylesheet" href="../portal.css">
+<script src="../config.js"></script><script defer src="auth.js?v=activity-log-1"></script><script defer src="../portal-api.js"></script><script defer src="activity.js"></script>
+</head><body>
+<header class="app-header portal-header"><div class="brand-block"><img src="../image.webp" alt="GMT Electrical Services Ltd logo" class="site-logo" width="1536" height="1024"><div><p class="eyebrow">GMT Staff Portal</p><h1>Activity log</h1><p class="portal-header-subtitle">Recent portal activity</p></div></div><nav class="header-actions"><a href="index.html">Dashboard</a><button type="button" id="portal-sign-out" hidden>Sign out</button></nav></header>
+<main class="app-main" hidden><section class="card" aria-labelledby="activity-title"><div class="portal-section-heading"><div><p class="eyebrow">Administrator tools</p><h2 id="activity-title">Activity</h2></div><button type="button" class="secondary" data-activity-refresh>Refresh</button></div>
+<p class="small-text">Timesheets are recorded when saved to the portal. Xero refreshes refer to the shared receivables snapshot. Activity starts when this feature is enabled.</p>
+<p class="small-text" data-activity-status role="status" aria-live="polite">Loading activity…</p><ol data-activity-list></ol><button type="button" class="secondary" data-activity-more hidden>Load older activity</button></section></main>
+</body></html>

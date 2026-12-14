@@ -272,6 +272,10 @@
       if (window.location.pathname !== config.redirectPath) {
         sessionStorage.setItem(postSignInKey, window.location.pathname + window.location.search + window.location.hash);
       }
+      // Keep one id through the Microsoft redirect so retries do not duplicate the event.
+      if (!sessionStorage.getItem("gmt.portal.pendingLoginActivity") && window.crypto && window.crypto.randomUUID) {
+        sessionStorage.setItem("gmt.portal.pendingLoginActivity", window.crypto.randomUUID());
+      }
       await msalApp.loginRedirect({
         scopes: ["openid", "profile", "email"],
         prompt: "select_account"
@@ -381,6 +385,27 @@
       }
     };
     authReadyResolve(window.GMT_PORTAL_AUTH);
+    // Only a successful portal login redirect starts this event. A failed log
+    // remains pending for a later authenticated page load; it never blocks login.
+    var pendingLoginActivity = sessionStorage.getItem("gmt.portal.pendingLoginActivity");
+    if (result && result.account && pendingLoginActivity) sessionStorage.setItem("gmt.portal.confirmedLoginActivity", pendingLoginActivity + ":" + (account.homeAccountId || account.username));
+    if (pendingLoginActivity && sessionStorage.getItem("gmt.portal.confirmedLoginActivity") === pendingLoginActivity + ":" + (account.homeAccountId || account.username) && window.GMT_APP_CONFIG.portalApiEndpoint) {
+      try {
+        var activityScopes = window.GMT_APP_CONFIG.portalApiScopes || [];
+        var activityToken = initialIdToken || await window.GMT_PORTAL_AUTH.acquireToken(activityScopes, { optional: true });
+        if (activityToken) {
+          var activityResponse = await fetch(String(window.GMT_APP_CONFIG.portalApiEndpoint).replace(/\/+$/, "") + "/api/activity/session", {
+            method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + activityToken },
+            body: JSON.stringify({ sessionId: pendingLoginActivity }), signal: AbortSignal.timeout(3000)
+          });
+          if (activityResponse.ok) {
+            sessionStorage.removeItem("gmt.portal.pendingLoginActivity");
+            sessionStorage.removeItem("gmt.portal.confirmedLoginActivity");
+          }
+        }
+      } catch (_) { /* The portal remains usable if the activity service is unavailable. */ }
+    }
+
     // Hydrate the durable account setting after the protected auth context is
     // ready. This keeps the app responsive while making the saved name and
     // copy address follow the user to another browser or device.
@@ -406,6 +431,8 @@
         signOutButton.disabled = true;
         signOutButton.textContent = "Signing out…";
         sessionStorage.removeItem(authSessionKey);
+        sessionStorage.removeItem("gmt.portal.pendingLoginActivity");
+        sessionStorage.removeItem("gmt.portal.confirmedLoginActivity");
         sessionStorage.removeItem(postSignInKey);
         msalApp.setActiveAccount(null);
         try {
