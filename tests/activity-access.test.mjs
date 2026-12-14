@@ -5,7 +5,7 @@ globalThis.crypto ??= webcrypto;
 const pair=await crypto.subtle.generateKey({name:'RSASSA-PKCS1-v1_5',modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:'SHA-256'},true,['sign','verify']);const jwk=await crypto.subtle.exportKey('jwk',pair.publicKey);jwk.kid='activity-access';jwk.use='sig';
 const encode=x=>Buffer.from(JSON.stringify(x)).toString('base64url');
 async function token(oid,upn){const h=encode({alg:'RS256',kid:jwk.kid}),p=encode({tid:'test-tenant',aud:'test-audience',iss:'https://login.microsoftonline.com/test-tenant/v2.0',exp:Math.floor(Date.now()/1000)+3600,oid,preferred_username:upn,name:upn});return h+'.'+p+'.'+Buffer.from(await crypto.subtle.sign('RSASSA-PKCS1-v1_5',pair.privateKey,new TextEncoder().encode(h+'.'+p))).toString('base64url');}
-const sql=new DatabaseSync(':memory:');for(const f of ['0011_portal_access_assignments.sql','0024_activity_log.sql','0025_activity_contract.sql','0027_receivables_pending_images.sql','0028_provider_operations.sql','0030_provider_acknowledgement.sql','0029_activity_access.sql'])sql.exec(readFileSync(new URL('../cloudflare-worker/migrations/'+f,import.meta.url),'utf8'));
+const sql=new DatabaseSync(':memory:');for(const f of ['0011_portal_access_assignments.sql','0024_activity_log.sql','0025_activity_contract.sql','0027_receivables_pending_images.sql','0028_provider_operations.sql','0030_provider_acknowledgement.sql','0032_provider_review_resolution.sql','0029_activity_access.sql'])sql.exec(readFileSync(new URL('../cloudflare-worker/migrations/'+f,import.meta.url),'utf8'));
 sql.exec('CREATE TABLE activity_batch_assertion(value INTEGER NOT NULL CONSTRAINT activity_mutation_changed CHECK(value=1))');
 const DB={prepare(query){return {bind(...args){return {async run(){return {meta:{changes:Number(sql.prepare(query).run(...args).changes)}}},async first(){return sql.prepare(query).get(...args)||null},async all(){return {results:sql.prepare(query).all(...args)}}};},async all(){return {results:sql.prepare(query).all()}}};},async batch(stmts){sql.exec('BEGIN');try{const out=[];for(const stmt of stmts)out.push(await stmt.run());sql.exec('COMMIT');return out;}catch(e){sql.exec('ROLLBACK');throw e;}}};
 const env={DB,ENTRA_TENANT_ID:'test-tenant',ENTRA_AUDIENCES:'test-audience',ALLOWED_ORIGINS:'https://gmt.example',ADMIN_UPNS:'admin@gmt-services.co.uk',XERO_ADMIN_UPNS:'accounts@gmt-services.co.uk'};
@@ -21,6 +21,7 @@ try {
  sql.prepare("INSERT INTO xero_activity_operations (operation_id,tenant_id,target_id,action,request_fingerprint,actor_oid,actor_upn,actor_name,state,phase,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)").run('op-1','tenant','invoice','send','a'.repeat(64),oidC,'accounts@gmt-services.co.uk','Accounts','unresolved','started','2026-12-14','2026-12-14');
  sql.prepare('INSERT INTO receivables_pending_images VALUES(?,?,?,?,?,?)').run('upload-id','entry-id','tenant','private-path',oidC,'2026-12-14');
  assert.equal((await request(staff,'/api/activity/pending-images?scope=mine')).status,403);
+ assert.equal((await request(staff,'/api/activity/pending-images/11111111-1111-4111-8111-111111111111/evidence')).status,403);
  const pending=await (await request(accounts,'/api/activity/pending-images?scope=mine')).json();assert.equal(pending.images.length,1);assert.ok(!JSON.stringify(pending).includes('private-path'));
  assert.equal((await request(accounts,'/api/activity/pending-images?scope=all')).status,403);
  assert.equal((await request(staff,'/api/activity/operations?scope=all')).status,403);
@@ -29,9 +30,19 @@ try {
  assert.equal((await request(admin,'/api/activity?scope=all')).status,200);
  assert.equal((await request(staff,'/api/admin/activity')).status,403);
  const assignment={name:'Accounts',upn:'accounts@gmt-services.co.uk',oid:oidC,role:'activity-log',action:'grant'};
+ const amandaOid='dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+ const amandaUpn='amanda.bb@gmtelectservsltd.onmicrosoft.com';
+ const amanda=await token(amandaOid,amandaUpn);
+ const amandaAssignment={name:'Amanda',upn:amandaUpn,oid:amandaOid,role:'activity-log',action:'grant'};
+ assert.equal((await request(admin,'/api/admin/users','POST',amandaAssignment)).status,200);
+ assert.equal((await request(amanda,'/api/activity?scope=all')).status,200);
+ assert.equal((await request(admin,'/api/admin/users','POST',{...amandaAssignment,role:'xero'})).status,400);
  assert.equal((await request(staff,'/api/admin/users','POST',assignment)).status,403);
  assert.equal((await request(admin,'/api/admin/users','POST',assignment)).status,200);
  data=await (await request(accounts,'/api/activity?scope=all')).json();assert.equal(data.entries.length,2);
+ data=await (await request(accounts,'/api/activity?scope=all&actor=staff&type=login')).json();assert.equal(data.entries.length,1);assert.equal(data.entries[0].actor_upn,'staff@gmt-services.co.uk');
+ assert.equal((await (await request(staff,'/api/activity?scope=mine&actor=accounts')).json()).entries.length,0);
+ assert.equal((await request(staff,'/api/activity?scope=all&actor=staff')).status,403);
  assert.equal((await (await request(accounts,'/api/activity/operations?scope=all')).json()).operations.length,1);
  for(let i=0;i<105;i++)sql.prepare('INSERT INTO receivables_pending_images VALUES(?,?,?,?,?,?)').run('ffffffff-ffff-4fff-8fff-'+i.toString(16).padStart(12,'0'),'entry-'+i,'tenant','private',oidC,'2026-12-14T10:00:00.000Z');
  const imagesPage=await (await request(accounts,'/api/activity/pending-images?scope=mine')).json();assert.equal(imagesPage.images.length,100);assert.ok(imagesPage.next);
@@ -39,7 +50,7 @@ try {
  assert.equal(new Set([...imagesPage.images,...imagesNext.images].map(x=>x.upload_id)).size,imagesPage.images.length+imagesNext.images.length);
  assert.equal((await request(accounts,'/api/activity/pending-images?before=bad')).status,400);
 
- assert.equal(sql.prepare('SELECT count(*) n FROM portal_activity_access_audit').get().n,1);
+ assert.equal(sql.prepare('SELECT count(*) n FROM portal_activity_access_audit').get().n,2);
  const confirmedId='dddddddd-dddd-4ddd-8ddd-dddddddddddd';
  sql.prepare("INSERT INTO xero_activity_operations (operation_id,tenant_id,target_id,action,request_fingerprint,actor_oid,actor_upn,actor_name,state,phase,created_at,updated_at,result_invoice_id,result_invoice_number) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)").run(confirmedId,'tenant','new-invoice','create','b'.repeat(64),oidC,'accounts@gmt-services.co.uk','Accounts','confirmed','started','2026-12-14','2026-12-14','invoice-created','SI-999');
  assert.equal((await request(staff,'/api/activity/operations/'+confirmedId+'/acknowledge','POST',{acknowledge:true})).status,403);
@@ -47,6 +58,13 @@ try {
  assert.equal((await request(accounts,'/api/activity/operations/'+confirmedId+'/acknowledge','POST',{})).status,400);
  assert.equal((await request(accounts,'/api/activity/operations/'+confirmedId+'/acknowledge','POST',{acknowledge:true})).status,200);
  assert.equal(sql.prepare('SELECT acknowledged FROM xero_activity_operations WHERE operation_id=?').get(confirmedId).acknowledged,1);
+ const uncertainId='eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+ sql.prepare("INSERT INTO xero_activity_operations (operation_id,tenant_id,target_id,action,request_fingerprint,actor_oid,actor_upn,actor_name,state,phase,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)").run(uncertainId,'tenant','invoice-uncertain','update','c'.repeat(64),oidC,'accounts@gmt-services.co.uk','Accounts','unresolved','started','2026-12-14','2026-12-14');
+ const review={decision:'effect_confirmed',note:'Checked the invoice in Xero'};
+ assert.equal((await request(staff,'/api/activity/operations/'+uncertainId+'/resolve','POST',review)).status,403);
+ assert.equal((await request(accounts,'/api/activity/operations/'+uncertainId+'/resolve','POST',{...review,extra:true})).status,400);
+ assert.equal((await request(accounts,'/api/activity/operations/'+uncertainId+'/resolve','POST',review)).status,200);
+ assert.equal(sql.prepare('SELECT reviewer_oid FROM xero_activity_operation_reviews WHERE operation_id=?').get(uncertainId).reviewer_oid,oidC);
  assert.equal((await request(admin,'/api/admin/users','POST',{...assignment,action:'revoke'})).status,200);
  assert.equal((await request(accounts,'/api/activity?scope=all')).status,403);
  assert.equal((await request(staff,'/api/activity?scope=invalid')).status,400);

@@ -18,7 +18,7 @@ console.log('provider snapshot atomicity tests passed');
 sql.exec('DROP TRIGGER reject_activity');
 // Provider operations must never be automatically re-executed after a claim.
 const { claimProviderOperation, finishProviderOperation, advanceProviderOperation }=await import('../cloudflare-worker/src/provider-operations.js');
-for(const f of ['0028_provider_operations.sql','0030_provider_acknowledgement.sql'])sql.exec(readFileSync(new URL('../cloudflare-worker/migrations/'+f,import.meta.url),'utf8'));
+for(const f of ['0028_provider_operations.sql','0030_provider_acknowledgement.sql','0032_provider_review_resolution.sql'])sql.exec(readFileSync(new URL('../cloudflare-worker/migrations/'+f,import.meta.url),'utf8'));
 const op={id:'11111111-1111-4111-8111-111111111111',tenant:'tenant',action:'send',target:'invoice',fingerprint:'a'.repeat(64),identity:actor};
 assert.deepEqual(await claimProviderOperation(db,op),{claimed:true,state:'pending',phase:'started'});
 assert.deepEqual(await claimProviderOperation(db,op),{claimed:false,state:'pending',phase:'started'});

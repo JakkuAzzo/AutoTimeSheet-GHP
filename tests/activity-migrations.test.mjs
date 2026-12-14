@@ -3,7 +3,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 const db=new DatabaseSync(':memory:');
 db.exec("CREATE TABLE records(record_id TEXT PRIMARY KEY,payload_json TEXT NOT NULL); INSERT INTO records VALUES('existing','preserve');");
-for(const name of ['0024_activity_log.sql','0025_activity_contract.sql','0026_record_activity_revision.sql','0027_receivables_pending_images.sql','0028_provider_operations.sql','0029_activity_access.sql','0030_provider_acknowledgement.sql','0031_activity_query_indexes.sql']) db.exec(readFileSync(new URL('../cloudflare-worker/migrations/'+name,import.meta.url),'utf8'));
+for(const name of ['0024_activity_log.sql','0025_activity_contract.sql','0026_record_activity_revision.sql','0027_receivables_pending_images.sql','0028_provider_operations.sql','0029_activity_access.sql','0030_provider_acknowledgement.sql','0031_activity_query_indexes.sql','0032_provider_review_resolution.sql']) db.exec(readFileSync(new URL('../cloudflare-worker/migrations/'+name,import.meta.url),'utf8'));
 assert.equal(db.prepare('SELECT payload_json FROM records WHERE record_id=?').get('existing').payload_json,'preserve');
 assert.equal(db.prepare('SELECT activity_revision FROM records WHERE record_id=?').get('existing').activity_revision,1);
 db.prepare('UPDATE records SET payload_json=? WHERE record_id=?').run('changed','existing');

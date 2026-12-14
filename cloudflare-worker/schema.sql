@@ -406,10 +406,16 @@ CREATE TABLE IF NOT EXISTS xero_activity_operations (
   phase TEXT NOT NULL CHECK(phase IN ('started','authorised')),
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
   acknowledged INTEGER NOT NULL DEFAULT 0 CHECK(acknowledged IN (0,1)),
-  result_invoice_id TEXT NOT NULL DEFAULT '', result_invoice_number TEXT NOT NULL DEFAULT ''
+  result_invoice_id TEXT NOT NULL DEFAULT '', result_invoice_number TEXT NOT NULL DEFAULT '',
+  reviewed INTEGER NOT NULL DEFAULT 0 CHECK(reviewed IN (0,1))
 );
 CREATE UNIQUE INDEX IF NOT EXISTS xero_activity_active_target ON xero_activity_operations(tenant_id,target_id)
-WHERE state IN ('pending','unresolved','partially_confirmed') OR (state='confirmed' AND acknowledged=0);
+WHERE state='pending' OR (state IN ('unresolved','partially_confirmed') AND reviewed=0) OR (state='confirmed' AND acknowledged=0);
+CREATE TABLE IF NOT EXISTS xero_activity_operation_reviews (
+  operation_id TEXT PRIMARY KEY, reviewer_oid TEXT NOT NULL, reviewer_upn TEXT NOT NULL,
+  decision TEXT NOT NULL CHECK(decision IN ('effect_confirmed','no_effect_confirmed','unknown_risk_accepted')),
+  note TEXT NOT NULL, reviewed_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS portal_activity_viewers (
   owner_oid TEXT NOT NULL, owner_upn TEXT NOT NULL, display_name TEXT NOT NULL DEFAULT '',
   created_by_oid TEXT NOT NULL, created_by_upn TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,

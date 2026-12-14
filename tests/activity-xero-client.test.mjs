@@ -5,7 +5,7 @@ import {webcrypto} from 'node:crypto';
 const data=new Map(), sent=[];let behavior='fail', legacy=false;
 const sessionStorage={getItem:k=>data.get(k)||null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)};
 const window={GMT_APP_CONFIG:{portalApiEndpoint:'https://api.test',portalApiScopes:[]},crypto:webcrypto,sessionStorage};window.parent=window;
-const fetch=async (_url,options)=>{if(String(_url).endsWith('/api/access'))return new Response(JSON.stringify(legacy ? {} : {xeroOperationSafetyVersion:1}),{status:200});sent.push(JSON.parse(options.body));if(behavior==='fail')throw new Error('network failed');if(behavior==='acknowledged')return new Response(JSON.stringify({error:'already confirmed',operation_state:'confirmed',operation_acknowledged:true}),{status:409});if(behavior==='confirmed')return new Response(JSON.stringify({error:'already confirmed',operation_state:'confirmed'}),{status:409});return new Response(JSON.stringify({ok:true}),{status:200});};
+const fetch=async (_url,options)=>{if(String(_url).endsWith('/api/access'))return new Response(JSON.stringify(legacy ? {} : {xeroOperationSafetyVersion:1}),{status:200});sent.push(JSON.parse(options.body));if(behavior==='fail')throw new Error('network failed');if(behavior==='reviewed')return new Response(JSON.stringify({error:'reviewed',operation_state:'unresolved',operation_reviewed:true}),{status:409});if(behavior==='acknowledged')return new Response(JSON.stringify({error:'already confirmed',operation_state:'confirmed',operation_acknowledged:true}),{status:409});if(behavior==='confirmed')return new Response(JSON.stringify({error:'already confirmed',operation_state:'confirmed'}),{status:409});return new Response(JSON.stringify({ok:true}),{status:200});};
 vm.runInNewContext(readFileSync(new URL('../portal-api.js',import.meta.url),'utf8'),{window,sessionStorage,crypto:webcrypto,fetch,TextEncoder,URLSearchParams,Response,console});
 const api=window.GMTPortalApi,body={tenantId:'tenant',invoice:{amount:42}};
 await assert.rejects(()=>api.xeroCreateInvoice(body),/network/);
@@ -15,6 +15,9 @@ behavior='confirmed';await assert.rejects(()=>api.xeroCreateInvoice(body),/confi
 behavior='confirmed';await assert.rejects(()=>api.xeroCreateInvoice(body),/confirmed/);assert.equal(sent[2].operationId,sent[3].operationId);
 behavior='acknowledged';await assert.rejects(()=>api.xeroCreateInvoice(body),/confirmed/);assert.equal(sent[3].operationId,sent[4].operationId);
 behavior='ok';await api.xeroCreateInvoice(body);assert.notEqual(sent[4].operationId,sent[5].operationId);
+behavior='fail';await assert.rejects(()=>api.xeroCreateInvoice(body),/network/);const uncertainId=sent.at(-1).operationId;
+behavior='reviewed';await assert.rejects(()=>api.xeroCreateInvoice(body),/reviewed/);assert.equal(sent.at(-1).operationId,uncertainId);
+behavior='ok';await api.xeroCreateInvoice(body);assert.notEqual(sent.at(-1).operationId,uncertainId);
 legacy=true;const previousCalls=sent.length;
 await assert.rejects(()=>api.xeroCreateInvoice(body),/updat|unavailable|saf/i);assert.equal(sent.length,previousCalls);
 console.log('Xero client operation retry tests passed');

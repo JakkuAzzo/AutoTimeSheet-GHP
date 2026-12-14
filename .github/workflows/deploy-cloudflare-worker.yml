@@ -53,6 +53,8 @@ jobs:
           node tests/activity-session.test.mjs
           node tests/activity-access.test.mjs
           node tests/activity-provider-outcomes.test.mjs
+          node tests/activity-provider-resolution.test.mjs
+          node tests/activity-pending-image-evidence.test.mjs
           node tests/activity-xero-routes.test.mjs
           node tests/activity-xero-client.test.mjs
           node tests/activity-hosted-safety.test.mjs
@@ -68,6 +70,8 @@ jobs:
         run: |
           node tests/activity-session-browser.test.mjs
           node tests/activity-ui.test.mjs
+          node tests/dashboard-carousel-browser.mjs
+          node tests/dashboard-startup-resilience.browser.mjs
           node tests/portal-role-access.mjs
           node tests/xero-invoice-ui.mjs
 

@@ -67,7 +67,7 @@
     if (!response.ok) {
       var error = new Error(body && body.error ? body.error : "Protected portal request failed (" + response.status + ")");
       error.status = response.status;
-      if (body && typeof body.operation_state === 'string') {error.operationState = body.operation_state;error.operationAcknowledged = body.operation_acknowledged === true;}
+      if (body && typeof body.operation_state === 'string') {error.operationState = body.operation_state;error.operationAcknowledged = body.operation_acknowledged === true;error.operationReviewed = body.operation_reviewed === true;}
       if (body && Number.isInteger(body.retry_after_seconds)) error.retryAfterSeconds = body.retry_after_seconds;
       throw error;
     }
@@ -563,7 +563,7 @@
       if (JSON.parse(sessionStorage.getItem(storageKey) || "null")?.id === saved.id) sessionStorage.removeItem(storageKey);
       return result;
     } catch (error) {
-      if (error && (error.operationState === "rejected" || (error.operationState === "confirmed" && error.operationAcknowledged === true))) {
+      if (error && (error.operationState === "rejected" || error.operationReviewed === true || (error.operationState === "confirmed" && error.operationAcknowledged === true))) {
         try {if (JSON.parse(sessionStorage.getItem(storageKey) || "null")?.id === saved.id) sessionStorage.removeItem(storageKey);} catch (_) {}
       }
       throw error;

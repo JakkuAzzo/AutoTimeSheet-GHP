@@ -25,4 +25,10 @@ assert.equal((await listActivity(db,{...actor,upn:'renamed@gmt.test'},'','mine')
 assert.equal((await listActivity(db,{...actor,oid:'different'},'','mine')).entries.length,0);
 assert.equal((await listActivity(db,{oid:'other',upn:'other@gmt.test'},'','mine')).entries.length,0);
 const result=await listActivity(db,{...actor,isAdmin:true});assert.equal(result.entries.length,1);assert.equal(result.next,null);
+await activityStatement(db,{oid:'bob-id',upn:'bob@gmt.test',name:'Bob'},{key:'bob:sheet',type:'timesheet_submitted'}).run();
+assert.equal((await listActivity(db,{...actor,isAdmin:true},'','all',{actor:'BOB',type:'timesheet_submitted'})).entries[0].actor_upn,'bob@gmt.test');
+assert.equal((await listActivity(db,actor,'','mine',{actor:'bob'})).entries.length,0);
+assert.equal((await listActivity(db,{...actor,isAdmin:true},'','all',{type:'login'})).entries.length,1);
+await assert.rejects(()=>listActivity(db,actor,'','mine',{type:'invalid'}),e=>e.status===400);
+await assert.rejects(()=>listActivity(db,actor,'','mine',{actor:'x'.repeat(161)}),e=>e.status===400);
 console.log('activity contract tests passed');

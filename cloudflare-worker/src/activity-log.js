@@ -9,7 +9,7 @@ const outcomes = {
   xero_invoice_update: ['confirmed','rejected','unresolved','partially_confirmed'],
   xero_invoice_send: ['confirmed','rejected','unresolved','partially_confirmed'],
   xero_invoice_delete: ['confirmed','rejected','unresolved','partially_confirmed'],
-  xero_invoice_authorised: ['confirmed'], xero_operation_acknowledged: ['confirmed']
+  xero_invoice_authorised: ['confirmed'], xero_operation_acknowledged: ['confirmed'], xero_operation_reviewed: ['effect_confirmed','no_effect_confirmed','unknown_risk_accepted']
 };
 const eventFields = new Set(['key','type','outcome','target','targetId','referenceType','subjectOid','subjectUpn']);
 function field(value, max, required = false) {
@@ -35,14 +35,17 @@ export function activityStatement(db, identity, event) {
 export async function recordActivity(db, identity, type, { key, target = '' } = {}) {
   await activityStatement(db,identity,{key,type,target,outcome:'confirmed'}).run();
 }
-export async function listActivity(db, identity, before = '', scope = 'all') {
+export async function listActivity(db, identity, before = '', scope = 'all', filters = {}) {
   if (!identity?.oid || !identity?.upn) throw Object.assign(new Error('Authentication required'), {status:401});
   if (!['all','mine'].includes(scope)) throw Object.assign(new Error('Invalid activity scope'),{status:400});
   if (scope === 'all' && !identity.isAdmin && !identity.canViewAllActivity) throw Object.assign(new Error('Activity is restricted to approved users'), {status:403});
   if (before && !/^[1-9]\d{0,15}$/.test(before)) throw Object.assign(new Error('Invalid activity cursor'), {status:400});
+  if (!filters || typeof filters!=='object' || Array.isArray(filters) || Object.keys(filters).some(k=>!['actor','type'].includes(k)) || (filters.actor!==undefined && (typeof filters.actor!=='string' || filters.actor.length>160)) || (filters.type && !Object.hasOwn(outcomes,filters.type))) throw Object.assign(new Error('Invalid activity filters'),{status:400});
   const clauses=[],bindings=[];
   if (scope==='mine') {clauses.push('actor_oid = ? COLLATE NOCASE');bindings.push(identity.oid);}
   if (before) {clauses.push('id < ?');bindings.push(before);}
+  if (filters.actor?.trim()) {clauses.push('(instr(lower(actor_name),lower(?))>0 OR instr(lower(actor_upn),lower(?))>0)');bindings.push(filters.actor.trim(),filters.actor.trim());}
+  if (filters.type) {clauses.push('event_type=?');bindings.push(filters.type);}
   const query=`SELECT id,event_type,actor_name,actor_upn,subject_oid,subject_upn,target_reference,target_id,reference_type,outcome,occurred_at
     FROM portal_activity ${clauses.length ? 'WHERE '+clauses.join(' AND ') : ''} ORDER BY id DESC LIMIT 101`;
   const result=await db.prepare(query).bind(...bindings).all();

@@ -1,4 +1,4 @@
-import { executeProviderOperation, providerFingerprint, listPendingProviderOperations, getPendingProviderOperation, acknowledgeProviderOperation } from './provider-operations.js';
+import { executeProviderOperation, providerFingerprint, listPendingProviderOperations, getPendingProviderOperation, acknowledgeProviderOperation, resolveProviderOperation } from './provider-operations.js';
 import { activityStatement, recordActivity, listActivity, parseActivityCursor } from './activity-log.js';
 import { offsiteAppointmentsEndpoint } from './offsite-appointments.js';
 import { addCellRecord, listCellRecords, removeCellRecord, updateCellRecord, validateCellRecord } from './receivables-cell-records.js';
@@ -4131,6 +4131,19 @@ function requireXeroAdmin(identity) {
   if (!identity?.isXeroAdmin) throw Object.assign(new Error('Xero access is restricted to approved Accounts users'), { status: 403 });
 }
 
+async function pendingImageEvidence(env,identity,id,graphRequest=graphSharePointRequest) {
+  requireXeroAdmin(identity);
+  if (!identity.oid || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id || '')) throw Object.assign(new Error('Invalid upload ID'),{status:400});
+  const row=await env.DB.prepare('SELECT upload_id,entry_id,tenant_id,image_path,actor_oid,created_at FROM receivables_pending_images WHERE upload_id=?').bind(id).first();
+  if (!row || (!identity.isAdmin && !identity.canViewAllActivity && row.actor_oid.toLowerCase()!==identity.oid.toLowerCase())) throw Object.assign(new Error('Upload not found'),{status:404});
+  const prefix=`Invoices/Xero/${archiveFilename(row.tenant_id)}/Receivables/CellImages/`,filename=row.image_path?.startsWith(prefix) ? row.image_path.slice(prefix.length) : '';
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(filename)) throw Object.assign(new Error('Upload path requires manual investigation'),{status:409});
+  const record=await env.DB.prepare('SELECT image_path,deleted_at FROM receivables_cell_records WHERE tenant_id=? AND id=?').bind(row.tenant_id,row.entry_id).first();
+  const result=await graphRequest(env,`/root:/${encodeDrivePath(row.image_path)}`,{method:'GET'});
+  if (!result.ok && result.status!==404) throw Object.assign(new Error('SharePoint upload status is unavailable'),{status:503});
+  return {upload_id:row.upload_id,entry_id:row.entry_id,created_at:row.created_at,object:result.ok ? 'present' : 'not_found',record:!record ? 'missing' : record.deleted_at ? 'removed' : record.image_path===row.image_path ? 'linked' : 'different_image',explanation:'An upload may still be in progress. Verify the exact record and SharePoint item before recovery; this check makes no changes.'};
+}
+
 function requireEstimateArchiveAccess(identity) {
   if (!identity?.isAdmin) throw Object.assign(new Error('Estimate archive access is restricted to portal administrators'), { status: 403 });
 }
@@ -4155,7 +4168,8 @@ async function adminUsersEndpoint(request, env, identity, origin) {
   const name = text(body.name, '', 160);
   const role = text(body.role, '', 40);
   const action = text(body.action, 'grant', 20);
-  if (!/^[^\s@]+@gmt-services\.co\.uk$/.test(upn) || !/^[0-9a-f-]{16,80}$/.test(oid)) {
+  const allowedAssignmentUpn=/^[^\s@]+@gmt-services\.co\.uk$/.test(upn) || (role==='activity-log' && /^[^\s@]+@gmtelectservsltd\.onmicrosoft\.com$/.test(upn));
+  if (!allowedAssignmentUpn || !/^[0-9a-f-]{16,80}$/.test(oid)) {
     throw Object.assign(new Error('Enter the exact GMT sign-in address and Microsoft Entra object ID'), { status: 400 });
   }
   if (!['hr', 'xero', 'operations', 'job-card','activity-log'].includes(role)) throw Object.assign(new Error('This role cannot be assigned here'), { status: 400 });
@@ -5673,7 +5687,7 @@ async function handle(request, env, ctx) {
     return json({ ok: true }, 200, origin || '');
   }
   if (url.pathname === '/api/activity' && request.method === 'GET') {
-    return json(await listActivity(env.DB,identity,url.searchParams.get('before') || '',url.searchParams.get('scope') || 'mine'),200,origin || '');
+    return json(await listActivity(env.DB,identity,url.searchParams.get('before') || '',url.searchParams.get('scope') || 'mine',{actor:url.searchParams.get('actor') || '',type:url.searchParams.get('type') || ''}),200,origin || '');
   }
   if (url.pathname === '/api/activity/operations' && request.method === 'GET') {
     return json(await listPendingProviderOperations(env.DB,identity,url.searchParams.get('scope') || 'mine',url.searchParams.get('before') || ''),200,origin || '');
@@ -5691,12 +5705,21 @@ async function handle(request, env, ctx) {
     const rows=result.results || [],images=rows.slice(0,100),last=images[images.length-1];
     return json({images,next:rows.length>100 ? last.created_at+'|'+last.upload_id : null},200,origin || '');
   }
+  const pendingEvidenceMatch=url.pathname.match(/^\/api\/activity\/pending-images\/([^/]+)\/evidence$/);
+  if (pendingEvidenceMatch && request.method==='GET') return json(await pendingImageEvidence(env,identity,decodeURIComponent(pendingEvidenceMatch[1])),200,origin || '');
   const operationAckMatch=url.pathname.match(/^\/api\/activity\/operations\/([^/]+)\/acknowledge$/);
   if (operationAckMatch && request.method === 'POST') {
     requireXeroAdmin(identity);
     const body=await readBoundedJson(request,1000);
     if (!body || body.acknowledge!==true || Object.keys(body).some(key=>key!=='acknowledge')) throw Object.assign(new Error('Confirm that you have reviewed this operation'),{status:400});
     await acknowledgeProviderOperation(env.DB,decodeURIComponent(operationAckMatch[1]),identity);
+    return json({ok:true},200,origin || '');
+  }
+  const operationResolveMatch=url.pathname.match(/^\/api\/activity\/operations\/([^/]+)\/resolve$/);
+  if (operationResolveMatch && request.method === 'POST') {
+    requireXeroAdmin(identity);
+    const review=await readBoundedJson(request,3000);
+    await resolveProviderOperation(env.DB,decodeURIComponent(operationResolveMatch[1]),identity,review);
     return json({ok:true},200,origin || '');
   }
   const operationEvidenceMatch=url.pathname.match(/^\/api\/activity\/operations\/([^/]+)\/evidence$/);
@@ -6024,7 +6047,7 @@ export default {
       const status = Number(error && error.status) || 500;
       const message = error?.publicMessage || (status >= 500 ? 'GMT portal service is temporarily unavailable' : (error.message || 'Request failed'));
       const origin = allowedOrigin(request, env);
-      return json({ error: message, ...(error?.operationState ? {operation_state:error.operationState,operation_acknowledged:error.operationAcknowledged===true} : {}), ...(status === 429 && error?.retryAfter ? {retry_after_seconds:error.retryAfter} : {}) }, status, origin || '', status === 429 && error?.retryAfter ? {'retry-after':String(error.retryAfter)} : {});
+      return json({ error: message, ...(error?.operationState ? {operation_state:error.operationState,operation_acknowledged:error.operationAcknowledged===true,operation_reviewed:error.operationReviewed===true} : {}), ...(status === 429 && error?.retryAfter ? {retry_after_seconds:error.retryAfter} : {}) }, status, origin || '', status === 429 && error?.retryAfter ? {'retry-after':String(error.retryAfter)} : {});
     }
   },
 
@@ -6036,6 +6059,7 @@ export default {
 };
 
 export {
+  pendingImageEvidence,
   providerOperationEvidence,
   createXeroInvoice,
   updateXeroInvoice,
