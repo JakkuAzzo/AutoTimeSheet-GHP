@@ -1,4 +1,4 @@
-import { recordActivity, listActivity, tryRecordActivity } from './activity-log.js';
+import { activityStatement, recordActivity, listActivity, tryRecordActivity } from './activity-log.js';
 import { offsiteAppointmentsEndpoint } from './offsite-appointments.js';
 import { addCellRecord, listCellRecords, removeCellRecord, updateCellRecord, validateCellRecord } from './receivables-cell-records.js';
 import { fiveYearCutoff, refreshFromXero, signPage, verifyPages, publishPointer, validateSnapshotRows, checkBaselineFromXero } from './receivables-shared-cache.js';
@@ -1090,6 +1090,7 @@ function normaliseInput(body, identity, existing = null, env = null, payPeriods 
   // employee name. Normal submissions remain mapped to the signed-in Entra
   // identity and cannot spoof another employee by editing this field.
   const syntheticTestName = /^TEST(?:[\s_-]|$)/i.test(requestedEmployeeName);
+  if (requestedTestMode) payload.testMode = true;
   const action = text(body.action || body.gmtAction || payload.action || (kind === 'clock' ? 'clock_event' : 'submission'), 'submission', 100);
   validateNoFutureWork(kind, action, payload);
   if (kind === 'timesheets') normaliseUnpaidTimesheetPayload(payload);
@@ -3374,7 +3375,42 @@ function sameRecord(a, b) {
   return a.owner_oid === b.ownerOid && a.owner_upn === b.ownerUpn && a.employee_name === b.employeeName && a.kind === b.kind && a.action === b.action && a.status === b.status && (a.start_date || '') === b.startDate && (a.end_date || '') === b.endDate && (a.record_date || '') === b.recordDate && a.issue === b.issue && a.payload_json === b.payloadJson;
 }
 
+async function saveTimesheetWithActivity(env, input, identity, existing) {
+  const changed = Boolean(existing && !sameRecord(existing,input));
+  const revision = Number(existing?.activity_revision || 1);
+  if (existing && !changed) {
+    const current = await env.DB.prepare('SELECT activity_revision FROM records WHERE record_id = ?').bind(input.recordId).first();
+    if (!current || Number(current.activity_revision) !== revision) throw Object.assign(new Error('The timesheet changed while it was being saved'),{status:409});
+    return {created:false,changed:false};
+  }
+  const statements=[];
+  if (!existing) {
+    statements.push(env.DB.prepare(`INSERT INTO records (record_id, owner_oid, owner_upn, employee_name, kind, action, status, start_date, end_date, record_date, submitted_at, updated_at, issue, payload_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .bind(input.recordId,input.ownerOid,input.ownerUpn,input.employeeName,input.kind,input.action,input.status,input.startDate,input.endDate,input.recordDate,input.submittedAt,input.updatedAt,input.issue,input.payloadJson));
+  } else {
+    statements.push(env.DB.prepare(`UPDATE records SET owner_upn=?,employee_name=?,kind=?,action=?,status=?,start_date=?,end_date=?,record_date=?,submitted_at=?,updated_at=?,issue=?,payload_json=?,activity_revision=activity_revision+1 WHERE record_id=? AND owner_oid=? AND activity_revision=?`)
+      .bind(input.ownerUpn,input.employeeName,input.kind,input.action,input.status,input.startDate,input.endDate,input.recordDate,input.submittedAt,input.updatedAt,input.issue,input.payloadJson,input.recordId,existing.owner_oid,revision));
+    statements.push(env.DB.prepare('INSERT INTO activity_batch_assertion(value) VALUES(changes())').bind());
+    statements.push(env.DB.prepare('DELETE FROM activity_batch_assertion').bind());
+    statements.push(env.DB.prepare('INSERT INTO record_versions (record_id,owner_oid,payload_json,changed_at,changed_by_oid) VALUES (?,?,?,?,?)')
+      .bind(existing.record_id,existing.owner_oid,JSON.stringify({employee_name:existing.employee_name,kind:existing.kind,action:existing.action,status:existing.status,start_date:existing.start_date,end_date:existing.end_date,record_date:existing.record_date,submitted_at:existing.submitted_at,updated_at:existing.updated_at,issue:existing.issue,payload:payloadObject(existing)}),now(),identity.oid));
+  }
+  let payload={}; try { payload=JSON.parse(input.payloadJson || '{}'); } catch (_) {}
+  const testMode=/^(true|1|yes)$/i.test(String(payload.testMode || '')) || /^TEST(?:[\s_-]|$)/i.test(input.employeeName || '');
+  if (!testMode && !/^(draft|test)/i.test(input.status || '')) {
+    const submitted=!existing || /^(draft|test)/i.test(existing.status || '');
+    statements.push(activityStatement(env.DB,identity,{key:`timesheet:${input.recordId}:${existing ? revision+1 : 1}`,type:submitted ? 'timesheet_submitted' : 'timesheet_updated',outcome:'confirmed',targetId:input.recordId,referenceType:'record_id',subjectOid:input.ownerOid===identity.oid ? '' : input.ownerOid,subjectUpn:input.ownerUpn===identity.upn ? '' : input.ownerUpn}));
+  }
+  try { await env.DB.batch(statements); }
+  catch (error) {
+    if (String(error?.message || '').includes('CHECK constraint failed: value = 1')) throw Object.assign(new Error('The timesheet changed while it was being saved'),{status:409});
+    throw error;
+  }
+  return {created:!existing,changed};
+}
+
 async function saveRecord(env, input, identity, existing = null) {
+  if (input.kind === 'timesheets') return saveTimesheetWithActivity(env,input,identity,existing);
   const changed = existing && !sameRecord(existing, input);
   const writeVersion = async () => env.DB.prepare('INSERT INTO record_versions (record_id, owner_oid, payload_json, changed_at, changed_by_oid) VALUES (?, ?, ?, ?, ?)')
     .bind(existing.record_id, existing.owner_oid, JSON.stringify({
@@ -5800,9 +5836,6 @@ async function handle(request, env, ctx) {
     validatePortalRequestMutation(body, existing, identity);
     const input = normaliseInput(body, existing && (identity.isAdmin || identity.isSubmissionAdmin || (identity.isOperationsAdmin && existing.kind !== 'timesheets' && existing.kind !== 'clock') || (existing.kind === 'job-cards' && identity.isJobCardAdmin)) ? { ...identity, name: existing.employee_name } : identity, existing, env, payPeriods);
     const result = await saveRecord(env, input, identity, existing);
-    if (input.kind === 'timesheets' && (result.created || result.changed) && !/^(draft|test)/i.test(input.status)) {
-      await tryRecordActivity(env.DB, identity, result.created ? 'timesheet_submitted' : 'timesheet_updated', { key:`timesheet:${crypto.randomUUID()}` });
-    }
     return json({ ok: true, record_id: input.recordId, ...result }, result.created ? 201 : 200, origin || '');
   }
 
@@ -5877,9 +5910,6 @@ async function handle(request, env, ctx) {
       validatePortalRequestMutation(body, existing, identity);
       const input = normaliseInput({ ...body, recordId }, (identity.isAdmin || identity.isSubmissionAdmin || (identity.isOperationsAdmin && existing.kind !== 'timesheets' && existing.kind !== 'clock') || (existing.kind === 'job-cards' && identity.isJobCardAdmin)) ? { ...identity, name: existing.employee_name } : identity, existing, env, payPeriods);
       const result = await saveRecord(env, input, identity, existing);
-      if (input.kind === 'timesheets' && result.changed && !/^(draft|test)/i.test(input.status)) {
-        await tryRecordActivity(env.DB, identity, 'timesheet_updated', { key:`timesheet:${crypto.randomUUID()}` });
-      }
       return json({ ok: true, record_id: input.recordId, ...result }, 200, origin || '');
     }
     if (request.method === 'DELETE') {
@@ -5916,6 +5946,7 @@ export default {
 };
 
 export {
+  saveRecord,
   syncXeroJobCard,
   jobCardArchiveInvoiceLinkEndpoint,
   adminDispatchQueued,

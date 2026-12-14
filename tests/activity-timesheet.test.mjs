@@ -1,0 +1,38 @@
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { readFileSync } from 'node:fs';
+import { saveRecord } from '../cloudflare-worker/src/index.js';
+const sql=new DatabaseSync(':memory:');
+sql.exec(`CREATE TABLE records(record_id TEXT PRIMARY KEY,owner_oid TEXT NOT NULL,owner_upn TEXT NOT NULL,employee_name TEXT NOT NULL,kind TEXT NOT NULL,action TEXT NOT NULL,status TEXT NOT NULL,start_date TEXT,end_date TEXT,record_date TEXT,submitted_at TEXT NOT NULL,updated_at TEXT NOT NULL,issue TEXT,payload_json TEXT NOT NULL); CREATE TABLE record_versions(version_id INTEGER PRIMARY KEY,record_id TEXT NOT NULL,owner_oid TEXT NOT NULL,payload_json TEXT NOT NULL,changed_at TEXT NOT NULL,changed_by_oid TEXT NOT NULL);`);
+for(const file of ['0024_activity_log.sql','0025_activity_contract.sql','0026_record_activity_revision.sql']) sql.exec(readFileSync(new URL('../cloudflare-worker/migrations/'+file,import.meta.url),'utf8'));
+const db={prepare(query){return {bind(...args){return {query,args,async run(){const r=sql.prepare(query).run(...args);return {meta:{changes:Number(r.changes)}};},async first(){return sql.prepare(query).get(...args)||null;}};}};},async batch(stmts){sql.exec('BEGIN');try{const result=[];for(const stmt of stmts)result.push(await stmt.run());sql.exec('COMMIT');return result;}catch(e){sql.exec('ROLLBACK');throw e;}}};
+const env={DB:db}, actor={oid:'owner',upn:'staff@gmt.test',name:'Staff'};
+const input={recordId:'one',ownerOid:'owner',ownerUpn:'staff@gmt.test',employeeName:'Staff',kind:'timesheets',action:'submission',status:'Submitted',startDate:'',endDate:'',recordDate:'',submittedAt:'2026-12-01T10:00:00Z',updatedAt:'2026-12-01T10:00:00Z',issue:'',payloadJson:'{}'};
+const get=id=>sql.prepare('SELECT * FROM records WHERE record_id=?').get(id);
+const count=()=>sql.prepare('SELECT count(*) AS n FROM portal_activity').get().n;
+assert.deepEqual(await saveRecord(env,input,actor),{created:true,changed:false});assert.equal(count(),1);
+let row=get('one');assert.equal(row.activity_revision,1);
+assert.deepEqual(await saveRecord(env,input,actor,row),{created:false,changed:false});assert.equal(count(),1);
+const updated={...input,issue:'corrected'};await saveRecord(env,updated,actor,row);assert.equal(count(),2);assert.equal(get('one').activity_revision,2);
+await assert.rejects(()=>saveRecord(env,{...input,issue:'stale'},actor,row),/changed|conflict/i);assert.equal(count(),2);assert.equal(get('one').issue,'corrected');
+assert.equal(sql.prepare('SELECT count(*) n FROM record_versions').get().n,1);
+sql.exec("CREATE TRIGGER reject_event BEFORE INSERT ON portal_activity BEGIN SELECT RAISE(ABORT,'synthetic event failure'); END");
+await assert.rejects(()=>saveRecord(env,{...updated,issue:'must rollback'},actor,get('one')),/synthetic event failure/);
+assert.equal(get('one').issue,'corrected');assert.equal(get('one').activity_revision,2);assert.equal(sql.prepare('SELECT count(*) n FROM record_versions').get().n,1);
+await assert.rejects(()=>saveRecord(env,{...input,recordId:'rollback'},actor),/synthetic event failure/);assert.equal(get('rollback'),undefined);
+sql.exec('DROP TRIGGER reject_event');
+for(const [id,changes] of [['draft',{status:'Draft'}],['test',{payloadJson:'{"testMode":true}'}],['testname',{employeeName:'TEST Example'}]]) await saveRecord(env,{...input,recordId:id,...changes},actor);
+assert.equal(count(),2);
+const admin={oid:'admin',upn:'admin@gmt.test',name:'Admin'};
+await saveRecord(env,{...input,recordId:'other',ownerOid:'admin',ownerUpn:'other@gmt.test',employeeName:'Other'},admin);
+const logged=sql.prepare("SELECT * FROM portal_activity WHERE event_key LIKE '%other%' ORDER BY id DESC LIMIT 1").get();assert.equal(logged.actor_oid,'admin');assert.equal(logged.subject_upn,'other@gmt.test');
+// Other record routes, including queue status writes, must invalidate stale revisions.
+const old=get('one');sql.prepare("UPDATE records SET status='Queued for Accounts' WHERE record_id=?").run('one');
+assert.equal(get('one').activity_revision,old.activity_revision+1);
+await assert.rejects(()=>saveRecord(env,updated,actor,old),/changed/i);
+// A lost response after a committed insert is resolved by retrying the same record.
+let first=true;const uncertainDb={...db,async batch(stmts){const result=await db.batch(stmts);if(first){first=false;throw new Error('response lost');}return result;}};
+const uncertain={...input,recordId:'uncertain'};
+await assert.rejects(()=>saveRecord({DB:uncertainDb},uncertain,actor),/response lost/);
+const countAfterCommit=count();assert.deepEqual(await saveRecord(env,uncertain,actor,get('uncertain')),{created:false,changed:false});assert.equal(count(),countAfterCommit);
+console.log('timesheet activity atomicity tests passed');

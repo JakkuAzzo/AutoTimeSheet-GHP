@@ -20,7 +20,8 @@ CREATE TABLE IF NOT EXISTS records (
   reconciliation_key TEXT,
   source_variant_status TEXT,
   reconciled_at TEXT,
-  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  activity_revision INTEGER NOT NULL DEFAULT 1
 );
 
 CREATE INDEX IF NOT EXISTS idx_records_owner ON records(owner_oid, updated_at DESC);
@@ -387,3 +388,8 @@ CREATE INDEX IF NOT EXISTS portal_activity_actor_order ON portal_activity(actor_
 CREATE TRIGGER IF NOT EXISTS portal_activity_key_conflict BEFORE INSERT ON portal_activity
 WHEN EXISTS (SELECT 1 FROM portal_activity WHERE event_key=NEW.event_key AND event_fingerprint<>NEW.event_fingerprint)
 BEGIN SELECT RAISE(ABORT, 'Activity event key conflict'); END;
+
+CREATE TRIGGER IF NOT EXISTS records_activity_revision AFTER UPDATE ON records
+WHEN NEW.activity_revision = OLD.activity_revision
+BEGIN UPDATE records SET activity_revision = OLD.activity_revision + 1 WHERE record_id = NEW.record_id; END;
+CREATE TABLE IF NOT EXISTS activity_batch_assertion (value INTEGER NOT NULL CHECK (value = 1));

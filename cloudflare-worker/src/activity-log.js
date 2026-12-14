@@ -18,7 +18,7 @@ export function activityStatement(db, identity, event) {
   const name=field(identity.name || upn,240,true), key=field(event.key,300,true), type=field(event.type,80,true);
   const outcome=field(event.outcome || 'confirmed',40,true);
   if (!outcomes[type]?.includes(outcome)) throw new Error('Invalid activity event');
-  const target=field(event.target,160), targetId=field(event.targetId,160), referenceType=field(event.referenceType,40);
+  const target=field(event.target,160), targetId=field(event.targetId,180), referenceType=field(event.referenceType,40);
   if (referenceType && !['invoice_number','invoice_id','record_id'].includes(referenceType)) throw new Error('Invalid activity event');
   const subjectOid=field(event.subjectOid,160), subjectUpn=field(event.subjectUpn,320).toLowerCase();
   const fingerprint=JSON.stringify([type,outcome,oid,upn,subjectOid,subjectUpn,targetId,target,referenceType]);
