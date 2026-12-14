@@ -4,7 +4,12 @@ const outcomes = {
   receivables_entry_added: ['confirmed'], receivables_entry_updated: ['confirmed'],
   receivables_entry_removed: ['confirmed'], receivables_followup_updated: ['confirmed'],
   xero_snapshot_refreshed: ['confirmed'], xero_invoice_changed: ['confirmed'],
-  provider_operation: ['confirmed','rejected','unresolved','partially_confirmed']
+  provider_operation: ['confirmed','rejected','unresolved','partially_confirmed'],
+  xero_invoice_create: ['confirmed','rejected','unresolved','partially_confirmed'],
+  xero_invoice_update: ['confirmed','rejected','unresolved','partially_confirmed'],
+  xero_invoice_send: ['confirmed','rejected','unresolved','partially_confirmed'],
+  xero_invoice_delete: ['confirmed','rejected','unresolved','partially_confirmed'],
+  xero_invoice_authorised: ['confirmed']
 };
 const eventFields = new Set(['key','type','outcome','target','targetId','referenceType','subjectOid','subjectUpn']);
 function field(value, max, required = false) {
