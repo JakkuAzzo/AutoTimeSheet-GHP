@@ -392,4 +392,9 @@ BEGIN SELECT RAISE(ABORT, 'Activity event key conflict'); END;
 CREATE TRIGGER IF NOT EXISTS records_activity_revision AFTER UPDATE ON records
 WHEN NEW.activity_revision = OLD.activity_revision
 BEGIN UPDATE records SET activity_revision = OLD.activity_revision + 1 WHERE record_id = NEW.record_id; END;
-CREATE TABLE IF NOT EXISTS activity_batch_assertion (value INTEGER NOT NULL CHECK (value = 1));
+CREATE TABLE IF NOT EXISTS activity_batch_assertion (value INTEGER NOT NULL CONSTRAINT activity_mutation_changed CHECK (value = 1));
+CREATE TABLE IF NOT EXISTS receivables_pending_images (
+  upload_id TEXT PRIMARY KEY, entry_id TEXT NOT NULL, tenant_id TEXT NOT NULL,
+  image_path TEXT NOT NULL, actor_oid TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS receivables_pending_images_entry ON receivables_pending_images(tenant_id,entry_id);

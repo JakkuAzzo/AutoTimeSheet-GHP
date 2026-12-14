@@ -3403,7 +3403,7 @@ async function saveTimesheetWithActivity(env, input, identity, existing) {
   }
   try { await env.DB.batch(statements); }
   catch (error) {
-    if (String(error?.message || '').includes('CHECK constraint failed: value = 1')) throw Object.assign(new Error('The timesheet changed while it was being saved'),{status:409});
+    if (String(error?.message || '').includes('CHECK constraint failed: activity_mutation_changed')) throw Object.assign(new Error('The timesheet changed while it was being saved'),{status:409});
     throw error;
   }
   return {created:!existing,changed};
@@ -4773,6 +4773,19 @@ async function readReceivablesSharedSnapshot(env, connection) {
   try { validateSnapshotRows(data.invoices); } catch (_) { throw Object.assign(new Error('Shared receivables snapshot is invalid'),{status:503}); }
   return {version:Number(pointer.version), snapshot:data};
 }
+async function activityInvoiceReference(env, connection, invoiceId) {
+  if (!invoiceId) return {};
+  try {
+    const shared = await readReceivablesSharedSnapshot(env,connection);
+    const number = shared.snapshot?.invoices?.find(invoice => invoice.invoice_id === invoiceId)?.invoice_number;
+    if (typeof number === 'string' && number.trim() && number.length <= 160) return {reference:number,referenceType:'invoice_number'};
+  } catch (_) { /* The typed invoice ID remains available when the shared snapshot cannot be read. */ }
+  return {reference:invoiceId,referenceType:'invoice_id'};
+}
+async function cellActivityReference(env, connection, entryId) {
+  const row = await env.DB.prepare('SELECT invoice_id FROM receivables_cell_records WHERE tenant_id=? AND id=? AND deleted_at IS NULL').bind(connection.tenant_id,entryId).first();
+  return activityInvoiceReference(env,connection,row?.invoice_id || '');
+}
 async function publishReceivablesSharedSnapshot(env, connection, snapshot, version) {
   const folder = `Invoices/Xero/${archiveFilename(connection.tenant_id)}/Receivables`;
   const path = `${folder}/snapshot-${crypto.randomUUID()}.json`;
@@ -5704,7 +5717,9 @@ async function handle(request, env, ctx) {
     const tenant = url.searchParams.get('tenantId') || '';
     if (!tenant) throw Object.assign(new Error('Xero organisation is required'),{status:400});
     const connection = await selectXeroConnection(env,tenant);
-    await removeCellRecord(env.DB,connection.tenant_id,decodeURIComponent(cellRecordMatch[1]),identity.upn);
+    const entryId=decodeURIComponent(cellRecordMatch[1]);
+    const reference=await cellActivityReference(env,connection,entryId);
+    await removeCellRecord(env.DB,connection.tenant_id,entryId,identity.upn,{identity,...reference});
     return json({removed:true},200,origin || '');
   }
   if (cellRecordMatch && request.method === 'PUT') {
@@ -5712,7 +5727,9 @@ async function handle(request, env, ctx) {
     const body=await readBoundedJson(request,16_000), tenant=url.searchParams.get('tenantId') || body.tenant_id || '';
     if (!tenant || body.tenant_id !== tenant) throw Object.assign(new Error('Xero organisation is required'),{status:400});
     const connection=await selectXeroConnection(env,tenant);
-    const record=await updateCellRecord(env.DB,{tenant:connection.tenant_id,id:decodeURIComponent(cellRecordMatch[1]),title:body.title,message:body.message,actor:identity.upn,expectedUpdatedAt:body.updated_at || ''});
+    const entryId=decodeURIComponent(cellRecordMatch[1]);
+    const reference=await cellActivityReference(env,connection,entryId);
+    const record=await updateCellRecord(env.DB,{tenant:connection.tenant_id,id:entryId,title:body.title,message:body.message,actor:identity.upn,identity,...reference,expectedUpdatedAt:body.updated_at || ''});
     return json({record},200,origin || '');
   }
   if (cellRecordMatch && request.method === 'POST') {
@@ -5742,18 +5759,16 @@ async function handle(request, env, ctx) {
       if (!valid || !bytes.length || bytes.length>2_000_000) throw Object.assign(new Error('Choose a PNG, JPEG or WebP image of at most 2 MB'),{status:400});
       const folder = `Invoices/Xero/${archiveFilename(connection.tenant_id)}/Receivables/CellImages`;
       input.imagePath = `${folder}/${crypto.randomUUID()}`;
+      input.pendingImageId=crypto.randomUUID();
       validateCellRecord(input);
+      await env.DB.prepare('INSERT INTO receivables_pending_images (upload_id,entry_id,tenant_id,image_path,actor_oid,created_at) VALUES (?,?,?,?,?,?)')
+        .bind(input.pendingImageId,input.id,input.tenant,input.imagePath,identity.oid,now()).run();
       await ensureSharePointFolder(env,folder);
       const uploaded = await graphSharePointRequest(env, `/root:/${encodeDrivePath(input.imagePath)}:/content`, {method:'PUT',headers:{'content-type':input.imageType},body:bytes});
       if (!uploaded.ok) throw Object.assign(new Error('Image could not be saved to SharePoint'),{status:503});
     }
-    const added = await addCellRecord(env.DB,input);
-    let reference = '';
-    try {
-      const shared = await readReceivablesSharedSnapshot(env, connection);
-      reference = shared.snapshot?.invoices?.find((invoice) => invoice.invoice_id === input.invoice)?.invoice_number || '';
-    } catch (_) { /* An unavailable reference must not undo an already saved entry. */ }
-    await tryRecordActivity(env.DB, identity, 'receivables_entry_added', { key:`receivables:${input.id}`, target:reference || input.invoice });
+    const reference=await activityInvoiceReference(env,connection,input.invoice);
+    const added = await addCellRecord(env.DB,{...input,identity,...reference});
     return json({record:added},201,origin || '');
   }
   if (url.pathname === '/api/xero/receivables/followups' && request.method === 'GET') {
@@ -5767,7 +5782,9 @@ async function handle(request, env, ctx) {
     const body = await readBoundedJson(request, 40000);
     if (!body.tenant_id || typeof body.tenant_id !== 'string') throw Object.assign(new Error('Xero organisation is required'), { status: 400 });
     const connection = await selectXeroConnection(env, body.tenant_id);
-    const result = await saveFollowup(env.DB, connection.tenant_id, decodeURIComponent(followupMatch[1]), body, identity.upn);
+    const invoiceId=decodeURIComponent(followupMatch[1]);
+    const reference=await activityInvoiceReference(env,connection,invoiceId);
+    const result = await saveFollowup(env.DB, connection.tenant_id, invoiceId, body, identity.upn, {identity,...reference});
     return json({ followup: result }, 200, origin || '');
   }
   if (url.pathname === '/api/xero/status' && request.method === 'GET') return xeroStatus(env, identity, origin || '', fetch, url.searchParams.get('verify') !== '0');

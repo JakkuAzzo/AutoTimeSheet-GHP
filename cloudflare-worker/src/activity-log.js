@@ -45,3 +45,15 @@ export async function tryRecordActivity(db, identity, type, options) {
   try { await recordActivity(db, identity, type, options); }
   catch (error) { console.error('Portal activity could not be recorded', type, error?.message || 'storage error'); }
 }
+
+// The assertion is inside the batch: D1 otherwise commits zero-row CAS writes.
+export async function commitActivityMutation(db, mutation, identity, event, conflictMessage, additional = []) {
+  if (!identity?.oid || !identity?.upn) throw new Error('Activity identity is required');
+  try {
+    await db.batch([mutation,db.prepare('INSERT INTO activity_batch_assertion(value) VALUES(changes())').bind(),
+      db.prepare('DELETE FROM activity_batch_assertion').bind(),activityStatement(db,identity,event),...additional]);
+  } catch (error) {
+    if (String(error?.message || '').includes('CHECK constraint failed: activity_mutation_changed')) throw Object.assign(new Error(conflictMessage),{status:409});
+    throw error;
+  }
+}

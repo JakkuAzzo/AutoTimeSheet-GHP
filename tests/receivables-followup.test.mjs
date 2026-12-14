@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
-import { saveFollowup, listFollowups } from '../cloudflare-worker/src/receivables-followup.js';
+import { saveFollowup as save, listFollowups } from '../cloudflare-worker/src/receivables-followup.js';
 const sqlite = new DatabaseSync(':memory:');
 sqlite.exec(readFileSync(new URL('../cloudflare-worker/migrations/0018_receivables_followup.sql',import.meta.url),'utf8'));
-const db = {prepare(sql){return {bind(...args){const stmt=sqlite.prepare(sql);return {async run(){const r=stmt.run(...args);return {meta:{changes:Number(r.changes)}}},async all(){return {results:stmt.all(...args)}},async first(){return stmt.get(...args)||null}}}}}};
+for (const file of ['0024_activity_log.sql','0025_activity_contract.sql']) sqlite.exec(readFileSync(new URL('../cloudflare-worker/migrations/'+file,import.meta.url),'utf8'));
+sqlite.exec('CREATE TABLE activity_batch_assertion (value INTEGER NOT NULL CONSTRAINT activity_mutation_changed CHECK (value = 1))');
+const db = {prepare(sql){return {bind(...args){const stmt=sqlite.prepare(sql);return {async run(){const r=stmt.run(...args);return {meta:{changes:Number(r.changes)}}},async all(){return {results:stmt.all(...args)}},async first(){return stmt.get(...args)||null}}}}},async batch(stmts){sqlite.exec('BEGIN');try{const result=[];for(const stmt of stmts) result.push(await stmt.run());sqlite.exec('COMMIT');return result;}catch(error){sqlite.exec('ROLLBACK');throw error;}}};
+const saveFollowup=(db,tenant,invoice,input,actor)=>save(db,tenant,invoice,input,actor,{identity:{oid:'test-'+actor,upn:actor,name:actor}});
 const first = await saveFollowup(db,'tenant-a','invoice-a',{version:0,notes:'Called',status:'Chasing',next_action_date:'2026-12-31'},'accounts@example.test');
 assert.equal(first.version,1);
 await assert.rejects(()=>saveFollowup(db,'tenant-a','invoice-a',{version:0,notes:'Overwrite'},'other@example.test'), e=>e.status===409);

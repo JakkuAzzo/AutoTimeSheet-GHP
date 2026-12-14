@@ -347,14 +347,19 @@ test('Accounts entries persist per tenant and retries do not duplicate', async (
   sqlite.exec(readFileSync(new URL('../cloudflare-worker/migrations/0020_receivables_cell_records.sql',import.meta.url),'utf8'));
   sqlite.exec(readFileSync(new URL('../cloudflare-worker/migrations/0021_receivables_entry_details.sql',import.meta.url),'utf8'));
   sqlite.exec(readFileSync(new URL('../cloudflare-worker/migrations/0023_receivables_entry_edits.sql',import.meta.url),'utf8'));
+  for (const file of ['0024_activity_log.sql','0025_activity_contract.sql','0027_receivables_pending_images.sql']) sqlite.exec(readFileSync(new URL('../cloudflare-worker/migrations/'+file,import.meta.url),'utf8'));
+  sqlite.exec('CREATE TABLE activity_batch_assertion (value INTEGER NOT NULL CONSTRAINT activity_mutation_changed CHECK (value = 1))');
   const base = testDb();
-  const DB = {...base, prepare(sql) { if (!sql.includes('receivables_cell_records')) return base.prepare(sql); return {bind(...args) { const stmt=sqlite.prepare(sql); return {async run() {const r=stmt.run(...args);return {meta:{changes:Number(r.changes)}};}, async all(){return {results:stmt.all(...args)};}, async first(){return stmt.get(...args)||null;}};}};}};
+  const DB = {...base, prepare(sql) { if (!/receivables_cell_records|receivables_pending_images|portal_activity|activity_batch_assertion/.test(sql)) return base.prepare(sql); return {bind(...args) { const stmt=sqlite.prepare(sql); return {async run() {const r=stmt.run(...args);return {meta:{changes:Number(r.changes)}};}, async all(){return {results:stmt.all(...args)};}, async first(){return stmt.get(...args)||null;}};}};}, async batch(statements) {sqlite.exec('BEGIN');try {const results=[];for (const statement of statements) results.push(await statement.run());sqlite.exec('COMMIT');return results;} catch(error) {sqlite.exec('ROLLBACK');throw error;}}};
   const env = {...settings,DB};
   const headers = {Authorization:`Bearer ${bearer}`,'content-type':'application/json'};
   const body = {id:'8b9ea300-5f46-4c7b-9d02-819cc2e76d81',tenant_id:'xero-tenant-1',field:'notes',title:'Chasing',message:'Called'};
   const save=()=>worker.fetch(new Request('https://gmt-services.co.uk/api/xero/receivables/cell-records/invoice-1',{method:'POST',headers,body:JSON.stringify(body)}),env);
   const first=await save(); assert.equal(first.status,201); const savedRecord=(await first.json()).record; assert.equal(savedRecord.message,'Called'); assert.equal(savedRecord.title,'Chasing');
   const retry=await save(); assert.equal(retry.status,200);
+  assert.equal(sqlite.prepare("SELECT count(*) AS n FROM portal_activity WHERE event_type='receivables_entry_added'").get().n,1);
+  const event=sqlite.prepare("SELECT actor_upn,target_reference,reference_type FROM portal_activity LIMIT 1").get();
+  assert.equal(event.actor_upn,'accounts@gmt-services.co.uk'); assert.equal(event.target_reference,'invoice-1'); assert.equal(event.reference_type,'invoice_id');
   const list=await worker.fetch(new Request('https://gmt-services.co.uk/api/xero/receivables/cell-records?tenantId=xero-tenant-1',{headers}),env);
   const data=await list.json(); assert.equal(data.records.length,1); assert.equal(data.records[0].invoice_id,'invoice-1');
   const edit=await worker.fetch(new Request('https://gmt-services.co.uk/api/xero/receivables/cell-records/'+savedRecord.id+'?tenantId=xero-tenant-1',{method:'PUT',headers,body:JSON.stringify({tenant_id:'xero-tenant-1',title:'Chased twice',message:'Promised to pay Friday',updated_at:''})}),env);
@@ -375,6 +380,6 @@ test('Accounts entries persist per tenant and retries do not duplicate', async (
     const hidden=await worker.fetch(new Request('https://gmt-services.co.uk/api/xero/receivables/cell-records/'+imageBody.id+'/image?tenantId=xero-tenant-1',{headers}),graphEnv); assert.equal(hidden.status,404);
     const again=await worker.fetch(new Request('https://gmt-services.co.uk/api/xero/receivables/cell-records/invoice-1',{method:'POST',headers,body:JSON.stringify(imageBody)}),graphEnv); assert.equal(again.status,409);
     const goodFetch=globalThis.fetch; globalThis.fetch=async (url,init={})=>String(url).includes('graph.microsoft.com') && init.method==='PUT' ? new Response('',{status:503}) : goodFetch(url,init);
-    const failed=await worker.fetch(new Request('https://gmt-services.co.uk/api/xero/receivables/cell-records/invoice-1',{method:'POST',headers,body:JSON.stringify({...imageBody,id:'8b9ea300-5f46-4c7b-9d02-819cc2e76d84'})}),graphEnv); assert.equal(failed.status,503); assert.equal(sqlite.prepare('SELECT COUNT(*) AS count FROM receivables_cell_records').get().count,2);
+    const failed=await worker.fetch(new Request('https://gmt-services.co.uk/api/xero/receivables/cell-records/invoice-1',{method:'POST',headers,body:JSON.stringify({...imageBody,id:'8b9ea300-5f46-4c7b-9d02-819cc2e76d84'})}),graphEnv); assert.equal(failed.status,503); assert.equal(sqlite.prepare('SELECT COUNT(*) AS count FROM receivables_cell_records').get().count,2); assert.equal(sqlite.prepare('SELECT COUNT(*) AS count FROM receivables_pending_images').get().count,1);
   } finally {globalThis.fetch=originalFetch;}
 });
