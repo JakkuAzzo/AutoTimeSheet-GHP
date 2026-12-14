@@ -1,4 +1,4 @@
-import { executeProviderOperation, providerFingerprint } from './provider-operations.js';
+import { executeProviderOperation, providerFingerprint, listPendingProviderOperations } from './provider-operations.js';
 import { activityStatement, recordActivity, listActivity } from './activity-log.js';
 import { offsiteAppointmentsEndpoint } from './offsite-appointments.js';
 import { addCellRecord, listCellRecords, removeCellRecord, updateCellRecord, validateCellRecord } from './receivables-cell-records.js';
@@ -291,6 +291,11 @@ async function authenticate(request, env) {
   } catch (_) {
     // Missing migration or temporary D1 failure grants no additional roles.
     identity.assignedRoles = [];
+  }
+  identity.canViewAllActivity = identity.isAdmin;
+  if (!identity.canViewAllActivity) {
+    try { identity.canViewAllActivity = Boolean(await env.DB.prepare('SELECT owner_oid FROM portal_activity_viewers WHERE owner_oid=? AND owner_upn=?').bind(identity.oid.toLowerCase(),identity.upn).first()); }
+    catch (_) { identity.canViewAllActivity = false; }
   }
   return identity;
 }
@@ -4141,7 +4146,8 @@ async function adminUsersEndpoint(request, env, identity, origin) {
       for (const upn of csvSet(env[variable])) configured.push({ owner_upn: upn, display_name: names.get(upn) || upn, role, updated_at: 'Worker configuration', managed: false });
     }
     if (csvSet(env.ADMIN_GROUP_IDS).size) configured.push({ owner_upn: 'Configured Entra group', display_name: 'GMT portal administrator group', role: 'admin', updated_at: 'Entra group configuration', managed: false });
-    return json({ users: result.results || [], configured, allowedRoles: ['hr', 'xero', 'operations', 'job-card'] }, 200, origin || '');
+    const activityViewers = await env.DB.prepare(`SELECT owner_oid,owner_upn,display_name,'activity-log' AS role,created_at,updated_at FROM portal_activity_viewers`).all();
+    return json({ users: [...(result.results || []),...(activityViewers.results || [])], configured, allowedRoles: ['hr', 'xero', 'operations', 'job-card','activity-log'] }, 200, origin || '');
   }
   const body = await readJson(request);
   const upn = text(body.upn, '', 254).toLowerCase();
@@ -4152,10 +4158,18 @@ async function adminUsersEndpoint(request, env, identity, origin) {
   if (!/^[^\s@]+@gmt-services\.co\.uk$/.test(upn) || !/^[0-9a-f-]{16,80}$/.test(oid)) {
     throw Object.assign(new Error('Enter the exact GMT sign-in address and Microsoft Entra object ID'), { status: 400 });
   }
-  if (!['hr', 'xero', 'operations', 'job-card'].includes(role)) throw Object.assign(new Error('This role cannot be assigned here'), { status: 400 });
+  if (!['hr', 'xero', 'operations', 'job-card','activity-log'].includes(role)) throw Object.assign(new Error('This role cannot be assigned here'), { status: 400 });
   if (!['grant', 'revoke'].includes(action)) throw Object.assign(new Error('Choose grant or revoke'), { status: 400 });
   const timestamp = now();
   const auditId = randomBase64Url(18);
+  if (role === 'activity-log') {
+    const mutation=action === 'grant'
+      ? env.DB.prepare(`INSERT INTO portal_activity_viewers (owner_oid,owner_upn,display_name,created_by_oid,created_by_upn,created_at,updated_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT(owner_oid,owner_upn) DO UPDATE SET display_name=excluded.display_name,updated_at=excluded.updated_at`).bind(oid,upn,name,identity.oid,identity.upn,timestamp,timestamp)
+      : env.DB.prepare('DELETE FROM portal_activity_viewers WHERE owner_oid=? AND owner_upn=?').bind(oid,upn);
+    await env.DB.batch([mutation,env.DB.prepare('INSERT INTO portal_activity_access_audit (audit_id,actor_oid,actor_upn,target_oid,target_upn,action,created_at) VALUES (?,?,?,?,?,?,?)').bind(auditId,identity.oid,identity.upn,oid,upn,action,timestamp)]);
+    const current=await env.DB.prepare(`SELECT owner_oid,owner_upn,display_name,'activity-log' AS role,created_at,updated_at FROM portal_activity_viewers WHERE owner_oid=? AND owner_upn=?`).bind(oid,upn).all();
+    return json({ok:true,user:current.results || []},200,origin || '');
+  }
   const statement = action === 'grant'
     ? env.DB.prepare(`INSERT INTO portal_access_assignments (owner_oid, owner_upn, display_name, role, created_by_oid, created_by_upn, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(owner_oid, role) DO UPDATE SET owner_upn=excluded.owner_upn,
@@ -5647,13 +5661,19 @@ async function handle(request, env, ctx) {
     await recordActivity(env.DB, identity, 'login', { key: `login:${identity.oid}:${body.sessionId}` });
     return json({ ok: true }, 200, origin || '');
   }
+  if (url.pathname === '/api/activity' && request.method === 'GET') {
+    return json(await listActivity(env.DB,identity,url.searchParams.get('before') || '',url.searchParams.get('scope') || 'mine'),200,origin || '');
+  }
+  if (url.pathname === '/api/activity/operations' && request.method === 'GET') {
+    return json({operations:await listPendingProviderOperations(env.DB,identity,url.searchParams.get('scope') || 'mine')},200,origin || '');
+  }
   if (url.pathname === '/api/admin/activity' && request.method === 'GET') {
     return json(await listActivity(env.DB, identity, url.searchParams.get('before') || ''), 200, origin || '');
   }
 
   if (url.pathname === '/api/access' && request.method === 'GET') {
     return json({ cacheOwner: identity.oid, isAdmin: identity.isAdmin, isHrAdmin: identity.isHrAdmin, isXeroAdmin: identity.isXeroAdmin,
-      isOperationsAdmin: identity.isOperationsAdmin, isJobCardAdmin: identity.isJobCardAdmin,
+      isOperationsAdmin: identity.isOperationsAdmin, isJobCardAdmin: identity.isJobCardAdmin, canViewAllActivity: identity.canViewAllActivity,
       canManageSubmissions: identity.isSubmissionAdmin === true,
       canReviewOffsite: identity.canReviewOffsite === true,
       canManagePayMonthStarts: identity.canManagePayMonthStarts,

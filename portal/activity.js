@@ -1,39 +1,57 @@
 (function () {
   'use strict';
-  var list = document.querySelector('[data-activity-list]');
-  var status = document.querySelector('[data-activity-status]');
-  var more = document.querySelector('[data-activity-more]');
-  var cursor = null;
+  var list=document.querySelector('[data-activity-list]'), status=document.querySelector('[data-activity-status]');
+  var more=document.querySelector('[data-activity-more]'), scope=document.querySelector('[data-activity-scope]');
+  var scopeControl=document.querySelector('[data-activity-scope-control]');
+  var operationList=document.querySelector('[data-activity-operations]'), operationStatus=document.querySelector('[data-activity-operation-status]');
+  var cursor=null, generation=0;
+  function target(row) {
+    if (!row.target_reference) return 'an invoice';
+    return (row.reference_type==='invoice_id' ? 'invoice ID ' : 'invoice ') + row.target_reference;
+  }
   function describe(row) {
-    var who = row.actor_name || row.actor_upn || 'A user';
-    switch (row.event_type) {
-      case 'login': return who + ' started a portal session';
-      case 'timesheet_submitted': return who + ' has submitted a timesheet to the portal';
-      case 'timesheet_updated': return who + ' has updated a timesheet in the portal';
-      case 'receivables_entry_added': return who + ' has added an entry to ' + (row.target_reference || 'an invoice') + ' via the reconciliation portal';
-      case 'xero_invoice_changed': return who + ' has changed a Xero invoice through the portal';
-      case 'xero_snapshot_refreshed': return who + ' has refreshed the shared Xero receivables records';
-      default: return who + ' performed a portal action';
-    }
+    var who=row.actor_name || row.actor_upn || 'A user';
+    var actions={login:'started a portal session',timesheet_submitted:'submitted a timesheet to the portal',timesheet_updated:'updated a timesheet in the portal',
+      xero_snapshot_refreshed:'refreshed the shared Xero receivables records',xero_invoice_changed:'changed a Xero invoice through the portal',
+      xero_invoice_authorised:'authorised a Xero invoice for sending',xero_invoice_create:'created a Xero invoice',xero_invoice_update:'updated a Xero invoice',xero_invoice_send:'sent a Xero invoice',xero_invoice_delete:'removed a Xero invoice'};
+    if (row.event_type==='receivables_entry_added') return who+' added an entry to '+target(row)+' via the reconciliation portal';
+    if (row.event_type==='receivables_entry_updated') return who+' edited an entry for '+target(row)+' via the reconciliation portal';
+    if (row.event_type==='receivables_entry_removed') return who+' removed an entry for '+target(row)+' via the reconciliation portal';
+    if (row.event_type==='receivables_followup_updated') return who+' updated follow-up details for '+target(row)+' via the reconciliation portal';
+    if (row.event_type && row.event_type.indexOf('xero_invoice_')===0 && row.outcome && row.outcome!=='confirmed') return who+"'s Xero invoice operation needs review ("+row.outcome.replace(/_/g,' ')+')';
+    return who+' '+(actions[row.event_type] || 'performed a portal action');
+  }
+  function formatDate(value) {
+    var date=new Date(value);
+    return Number.isNaN(date.getTime()) ? 'Date unavailable' : new Intl.DateTimeFormat('en-GB',{dateStyle:'medium',timeStyle:'short',timeZone:'Europe/London'}).format(date);
   }
   async function load(append) {
-    status.textContent = 'Loading activity…'; more.disabled = true;
+    var current=++generation, selected=scope.value;
+    status.textContent='Loading activity…';more.disabled=true;
+    if (!append) {list.replaceChildren();operationList.replaceChildren();cursor=null;more.hidden=true;}
+    var params='?scope='+encodeURIComponent(selected)+(append && cursor ? '&before='+encodeURIComponent(cursor) : '');
     try {
-      var data = await window.GMTPortalApi.request('/api/admin/activity' + (append && cursor ? '?before=' + encodeURIComponent(cursor) : ''));
+      var data=await window.GMTPortalApi.request('/api/activity'+params);
+      if (current!==generation) return;
       if (!data || !Array.isArray(data.entries)) throw new Error('Activity is unavailable');
-      if (!append) list.replaceChildren();
-      data.entries.forEach(function (row) {
-        var item = document.createElement('li');
-        var date = new Date(row.occurred_at);
-        item.textContent = describe(row) + ' · ' + (Number.isNaN(date.getTime()) ? 'Date unavailable' : new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/London' }).format(date));
-        list.appendChild(item);
-      });
-      cursor = data.next || null; more.hidden = !cursor;
-      status.textContent = list.children.length ? 'Times shown in UK local time.' : 'No activity has been recorded yet.';
-    } catch (error) { status.textContent = error.message || 'Activity could not be loaded.'; }
-    finally { more.disabled = false; }
+      data.entries.forEach(function(row){var item=document.createElement('li');item.textContent=describe(row)+' · '+formatDate(row.occurred_at);list.appendChild(item);});
+      cursor=data.next || null;more.hidden=!cursor;
+      status.textContent=list.children.length ? 'Times shown in UK local time.' : 'No activity has been recorded yet.';
+    } catch(error) {if(current===generation) status.textContent=error.message || 'Activity could not be loaded.';}
+    finally {if(current===generation) more.disabled=false;}
+    if (append || current!==generation) return;
+    operationStatus.textContent='Checking operations…';
+    try {
+      var open=await window.GMTPortalApi.request('/api/activity/operations?scope='+encodeURIComponent(selected));
+      if(current!==generation)return;
+      if(!open || !Array.isArray(open.operations))throw new Error('Operation status is unavailable');
+      open.operations.forEach(function(operation){var item=document.createElement('li');item.textContent=(operation.actor_name || operation.actor_upn || 'A user')+' · Xero '+operation.action+' · '+(operation.target_id==='new-invoice' ? 'new invoice' : 'invoice ID '+operation.target_id)+' · '+(operation.state==='pending' ? 'in progress or awaiting review' : 'needs review')+' · '+formatDate(operation.updated_at);operationList.appendChild(item);});
+      operationStatus.textContent=open.operations.length ? 'Check these in Xero before attempting the action again.' : 'No operations are awaiting review.';
+    } catch(error) {if(current===generation)operationStatus.textContent=error.message || 'Operation status could not be loaded.';}
   }
-  document.querySelector('[data-activity-refresh]').addEventListener('click', function () { load(false); });
-  more.addEventListener('click', function () { load(true); });
+  document.querySelector('[data-activity-refresh]').addEventListener('click',function(){load(false);});
+  more.addEventListener('click',function(){load(true);});
+  scope.addEventListener('change',function(){load(false);});
+  if (window.GMTPortalApi && typeof window.GMTPortalApi.access==='function') window.GMTPortalApi.access().then(function(access){if(access && access.canViewAllActivity)scopeControl.hidden=false;}).catch(function(){});
   load(false);
 }());
