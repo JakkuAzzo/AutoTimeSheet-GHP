@@ -67,6 +67,7 @@
     if (!response.ok) {
       var error = new Error(body && body.error ? body.error : "Protected portal request failed (" + response.status + ")");
       error.status = response.status;
+      if (body && typeof body.operation_state === 'string') error.operationState = body.operation_state;
       if (body && Number.isInteger(body.retry_after_seconds)) error.retryAfterSeconds = body.retry_after_seconds;
       throw error;
     }
@@ -539,20 +540,44 @@
     return request("/api/xero/invoices/" + encodeURIComponent(invoiceId) + (params.toString() ? "?" + params.toString() : ""), { method: "GET" });
   }
 
+  function canonicalOperation(value) {
+    if (Array.isArray(value)) return value.map(canonicalOperation);
+    if (value && typeof value === "object") return Object.keys(value).sort().reduce(function (out,key) { out[key]=canonicalOperation(value[key]); return out; },{});
+    return value;
+  }
+  async function xeroMutation(path, method, action, target, body) {
+    if (!window.crypto || !window.crypto.subtle || !window.crypto.randomUUID) throw new Error("This browser cannot safely track the Xero operation.");
+    var payload = Object.assign({},body || {});
+    var hash = await window.crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(canonicalOperation(payload))));
+    var fingerprint = Array.from(new Uint8Array(hash),function (n) { return n.toString(16).padStart(2,"0"); }).join("");
+    var storageKey = "gmt.xero.operation." + action + ":" + String(payload.tenantId || payload.tenant_id || "") + ":" + target;
+    var saved;
+    try {
+      saved=JSON.parse(sessionStorage.getItem(storageKey) || "null");
+      if (!saved || saved.fingerprint !== fingerprint) {saved={id:window.crypto.randomUUID(),fingerprint:fingerprint};sessionStorage.setItem(storageKey,JSON.stringify(saved));}
+    } catch (_) {throw new Error("This browser cannot retain the Xero operation safely. Enable session storage and try again.");}
+    try {
+      var result=await request(path,{method:method,body:Object.assign({},payload,{operationId:saved.id})});
+      if (JSON.parse(sessionStorage.getItem(storageKey) || "null")?.id === saved.id) sessionStorage.removeItem(storageKey);
+      return result;
+    } catch (error) {
+      if (error && error.operationState === "confirmed") {
+        try {if (JSON.parse(sessionStorage.getItem(storageKey) || "null")?.id === saved.id) sessionStorage.removeItem(storageKey);} catch (_) {}
+      }
+      throw error;
+    }
+  }
   function xeroCreateInvoice(body) {
-    return request("/api/xero/invoices", { method: "POST", body: body || {} });
+    return xeroMutation("/api/xero/invoices","POST","create","new-invoice",body || {});
   }
-
   function xeroUpdateInvoice(invoiceId, body) {
-    return request("/api/xero/invoices/" + encodeURIComponent(invoiceId), { method: "PATCH", body: body || {} });
+    return xeroMutation("/api/xero/invoices/" + encodeURIComponent(invoiceId),"PATCH","update",invoiceId,body || {});
   }
-
   function xeroSendInvoice(invoiceId, tenantId) {
-    return request("/api/xero/invoices/" + encodeURIComponent(invoiceId) + "/send", { method: "POST", body: { tenantId: tenantId || "" } });
+    return xeroMutation("/api/xero/invoices/" + encodeURIComponent(invoiceId) + "/send","POST","send",invoiceId,{tenantId:tenantId || ""});
   }
-
   function xeroDeleteInvoice(invoiceId, tenantId) {
-    return request("/api/xero/invoices/" + encodeURIComponent(invoiceId) + "/delete", { method: "POST", body: { tenantId: tenantId || "" } });
+    return xeroMutation("/api/xero/invoices/" + encodeURIComponent(invoiceId) + "/delete","POST","delete",invoiceId,{tenantId:tenantId || ""});
   }
 
   function xeroLinkInvoice(invoiceId, recordIds, tenantId) {

@@ -56,3 +56,13 @@ export async function executeProviderOperation(db, op, perform) {
     throw Object.assign(new Error('The Xero operation outcome needs review before another attempt.'),{status:409});
   }
 }
+export async function listPendingProviderOperations(db, identity, scope='mine') {
+  if (!identity?.oid || !identity?.upn) throw Object.assign(new Error('Authentication required'),{status:401});
+  if (!['mine','all'].includes(scope)) throw Object.assign(new Error('Invalid activity scope'),{status:400});
+  if (scope==='all' && !identity.isAdmin && !identity.canViewAllActivity) throw Object.assign(new Error('Activity is restricted to approved users'),{status:403});
+  const result=await db.prepare(`SELECT operation_id,tenant_id,target_id,action,actor_name,actor_upn,state,phase,created_at,updated_at
+    FROM xero_activity_operations WHERE state IN ('pending','unresolved','partially_confirmed')
+    AND (?='all' OR (actor_oid=? AND actor_upn=?)) ORDER BY created_at DESC LIMIT 100`)
+    .bind(scope,identity.oid,identity.upn).all();
+  return result.results || [];
+}

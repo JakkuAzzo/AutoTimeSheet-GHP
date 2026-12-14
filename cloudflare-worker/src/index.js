@@ -1,4 +1,5 @@
-import { activityStatement, recordActivity, listActivity, tryRecordActivity } from './activity-log.js';
+import { executeProviderOperation, providerFingerprint } from './provider-operations.js';
+import { activityStatement, recordActivity, listActivity } from './activity-log.js';
 import { offsiteAppointmentsEndpoint } from './offsite-appointments.js';
 import { addCellRecord, listCellRecords, removeCellRecord, updateCellRecord, validateCellRecord } from './receivables-cell-records.js';
 import { fiveYearCutoff, refreshFromXero, signPage, verifyPages, publishPointer, validateSnapshotRows, checkBaselineFromXero } from './receivables-shared-cache.js';
@@ -5216,7 +5217,6 @@ async function writeXeroInvoiceAudit(env, connection, invoiceId, action, beforeS
   const auditId = randomBase64Url(18);
   await env.DB.prepare(`INSERT INTO xero_invoice_audit (audit_id, tenant_id, invoice_id, action, before_status, after_status, actor_upn, occurred_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).bind(auditId, connection.tenant_id, invoiceId, action, beforeStatus || '', afterStatus || '', identity.upn, now()).run();
-  await tryRecordActivity(env.DB, identity, 'xero_invoice_changed', { key:`xero-invoice:${auditId}`, target:invoiceId });
 }
 
 async function storeXeroInvoiceLinks(env, connection, invoiceId, records, identity) {
@@ -5226,18 +5226,26 @@ async function storeXeroInvoiceLinks(env, connection, invoiceId, records, identi
   }
 }
 
+async function xeroOperation(body, identity, tenant, action, target) {
+  const {operationId,...requestBody}=body;
+  return {id:operationId,identity,tenant,action,target,fingerprint:await providerFingerprint({action,tenant,target,request:requestBody})};
+}
+
 async function createXeroInvoice(request, env, identity, origin) {
   requireXeroAdmin(identity);
   const body = await readJson(request);
   const records = await validateXeroRecordLinks(env, body.recordIds || body.record_ids || []);
   const invoiceInput = xeroInvoicePayload(body.invoice || body);
   const connection = await selectXeroConnection(env, body.tenantId || body.tenant_id || '');
+  const operation=await xeroOperation(body,identity,connection.tenant_id,'create','new-invoice');
+  return executeProviderOperation(env.DB,operation,async()=>{
   const result = await xeroAccountingRequest(env, connection, '/Invoices', { method: 'POST', body: { Invoices: [invoiceInput] } });
   const invoice = result?.Invoices?.[0];
   if (!invoice?.InvoiceID) throw Object.assign(new Error('Xero did not return the created invoice'), { status: 502 });
   await storeXeroInvoiceLinks(env, connection, invoice.InvoiceID, records, identity);
   await writeXeroInvoiceAudit(env, connection, invoice.InvoiceID, 'created', '', invoice.Status || 'DRAFT', identity);
   return json({ ok: true, invoice: xeroInvoiceProjection(invoice) }, 201, origin || '');
+  });
 }
 
 async function updateXeroInvoice(request, env, identity, origin, invoiceId) {
@@ -5249,13 +5257,16 @@ async function updateXeroInvoice(request, env, identity, origin, invoiceId) {
   if (!policy.canEdit) return json({ error: 'Only unpaid draft invoices can be edited here. Change authorised invoices in Xero.' }, 409, origin || '');
   const invoiceInput = xeroInvoicePayload(body.invoice || body, invoiceId);
   const records = await validateXeroRecordLinks(env, body.recordIds || body.record_ids || []);
+  const operation=await xeroOperation(body,identity,current.connection.tenant_id,'update',invoiceId);
+  return executeProviderOperation(env.DB,operation,async()=>{
   const result = await xeroAccountingRequest(env, current.connection, '/Invoices', { method: 'POST', body: { Invoices: [invoiceInput] } });
   const invoice = result?.Invoices?.[0];
-  if (!invoice?.InvoiceID) throw Object.assign(new Error('Xero did not return the updated invoice'), { status: 502 });
+  if (invoice?.InvoiceID !== invoiceId) throw Object.assign(new Error('Xero did not return the updated invoice'), { status: 502 });
   await env.DB.prepare('DELETE FROM xero_invoice_links WHERE tenant_id = ? AND invoice_id = ?').bind(current.connection.tenant_id, invoiceId).run();
   await storeXeroInvoiceLinks(env, current.connection, invoiceId, records, identity);
   await writeXeroInvoiceAudit(env, current.connection, invoiceId, 'edited', current.invoice.Status || '', invoice.Status || '', identity);
   return json({ ok: true, invoice: xeroInvoiceProjection(invoice) }, 200, origin || '');
+  });
 }
 
 async function sendXeroInvoice(request, env, identity, origin, invoiceId) {
@@ -5263,11 +5274,14 @@ async function sendXeroInvoice(request, env, identity, origin, invoiceId) {
   const body = await readJson(request);
   const current = await getXeroInvoice(env, body.tenantId || body.tenant_id || '', invoiceId);
   if (!xeroInvoiceMutationPolicy(current.invoice).canSend) return json({ error: 'Only unpaid draft or authorised invoices that have not already been sent can be emailed from here' }, 409, origin || '');
+  const operation=await xeroOperation(body,identity,current.connection.tenant_id,'send',invoiceId);
+  return executeProviderOperation(env.DB,operation,async({authorised})=>{
   let beforeStatus = current.invoice.Status || '';
   if (beforeStatus !== 'AUTHORISED') {
     const approved = await xeroAccountingRequest(env, current.connection, '/Invoices', { method: 'POST', body: { Invoices: [{ InvoiceID: invoiceId, Status: 'AUTHORISED' }] } });
     const approvedInvoice = approved?.Invoices?.[0];
-    if (!approvedInvoice || approvedInvoice.Status !== 'AUTHORISED') throw Object.assign(new Error('Xero did not authorise this invoice; check its validation errors in Xero'), { status: 422 });
+    if (!approvedInvoice || approvedInvoice.InvoiceID !== invoiceId || approvedInvoice.Status !== 'AUTHORISED') throw Object.assign(new Error('Xero did not authorise this invoice; check its validation errors in Xero'), { status: 422 });
+    await authorised();
     await writeXeroInvoiceAudit(env, current.connection, invoiceId, 'approved-for-send', beforeStatus, approvedInvoice.Status, identity);
     beforeStatus = approvedInvoice.Status;
   }
@@ -5276,6 +5290,7 @@ async function sendXeroInvoice(request, env, identity, origin, invoiceId) {
   const refreshed = await getXeroInvoice(env, sendConnection.tenant_id, invoiceId);
   await writeXeroInvoiceAudit(env, sendConnection, invoiceId, 'sent', beforeStatus, refreshed.invoice.Status || '', identity);
   return json({ ok: true, result, invoice: xeroInvoiceProjection(refreshed.invoice) }, 200, origin || '');
+  });
 }
 
 async function deleteXeroInvoice(request, env, identity, origin, invoiceId) {
@@ -5285,10 +5300,14 @@ async function deleteXeroInvoice(request, env, identity, origin, invoiceId) {
   const policy = xeroInvoiceMutationPolicy(current.invoice);
   if (!policy.canDelete) return json({ error: 'Paid, part-paid, voided, or deleted invoices cannot be removed here. Correct those in Xero.' }, 409, origin || '');
   const status = policy.deleteAction === 'void' ? 'VOIDED' : 'DELETED';
+  const operation=await xeroOperation(body,identity,current.connection.tenant_id,'delete',invoiceId);
+  return executeProviderOperation(env.DB,operation,async()=>{
   const result = await xeroAccountingRequest(env, current.connection, `/Invoices/${encodeURIComponent(invoiceId)}`, { method: 'POST', body: { InvoiceID: invoiceId, Status: status } });
-  const invoice = result?.Invoices?.[0] || { ...current.invoice, Status: status };
+  const invoice = result?.Invoices?.[0];
+  if (invoice?.InvoiceID !== invoiceId || invoice?.Status !== status) throw new Error('Xero did not confirm the requested invoice status');
   await writeXeroInvoiceAudit(env, current.connection, invoiceId, status === 'VOIDED' ? 'voided' : 'deleted', current.invoice.Status || '', status, identity);
   return json({ ok: true, invoice: xeroInvoiceProjection(invoice) }, 200, origin || '');
+  });
 }
 
 async function linkXeroInvoice(request, env, identity, origin, invoiceId) {
@@ -5949,7 +5968,7 @@ export default {
       const status = Number(error && error.status) || 500;
       const message = error?.publicMessage || (status >= 500 ? 'GMT portal service is temporarily unavailable' : (error.message || 'Request failed'));
       const origin = allowedOrigin(request, env);
-      return json({ error: message, ...(status === 429 && error?.retryAfter ? {retry_after_seconds:error.retryAfter} : {}) }, status, origin || '', status === 429 && error?.retryAfter ? {'retry-after':String(error.retryAfter)} : {});
+      return json({ error: message, ...(error?.operationState ? {operation_state:error.operationState} : {}), ...(status === 429 && error?.retryAfter ? {retry_after_seconds:error.retryAfter} : {}) }, status, origin || '', status === 429 && error?.retryAfter ? {'retry-after':String(error.retryAfter)} : {});
     }
   },
 
@@ -5961,6 +5980,8 @@ export default {
 };
 
 export {
+  createXeroInvoice,
+  sendXeroInvoice,
   saveRecord,
   syncXeroJobCard,
   jobCardArchiveInvoiceLinkEndpoint,
