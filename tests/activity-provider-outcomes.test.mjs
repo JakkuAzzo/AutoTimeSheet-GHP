@@ -52,3 +52,15 @@ const pending=await listPendingProviderOperations(db,actor,'mine');assert.ok(pen
 assert.equal((await listPendingProviderOperations(db,{oid:'other',upn:'other@gmt.test'},'mine')).length,0);
 assert.equal((await listPendingProviderOperations(db,{...actor,isAdmin:true},'all')).some(x=>x.operation_id===op2.id),false);
 console.log('provider unresolved visibility tests passed');
+const { getPendingProviderOperation }=await import('../cloudflare-worker/src/provider-operations.js');
+assert.equal((await getPendingProviderOperation(db,op4.id,actor)).state,'partially_confirmed');
+await assert.rejects(()=>getPendingProviderOperation(db,op4.id,{oid:'other',upn:'other@gmt.test'}),e=>e.status===404);
+assert.equal((await getPendingProviderOperation(db,op4.id,{...actor,isAdmin:true})).phase,'authorised');
+console.log('provider operation evidence access tests passed');
+const op5={...op,id:'66666666-6666-4666-8666-666666666666',target:'invoice-5'};
+await assert.rejects(()=>executeProviderOperation(db,op5,async()=>{throw Object.assign(new Error('invalid invoice'),{code:'XERO_CONFIRMED_VALIDATION'});}),/rejected/i);
+assert.equal(sql.prepare('SELECT state FROM xero_activity_operations WHERE operation_id=?').get(op5.id).state,'rejected');
+const op6={...op,id:'77777777-7777-4777-8777-777777777777',target:'invoice-6'};
+await assert.rejects(()=>executeProviderOperation(db,op6,async({authorised})=>{await authorised();throw Object.assign(new Error('email rejected'),{code:'XERO_CONFIRMED_VALIDATION'});}),/review/i);
+assert.equal(sql.prepare('SELECT state FROM xero_activity_operations WHERE operation_id=?').get(op6.id).state,'partially_confirmed');
+console.log('provider confirmed rejection tests passed');

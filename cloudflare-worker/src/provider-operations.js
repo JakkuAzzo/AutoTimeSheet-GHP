@@ -51,8 +51,11 @@ export async function executeProviderOperation(db, op, perform) {
     await finishProviderOperation(db,op,'confirmed');
     return result;
   } catch (error) {
-    try { await finishProviderOperation(db,op,phase==='authorised'?'partially_confirmed':'unresolved'); }
+    const state=phase==='authorised' ? 'partially_confirmed' : error?.code==='XERO_CONFIRMED_VALIDATION' ? 'rejected' : 'unresolved';
+    let persisted=false;
+    try { await finishProviderOperation(db,op,state); persisted=true; }
     catch (_) { /* The durable pending operation blocks replay even if logging is unavailable. */ }
+    if (state==='rejected' && persisted) throw Object.assign(new Error('Xero rejected the invoice request. Check its details before trying again.'),{status:422,operationState:'rejected'});
     throw Object.assign(new Error('The Xero operation outcome needs review before another attempt.'),{status:409});
   }
 }
@@ -65,4 +68,14 @@ export async function listPendingProviderOperations(db, identity, scope='mine') 
     AND (?='all' OR (actor_oid=? AND actor_upn=?)) ORDER BY created_at DESC LIMIT 100`)
     .bind(scope,identity.oid,identity.upn).all();
   return result.results || [];
+}
+export async function getPendingProviderOperation(db, id, identity) {
+  if (!identity?.oid || !identity?.upn) throw Object.assign(new Error('Authentication required'),{status:401});
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id || '')) throw Object.assign(new Error('Invalid operation ID'),{status:400});
+  const all=Boolean(identity.isAdmin || identity.canViewAllActivity);
+  const row=await db.prepare(`SELECT operation_id,tenant_id,target_id,action,actor_name,actor_upn,state,phase,created_at,updated_at
+    FROM xero_activity_operations WHERE operation_id=? AND state IN ('pending','unresolved','partially_confirmed')
+    AND (?=1 OR (actor_oid=? AND actor_upn=?))`).bind(id,all ? 1 : 0,identity.oid,identity.upn).first();
+  if (!row) throw Object.assign(new Error('Operation not found'),{status:404});
+  return row;
 }

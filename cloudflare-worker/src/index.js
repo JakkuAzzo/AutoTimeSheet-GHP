@@ -1,4 +1,4 @@
-import { executeProviderOperation, providerFingerprint, listPendingProviderOperations } from './provider-operations.js';
+import { executeProviderOperation, providerFingerprint, listPendingProviderOperations, getPendingProviderOperation } from './provider-operations.js';
 import { activityStatement, recordActivity, listActivity } from './activity-log.js';
 import { offsiteAppointmentsEndpoint } from './offsite-appointments.js';
 import { addCellRecord, listCellRecords, removeCellRecord, updateCellRecord, validateCellRecord } from './receivables-cell-records.js';
@@ -4899,8 +4899,9 @@ async function xeroAccountingRequest(env, connection, path, options = {}) {
   try { body = raw ? JSON.parse(raw) : null; } catch (_) {}
   const invoice = body?.Invoices?.[0];
   const validation = Array.isArray(invoice?.ValidationErrors) ? invoice.ValidationErrors.map((item) => text(item?.Message, '', 250)).filter(Boolean).join('; ') : '';
-  if (!response.ok || validation || body?.Status === 'ERROR') {
-    throw Object.assign(new Error(xeroErrorMessage(body, validation || `Xero request failed (${response.status})`)), { status: response.status === 401 ? 502 : 422 });
+  if (!response.ok || validation || invoice?.StatusAttributeString === 'ERROR' || body?.Status === 'ERROR') {
+    const confirmedValidation = (response.status === 400 && body?.Type === 'ValidationException') || (response.ok && invoice?.StatusAttributeString === 'ERROR');
+    throw Object.assign(new Error(xeroErrorMessage(body, validation || `Xero request failed (${response.status})`)), { status: response.status === 401 ? 502 : 422, ...(confirmedValidation ? {code:'XERO_CONFIRMED_VALIDATION'} : {}) });
   }
   return body;
 }
@@ -5238,6 +5239,14 @@ async function storeXeroInvoiceLinks(env, connection, invoiceId, records, identi
     await env.DB.prepare(`INSERT OR IGNORE INTO xero_invoice_links (tenant_id, invoice_id, record_id, record_kind, linked_by_upn, linked_at)
       VALUES (?, ?, ?, ?, ?, ?)`).bind(connection.tenant_id, invoiceId, record.record_id, record.kind, identity.upn, now()).run();
   }
+}
+
+async function providerOperationEvidence(env, identity, operationId) {
+  requireXeroAdmin(identity);
+  const operation=await getPendingProviderOperation(env.DB,operationId,identity);
+  if (operation.target_id==='new-invoice') return {operation,invoice_id:'',status:'',sent_to_contact:null,explanation:'A new invoice cannot be identified safely from this operation alone. Review Xero and the original request.'};
+  const current=await getXeroInvoice(env,operation.tenant_id,operation.target_id);
+  return {operation,invoice_id:operation.target_id,status:text(current.invoice.Status,'',40),sent_to_contact:typeof current.invoice.SentToContact==='boolean' ? current.invoice.SentToContact : null,explanation:'Current Xero status is evidence for review; it does not by itself prove which action caused it.'};
 }
 
 async function xeroOperation(body, identity, tenant, action, target) {
@@ -5667,6 +5676,10 @@ async function handle(request, env, ctx) {
   if (url.pathname === '/api/activity/operations' && request.method === 'GET') {
     return json({operations:await listPendingProviderOperations(env.DB,identity,url.searchParams.get('scope') || 'mine')},200,origin || '');
   }
+  const operationEvidenceMatch=url.pathname.match(/^\/api\/activity\/operations\/([^/]+)\/evidence$/);
+  if (operationEvidenceMatch && request.method === 'GET') {
+    return json(await providerOperationEvidence(env,identity,decodeURIComponent(operationEvidenceMatch[1])),200,origin || '');
+  }
   if (url.pathname === '/api/admin/activity' && request.method === 'GET') {
     return json(await listActivity(env.DB, identity, url.searchParams.get('before') || ''), 200, origin || '');
   }
@@ -6000,8 +6013,11 @@ export default {
 };
 
 export {
+  providerOperationEvidence,
   createXeroInvoice,
+  updateXeroInvoice,
   sendXeroInvoice,
+  deleteXeroInvoice,
   saveRecord,
   syncXeroJobCard,
   jobCardArchiveInvoiceLinkEndpoint,

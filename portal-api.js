@@ -561,7 +561,7 @@
       if (JSON.parse(sessionStorage.getItem(storageKey) || "null")?.id === saved.id) sessionStorage.removeItem(storageKey);
       return result;
     } catch (error) {
-      if (error && error.operationState === "confirmed") {
+      if (error && (error.operationState === "confirmed" || error.operationState === "rejected")) {
         try {if (JSON.parse(sessionStorage.getItem(storageKey) || "null")?.id === saved.id) sessionStorage.removeItem(storageKey);} catch (_) {}
       }
       throw error;
