@@ -7,7 +7,7 @@
   function describe(row) {
     var who = row.actor_name || row.actor_upn || 'A user';
     switch (row.event_type) {
-      case 'login': return who + ' has logged in';
+      case 'login': return who + ' started a portal session';
       case 'timesheet_submitted': return who + ' has submitted a timesheet to the portal';
       case 'timesheet_updated': return who + ' has updated a timesheet in the portal';
       case 'receivables_entry_added': return who + ' has added an entry to ' + (row.target_reference || 'an invoice') + ' via the reconciliation portal';

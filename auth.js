@@ -388,7 +388,7 @@
     // Only a successful portal login redirect starts this event. A failed log
     // remains pending for a later authenticated page load; it never blocks login.
     var pendingLoginActivity = sessionStorage.getItem("gmt.portal.pendingLoginActivity");
-    if (result && result.account && pendingLoginActivity) sessionStorage.setItem("gmt.portal.confirmedLoginActivity", pendingLoginActivity + ":" + (account.homeAccountId || account.username));
+    if (result && result.account && pendingLoginActivity && !sessionStorage.getItem("gmt.portal.confirmedLoginActivity")) sessionStorage.setItem("gmt.portal.confirmedLoginActivity", pendingLoginActivity + ":" + (account.homeAccountId || account.username));
     if (pendingLoginActivity && sessionStorage.getItem("gmt.portal.confirmedLoginActivity") === pendingLoginActivity + ":" + (account.homeAccountId || account.username) && window.GMT_APP_CONFIG.portalApiEndpoint) {
       try {
         var activityScopes = window.GMT_APP_CONFIG.portalApiScopes || [];

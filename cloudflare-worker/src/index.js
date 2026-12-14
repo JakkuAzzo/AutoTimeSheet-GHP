@@ -5626,7 +5626,7 @@ async function handle(request, env, ctx) {
 
   if (url.pathname === '/api/activity/session' && request.method === 'POST') {
     const body = await readBoundedJson(request, 1000);
-    if (!/^[0-9a-f-]{36}$/i.test(String(body.sessionId || ''))) throw Object.assign(new Error('Invalid session ID'), { status: 400 });
+    if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(key => key !== 'sessionId') || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(body.sessionId || ''))) throw Object.assign(new Error('Invalid session ID'), { status: 400 });
     await recordActivity(env.DB, identity, 'login', { key: `login:${identity.oid}:${body.sessionId}` });
     return json({ ok: true }, 200, origin || '');
   }
