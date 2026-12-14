@@ -121,17 +121,17 @@ const historyDb = {
 const historyEnv = { DB: historyDb, STAFF_DIRECTORY_JSON: '[]' };
 await listRecords(new Request('https://gmt.example/api/history?kind=estimates'), historyEnv, michelle);
 assert.match(lastHistoryQuery.sql, /WHERE \(r\.owner_oid = \?/);
-assert.deepEqual(lastHistoryQuery.bindings, [michelle.oid, michelle.upn, 'estimates', 200], 'HR/Xero API reads stay scoped to Michelle’s own estimate records');
+assert.deepEqual(lastHistoryQuery.bindings, [michelle.oid, michelle.upn, 'estimates', 201, 0], 'HR/Xero API reads stay scoped to Michelle’s own estimate records');
 await listRecords(new Request('https://gmt.example/api/history?kind=estimates'), historyEnv, faith);
 assert.match(lastHistoryQuery.sql, /r\.kind = \?/);
-assert.deepEqual(lastHistoryQuery.bindings, ['estimates', 200], 'full administrators can list shared estimate-history records');
+assert.deepEqual(lastHistoryQuery.bindings, ['estimates', 201, 0], 'full administrators can list shared estimate-history records');
 await listRecords(new Request('https://gmt.example/api/history?kind=estimates'), historyEnv, operationsAdmin);
 assert.match(lastHistoryQuery.sql, /r\.kind = \?/);
-assert.deepEqual(lastHistoryQuery.bindings, ['estimates', 200], 'Operations can list shared estimate-history records');
+assert.deepEqual(lastHistoryQuery.bindings, ['estimates', 201, 0], 'Operations can list shared estimate-history records');
 
 const adminUsersEndpoint = workerSource.match(/async function adminUsersEndpoint\([\s\S]*?\n\}/)?.[0] || '';
 assert.match(adminUsersEndpoint, /if \(!identity\?\.isAdmin\)[\s\S]*status: 403/);
-assert.match(adminUsersEndpoint, /allowedRoles: \['hr', 'xero', 'operations', 'job-card'\]/, 'the admin API cannot assign full administrator access');
+assert.match(adminUsersEndpoint, /allowedRoles: \['hr', 'xero', 'operations', 'job-card','activity-log'\]/, 'the admin API cannot assign full administrator access');
 const estimateArchiveGate = workerSource.match(/function requireEstimateArchiveAccess\([\s\S]*?\n\}/)?.[0] || '';
 assert.match(estimateArchiveGate, /if \(!identity\?\.isAdmin\)/, 'the separate estimate archive API remains full-admin-only');
 assert.match(workerSource, /function requireXeroAdmin\(identity\)[\s\S]*?if \(!identity\?\.isXeroAdmin\)/, 'Xero APIs stay behind the Xero role guard');
@@ -201,7 +201,7 @@ try {
   for (const { person, groups = [] } of apiAdmins) {
     const response = await callWorker('/api/admin/users', person, groups);
     assert.equal(response.status, 200, `${person.name} full-admin claim can read the admin-users API`);
-    assert.deepEqual((await response.json()).allowedRoles, ['hr', 'xero', 'operations', 'job-card']);
+    assert.deepEqual((await response.json()).allowedRoles, ['hr', 'xero', 'operations', 'job-card', 'activity-log']);
   }
   for (const person of [employee('Michelle'), employee('Lidia'), { name: 'Ordinary staff', upn: 'ordinary.staff@gmt-services.co.uk' }]) {
     const adminResponse = await callWorker('/api/admin/users', person);

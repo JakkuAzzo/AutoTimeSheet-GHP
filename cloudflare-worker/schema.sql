@@ -404,10 +404,12 @@ CREATE TABLE IF NOT EXISTS xero_activity_operations (
   actor_oid TEXT NOT NULL, actor_upn TEXT NOT NULL, actor_name TEXT NOT NULL,
   state TEXT NOT NULL CHECK(state IN ('pending','confirmed','rejected','unresolved','partially_confirmed')),
   phase TEXT NOT NULL CHECK(phase IN ('started','authorised')),
-  created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+  acknowledged INTEGER NOT NULL DEFAULT 0 CHECK(acknowledged IN (0,1)),
+  result_invoice_id TEXT NOT NULL DEFAULT '', result_invoice_number TEXT NOT NULL DEFAULT ''
 );
 CREATE UNIQUE INDEX IF NOT EXISTS xero_activity_active_target ON xero_activity_operations(tenant_id,target_id)
-WHERE state IN ('pending','unresolved','partially_confirmed');
+WHERE state IN ('pending','unresolved','partially_confirmed') OR (state='confirmed' AND acknowledged=0);
 CREATE TABLE IF NOT EXISTS portal_activity_viewers (
   owner_oid TEXT NOT NULL, owner_upn TEXT NOT NULL, display_name TEXT NOT NULL DEFAULT '',
   created_by_oid TEXT NOT NULL, created_by_upn TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
@@ -418,3 +420,8 @@ CREATE TABLE IF NOT EXISTS portal_activity_access_audit (
   target_oid TEXT NOT NULL, target_upn TEXT NOT NULL,
   action TEXT NOT NULL CHECK(action IN ('grant','revoke')), created_at TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS portal_activity_actor_scope ON portal_activity(actor_oid COLLATE NOCASE,id DESC);
+CREATE INDEX IF NOT EXISTS xero_operation_actor_scope ON xero_activity_operations(actor_oid COLLATE NOCASE,created_at DESC,operation_id DESC);
+CREATE INDEX IF NOT EXISTS xero_operation_review_order ON xero_activity_operations(created_at DESC,operation_id DESC);
+CREATE INDEX IF NOT EXISTS receivables_pending_actor_scope ON receivables_pending_images(actor_oid COLLATE NOCASE,created_at DESC,upload_id DESC);
+CREATE INDEX IF NOT EXISTS receivables_pending_review_order ON receivables_pending_images(created_at DESC,upload_id DESC);

@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';import {DatabaseSync} from 'node:sqlite';import {readFileSync} from 'node:fs';import {listActivity} from '../cloudflare-worker/src/activity-log.js';
+const sql=new DatabaseSync(':memory:');for(const f of ['0024_activity_log.sql','0025_activity_contract.sql'])sql.exec(readFileSync(new URL('../cloudflare-worker/migrations/'+f,import.meta.url),'utf8'));
+sql.exec('CREATE TABLE xero_activity_operations(actor_oid TEXT,created_at TEXT,operation_id TEXT); CREATE TABLE receivables_pending_images(actor_oid TEXT,created_at TEXT,upload_id TEXT)');
+sql.exec(readFileSync(new URL('../cloudflare-worker/migrations/0031_activity_query_indexes.sql',import.meta.url),'utf8'));
+let captured;
+const db={prepare(query){return {bind(...args){captured={query,args};return {async all(){return {results:sql.prepare(query).all(...args)}}};}};}};
+await listActivity(db,{oid:'staff-id',upn:'staff@gmt.test'},'','mine');
+const plan=sql.prepare('EXPLAIN QUERY PLAN '+captured.query).all(...captured.args).map(x=>x.detail).join(' ');
+assert.match(plan,/SEARCH.*portal_activity_actor_scope/i,'personal activity must use an actor index');
+console.log('personal activity indexed query test passed');

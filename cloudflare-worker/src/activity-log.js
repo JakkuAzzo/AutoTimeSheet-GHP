@@ -9,7 +9,7 @@ const outcomes = {
   xero_invoice_update: ['confirmed','rejected','unresolved','partially_confirmed'],
   xero_invoice_send: ['confirmed','rejected','unresolved','partially_confirmed'],
   xero_invoice_delete: ['confirmed','rejected','unresolved','partially_confirmed'],
-  xero_invoice_authorised: ['confirmed']
+  xero_invoice_authorised: ['confirmed'], xero_operation_acknowledged: ['confirmed']
 };
 const eventFields = new Set(['key','type','outcome','target','targetId','referenceType','subjectOid','subjectUpn']);
 function field(value, max, required = false) {
@@ -40,9 +40,12 @@ export async function listActivity(db, identity, before = '', scope = 'all') {
   if (!['all','mine'].includes(scope)) throw Object.assign(new Error('Invalid activity scope'),{status:400});
   if (scope === 'all' && !identity.isAdmin && !identity.canViewAllActivity) throw Object.assign(new Error('Activity is restricted to approved users'), {status:403});
   if (before && !/^[1-9]\d{0,15}$/.test(before)) throw Object.assign(new Error('Invalid activity cursor'), {status:400});
-  const query=`SELECT id,event_type,actor_name,actor_upn,target_reference,target_id,reference_type,outcome,occurred_at
-    FROM portal_activity WHERE (? = '' OR id < ?) AND (? = 'all' OR (actor_oid = ? AND actor_upn = ?)) ORDER BY id DESC LIMIT 101`;
-  const result=await db.prepare(query).bind(before,before,scope,identity.oid,identity.upn.toLowerCase()).all();
+  const clauses=[],bindings=[];
+  if (scope==='mine') {clauses.push('actor_oid = ? COLLATE NOCASE');bindings.push(identity.oid);}
+  if (before) {clauses.push('id < ?');bindings.push(before);}
+  const query=`SELECT id,event_type,actor_name,actor_upn,subject_oid,subject_upn,target_reference,target_id,reference_type,outcome,occurred_at
+    FROM portal_activity ${clauses.length ? 'WHERE '+clauses.join(' AND ') : ''} ORDER BY id DESC LIMIT 101`;
+  const result=await db.prepare(query).bind(...bindings).all();
   const rows=result.results || [], entries=rows.slice(0,100);
   return {entries,next:rows.length>100 ? String(entries[entries.length-1].id) : null};
 }
@@ -61,4 +64,11 @@ export async function commitActivityMutation(db, mutation, identity, event, conf
     if (String(error?.message || '').includes('CHECK constraint failed: activity_mutation_changed')) throw Object.assign(new Error(conflictMessage),{status:409});
     throw error;
   }
+}
+
+export function parseActivityCursor(value) {
+  if (!value) return {timestamp:'',id:''};
+  const match=/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)\|([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(value);
+  if (!match || !Number.isFinite(Date.parse(match[1])) || new Date(match[1]).toISOString()!==match[1]) throw Object.assign(new Error('Invalid activity cursor'),{status:400});
+  return {timestamp:match[1],id:match[2]};
 }

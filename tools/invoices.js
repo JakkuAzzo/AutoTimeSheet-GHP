@@ -642,9 +642,9 @@
     try {
       var result = editingInvoiceId ? await api.xeroUpdateInvoice(editingInvoiceId, requestBody) : await api.xeroCreateInvoice(requestBody);
       editingInvoiceId = result && result.invoice ? result.invoice.invoice_id : editingInvoiceId;
-      if (editorStatus) editorStatus.textContent = "Draft saved in Xero. The GMT audit trail has been updated.";
       await refreshTenantData();
       if (editingInvoiceId) await openInvoice(editingInvoiceId);
+      if (editorStatus) editorStatus.textContent = "Draft saved in Xero. Review and acknowledge the confirmed operation in Activity before making another change.";
     } catch (error) { if (editorStatus) editorStatus.textContent = error && error.message ? error.message : "Invoice could not be saved to Xero."; }
     finally { if (saveButton) saveButton.disabled = false; }
   });
@@ -653,8 +653,8 @@
     if (!editingInvoiceId || !window.confirm("Approve this draft invoice if needed and send it to the customer using Xero?")) return;
     sendButton.disabled = true;
     if (editorStatus) editorStatus.textContent = "Approving and sending through Xero…";
-    try { await api.xeroSendInvoice(editingInvoiceId, selectedTenant()); if (editorStatus) editorStatus.textContent = "Invoice sent through Xero."; await refreshTenantData(); await openInvoice(editingInvoiceId); }
-    catch (error) { if (editorStatus) editorStatus.textContent = error && error.message ? error.message : "Invoice was not sent."; }
+    try { await api.xeroSendInvoice(editingInvoiceId, selectedTenant()); await refreshTenantData(); await openInvoice(editingInvoiceId); if (editorStatus) editorStatus.textContent = "Invoice sent through Xero. Review and acknowledge the confirmed operation in Activity."; }
+    catch (error) { if (editorStatus) editorStatus.textContent = error && error.message ? error.message : "Invoice outcome could not be confirmed. Check Activity and Xero before retrying."; }
     finally { sendButton.disabled = false; }
   });
 
@@ -671,7 +671,7 @@
     if (!editingInvoiceId || !window.confirm("Delete this draft invoice in Xero? Authorised invoices are voided instead. Paid or part-paid invoices are protected.")) return;
     deleteButton.disabled = true;
     if (editorStatus) editorStatus.textContent = "Updating invoice in Xero…";
-    try { await api.xeroDeleteInvoice(editingInvoiceId, selectedTenant()); if (editorStatus) editorStatus.textContent = "Invoice removal recorded in Xero and GMT."; resetEditor(); await refreshTenantData(); }
+    try { await api.xeroDeleteInvoice(editingInvoiceId, selectedTenant()); resetEditor(); await refreshTenantData(); if (editorStatus) editorStatus.textContent = "Invoice removal recorded in Xero. Review and acknowledge the confirmed operation in Activity."; }
     catch (error) { if (editorStatus) editorStatus.textContent = error && error.message ? error.message : "Invoice could not be removed."; }
     finally { deleteButton.disabled = false; }
   });

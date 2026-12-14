@@ -44,3 +44,6 @@ assert.match(ui, /selectedRecordIds\(\)/, 'remote search retains selected record
 assert.match(estimates, /No linked job card, estimate, or invoice record yet/);
 
 console.log('Invoice workspace UI contract: PASS');
+assert.match(page,/href="\.\.\/portal\/activity\.html"/, 'Accounts can reach operation review from the invoice editor');
+assert.match(ui,/await openInvoice\(editingInvoiceId\);\s*if \(editorStatus\) editorStatus\.textContent = "Draft saved in Xero\./, 'the review instruction remains visible after refreshing the saved invoice');
+assert.match(ui,/await openInvoice\(editingInvoiceId\);\s*if \(editorStatus\) editorStatus\.textContent = "Invoice sent through Xero\./, 'the review instruction remains visible after refreshing a sent invoice');

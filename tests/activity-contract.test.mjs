@@ -21,6 +21,8 @@ await assert.rejects(()=>activityStatement(db,{...actor,oid:'bob-id'},event).run
 await assert.rejects(()=>listActivity(db,{...actor,isAdmin:true},'bad'),e=>e.status===400);
 await assert.rejects(()=>listActivity(db,actor,'','all'),e=>e.status===403);
 assert.equal((await listActivity(db,actor,'','mine')).entries.length,1);
+assert.equal((await listActivity(db,{...actor,upn:'renamed@gmt.test'},'','mine')).entries.length,1);
+assert.equal((await listActivity(db,{...actor,oid:'different'},'','mine')).entries.length,0);
 assert.equal((await listActivity(db,{oid:'other',upn:'other@gmt.test'},'','mine')).entries.length,0);
 const result=await listActivity(db,{...actor,isAdmin:true});assert.equal(result.entries.length,1);assert.equal(result.next,null);
 console.log('activity contract tests passed');

@@ -6,6 +6,8 @@ on:
     paths:
       - 'cloudflare-worker/**'
       - 'tests/activity-*.mjs'
+      - 'tests/portal-role-access.mjs'
+      - 'tests/xero-invoice-ui.mjs'
       - 'tests/xero-integration-contract.mjs'
       - 'tests/xero-status-health.test.mjs'
       - 'tests/receivables-cell-records.test.mjs'
@@ -44,6 +46,8 @@ jobs:
         run: |
           node tests/activity-log.test.mjs
           node tests/activity-contract.test.mjs
+          node tests/activity-migrations.test.mjs
+          node tests/activity-query-plan.test.mjs
           node tests/activity-timesheet.test.mjs
           node tests/activity-receivables.test.mjs
           node tests/activity-session.test.mjs
@@ -63,6 +67,8 @@ jobs:
         run: |
           node tests/activity-session-browser.test.mjs
           node tests/activity-ui.test.mjs
+          node tests/portal-role-access.mjs
+          node tests/xero-invoice-ui.mjs
 
       - name: Verify Xero integration contract
         run: npm run test:xero:integration-contract

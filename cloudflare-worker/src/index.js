@@ -1,5 +1,5 @@
-import { executeProviderOperation, providerFingerprint, listPendingProviderOperations, getPendingProviderOperation } from './provider-operations.js';
-import { activityStatement, recordActivity, listActivity } from './activity-log.js';
+import { executeProviderOperation, providerFingerprint, listPendingProviderOperations, getPendingProviderOperation, acknowledgeProviderOperation } from './provider-operations.js';
+import { activityStatement, recordActivity, listActivity, parseActivityCursor } from './activity-log.js';
 import { offsiteAppointmentsEndpoint } from './offsite-appointments.js';
 import { addCellRecord, listCellRecords, removeCellRecord, updateCellRecord, validateCellRecord } from './receivables-cell-records.js';
 import { fiveYearCutoff, refreshFromXero, signPage, verifyPages, publishPointer, validateSnapshotRows, checkBaselineFromXero } from './receivables-shared-cache.js';
@@ -5243,10 +5243,12 @@ async function storeXeroInvoiceLinks(env, connection, invoiceId, records, identi
 
 async function providerOperationEvidence(env, identity, operationId) {
   requireXeroAdmin(identity);
-  const operation=await getPendingProviderOperation(env.DB,operationId,identity);
-  if (operation.target_id==='new-invoice') return {operation,invoice_id:'',status:'',sent_to_contact:null,explanation:'A new invoice cannot be identified safely from this operation alone. Review Xero and the original request.'};
-  const current=await getXeroInvoice(env,operation.tenant_id,operation.target_id);
-  return {operation,invoice_id:operation.target_id,status:text(current.invoice.Status,'',40),sent_to_contact:typeof current.invoice.SentToContact==='boolean' ? current.invoice.SentToContact : null,explanation:'Current Xero status is evidence for review; it does not by itself prove which action caused it.'};
+  const fullOperation=await getPendingProviderOperation(env.DB,operationId,identity);
+  const {actor_oid: unusedActorOid,...operation}=fullOperation;
+  const invoiceId=operation.result_invoice_id || (operation.target_id==='new-invoice' ? '' : operation.target_id);
+  if (!invoiceId) return {operation,invoice_id:'',status:'',sent_to_contact:null,explanation:'A new invoice cannot be identified safely from this operation alone. Review Xero and the original request.'};
+  const current=await getXeroInvoice(env,operation.tenant_id,invoiceId);
+  return {operation,invoice_id:invoiceId,status:text(current.invoice.Status,'',40),sent_to_contact:typeof current.invoice.SentToContact==='boolean' ? current.invoice.SentToContact : null,explanation:'Current Xero status is evidence for review; it does not by itself prove which action caused it.'};
 }
 
 async function xeroOperation(body, identity, tenant, action, target) {
@@ -5674,15 +5676,28 @@ async function handle(request, env, ctx) {
     return json(await listActivity(env.DB,identity,url.searchParams.get('before') || '',url.searchParams.get('scope') || 'mine'),200,origin || '');
   }
   if (url.pathname === '/api/activity/operations' && request.method === 'GET') {
-    return json({operations:await listPendingProviderOperations(env.DB,identity,url.searchParams.get('scope') || 'mine')},200,origin || '');
+    return json(await listPendingProviderOperations(env.DB,identity,url.searchParams.get('scope') || 'mine',url.searchParams.get('before') || ''),200,origin || '');
   }
   if (url.pathname === '/api/activity/pending-images' && request.method === 'GET') {
     requireXeroAdmin(identity);
     const scope=url.searchParams.get('scope') || 'mine';
     if (!['mine','all'].includes(scope)) throw Object.assign(new Error('Invalid activity scope'),{status:400});
     if (scope==='all' && !identity.isAdmin && !identity.canViewAllActivity) throw Object.assign(new Error('Activity is restricted to approved users'),{status:403});
-    const result=await env.DB.prepare(`SELECT upload_id,entry_id,tenant_id,created_at FROM receivables_pending_images WHERE (?='all' OR actor_oid=?) ORDER BY created_at DESC LIMIT 100`).bind(scope,identity.oid).all();
-    return json({images:result.results || []},200,origin || '');
+    const cursor=parseActivityCursor(url.searchParams.get('before') || '');
+    const clauses=[],bindings=[];
+    if (scope==='mine') {clauses.push('actor_oid=? COLLATE NOCASE');bindings.push(identity.oid);}
+    if (cursor.timestamp) {clauses.push('(created_at<? OR (created_at=? AND upload_id<?))');bindings.push(cursor.timestamp,cursor.timestamp,cursor.id);}
+    const result=await env.DB.prepare(`SELECT upload_id,entry_id,tenant_id,created_at FROM receivables_pending_images ${clauses.length ? 'WHERE '+clauses.join(' AND ') : ''} ORDER BY created_at DESC,upload_id DESC LIMIT 101`).bind(...bindings).all();
+    const rows=result.results || [],images=rows.slice(0,100),last=images[images.length-1];
+    return json({images,next:rows.length>100 ? last.created_at+'|'+last.upload_id : null},200,origin || '');
+  }
+  const operationAckMatch=url.pathname.match(/^\/api\/activity\/operations\/([^/]+)\/acknowledge$/);
+  if (operationAckMatch && request.method === 'POST') {
+    requireXeroAdmin(identity);
+    const body=await readBoundedJson(request,1000);
+    if (!body || body.acknowledge!==true || Object.keys(body).some(key=>key!=='acknowledge')) throw Object.assign(new Error('Confirm that you have reviewed this operation'),{status:400});
+    await acknowledgeProviderOperation(env.DB,decodeURIComponent(operationAckMatch[1]),identity);
+    return json({ok:true},200,origin || '');
   }
   const operationEvidenceMatch=url.pathname.match(/^\/api\/activity\/operations\/([^/]+)\/evidence$/);
   if (operationEvidenceMatch && request.method === 'GET') {
@@ -5693,7 +5708,7 @@ async function handle(request, env, ctx) {
   }
 
   if (url.pathname === '/api/access' && request.method === 'GET') {
-    return json({ cacheOwner: identity.oid, isAdmin: identity.isAdmin, isHrAdmin: identity.isHrAdmin, isXeroAdmin: identity.isXeroAdmin,
+    return json({ cacheOwner: identity.oid, xeroOperationSafetyVersion: 1, isAdmin: identity.isAdmin, isHrAdmin: identity.isHrAdmin, isXeroAdmin: identity.isXeroAdmin,
       isOperationsAdmin: identity.isOperationsAdmin, isJobCardAdmin: identity.isJobCardAdmin, canViewAllActivity: identity.canViewAllActivity,
       canManageSubmissions: identity.isSubmissionAdmin === true,
       canReviewOffsite: identity.canReviewOffsite === true,
@@ -6009,7 +6024,7 @@ export default {
       const status = Number(error && error.status) || 500;
       const message = error?.publicMessage || (status >= 500 ? 'GMT portal service is temporarily unavailable' : (error.message || 'Request failed'));
       const origin = allowedOrigin(request, env);
-      return json({ error: message, ...(error?.operationState ? {operation_state:error.operationState} : {}), ...(status === 429 && error?.retryAfter ? {retry_after_seconds:error.retryAfter} : {}) }, status, origin || '', status === 429 && error?.retryAfter ? {'retry-after':String(error.retryAfter)} : {});
+      return json({ error: message, ...(error?.operationState ? {operation_state:error.operationState,operation_acknowledged:error.operationAcknowledged===true} : {}), ...(status === 429 && error?.retryAfter ? {retry_after_seconds:error.retryAfter} : {}) }, status, origin || '', status === 429 && error?.retryAfter ? {'retry-after':String(error.retryAfter)} : {});
     }
   },
 

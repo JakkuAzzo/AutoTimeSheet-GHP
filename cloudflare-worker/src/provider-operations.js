@@ -1,4 +1,4 @@
-import { commitActivityMutation } from './activity-log.js';
+import { commitActivityMutation, parseActivityCursor } from './activity-log.js';
 const conflict = message => Object.assign(new Error(message), {status:409});
 function validate(op) {
   if (!op || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(op.id || '') ||
@@ -18,18 +18,22 @@ export async function claimProviderOperation(db, op) {
     throw error;
   }
   const row=await db.prepare('SELECT * FROM xero_activity_operations WHERE operation_id=?').bind(op.id).first();
-  if (!row || row.tenant_id!==op.tenant || row.target_id!==op.target || row.action!==op.action || row.request_fingerprint!==op.fingerprint || row.actor_oid!==op.identity.oid || row.actor_upn!==op.identity.upn) throw conflict('Provider operation ID conflict');
-  return {claimed:false,state:row.state,phase:row.phase};
+  if (!row || row.tenant_id!==op.tenant || row.target_id!==op.target || row.action!==op.action || row.request_fingerprint!==op.fingerprint || row.actor_oid.toLowerCase()!==op.identity.oid.toLowerCase()) throw conflict('Provider operation ID conflict');
+  return {claimed:false,state:row.state,phase:row.phase,...(row.state==='confirmed' ? {acknowledged:row.acknowledged===1} : {})};
 }
 export async function advanceProviderOperation(db, op, phase) {
   validate(op); if (phase!=='authorised' || op.action!=='send') throw new Error('Invalid provider operation phase');
   const mutation=db.prepare("UPDATE xero_activity_operations SET phase=?,updated_at=? WHERE operation_id=? AND state='pending' AND phase='started'").bind(phase,new Date().toISOString(),op.id);
   await commitActivityMutation(db,mutation,op.identity,{key:`xero-operation:${op.id}:authorised`,type:'xero_invoice_authorised',outcome:'confirmed',targetId:op.target,referenceType:'invoice_id',target:op.target},'Provider operation changed');
 }
-export async function finishProviderOperation(db, op, state) {
+export async function finishProviderOperation(db, op, state, details={}) {
   validate(op); if (!['confirmed','rejected','unresolved','partially_confirmed'].includes(state)) throw new Error('Invalid provider outcome');
-  const mutation=db.prepare("UPDATE xero_activity_operations SET state=?,updated_at=? WHERE operation_id=? AND state='pending'").bind(state,new Date().toISOString(),op.id);
-  await commitActivityMutation(db,mutation,op.identity,{key:`xero-operation:${op.id}:outcome`,type:`xero_invoice_${op.action}`,outcome:state,targetId:op.target,referenceType:op.target==='new-invoice' ? '' : 'invoice_id',target:op.target==='new-invoice' ? '' : op.target},'Provider operation changed');
+  const invoiceId=typeof details.invoiceId==='string' ? details.invoiceId : '';
+  const number=typeof details.invoiceNumber==='string' && details.invoiceNumber.length<=160 ? details.invoiceNumber : '';
+  if (invoiceId.length>180 || (invoiceId && op.target!=='new-invoice' && invoiceId!==op.target) || (state==='confirmed' && op.action==='create' && !invoiceId)) throw new Error('Invalid confirmed invoice reference');
+  const target=invoiceId || (op.target==='new-invoice' ? '' : op.target);
+  const mutation=db.prepare("UPDATE xero_activity_operations SET state=?,updated_at=?,result_invoice_id=?,result_invoice_number=? WHERE operation_id=? AND state='pending'").bind(state,new Date().toISOString(),invoiceId,number,op.id);
+  await commitActivityMutation(db,mutation,op.identity,{key:`xero-operation:${op.id}:outcome`,type:`xero_invoice_${op.action}`,outcome:state,targetId:target,referenceType:number ? 'invoice_number' : target ? 'invoice_id' : '',target:number || target},'Provider operation changed');
 }
 
 function canonical(value) {
@@ -44,11 +48,17 @@ export async function providerFingerprint(value) {
 }
 export async function executeProviderOperation(db, op, perform) {
   const claim=await claimProviderOperation(db,op);
-  if (!claim.claimed) throw Object.assign(conflict(`This operation is ${claim.state}; review its outcome before trying again.`),{operationState:claim.state});
+  if (!claim.claimed) throw Object.assign(conflict(`This operation is ${claim.state}; review its outcome before trying again.`),{operationState:claim.state,operationAcknowledged:claim.acknowledged===true});
   let phase='started';
   try {
     const result=await perform({authorised:async()=>{await advanceProviderOperation(db,op,'authorised');phase='authorised';}});
-    await finishProviderOperation(db,op,'confirmed');
+    let details={};
+    if (result && typeof result.clone==='function') {
+      const body=await result.clone().json();
+      details={invoiceId:body?.invoice?.invoice_id || '',invoiceNumber:body?.invoice?.invoice_number || ''};
+      if (!details.invoiceId) throw new Error('Xero did not return a confirmed invoice reference');
+    }
+    await finishProviderOperation(db,op,'confirmed',details);
     return result;
   } catch (error) {
     const state=phase==='authorised' ? 'partially_confirmed' : error?.code==='XERO_CONFIRMED_VALIDATION' ? 'rejected' : 'unresolved';
@@ -59,23 +69,37 @@ export async function executeProviderOperation(db, op, perform) {
     throw Object.assign(new Error('The Xero operation outcome needs review before another attempt.'),{status:409});
   }
 }
-export async function listPendingProviderOperations(db, identity, scope='mine') {
+export async function listPendingProviderOperations(db, identity, scope='mine', before='') {
   if (!identity?.oid || !identity?.upn) throw Object.assign(new Error('Authentication required'),{status:401});
   if (!['mine','all'].includes(scope)) throw Object.assign(new Error('Invalid activity scope'),{status:400});
   if (scope==='all' && !identity.isAdmin && !identity.canViewAllActivity) throw Object.assign(new Error('Activity is restricted to approved users'),{status:403});
-  const result=await db.prepare(`SELECT operation_id,tenant_id,target_id,action,actor_name,actor_upn,state,phase,created_at,updated_at
-    FROM xero_activity_operations WHERE state IN ('pending','unresolved','partially_confirmed')
-    AND (?='all' OR (actor_oid=? AND actor_upn=?)) ORDER BY created_at DESC LIMIT 100`)
-    .bind(scope,identity.oid,identity.upn).all();
-  return result.results || [];
+  const cursor=parseActivityCursor(before);
+  const clauses=["(state IN ('pending','unresolved','partially_confirmed') OR (state='confirmed' AND acknowledged=0))"],bindings=[];
+  if (scope==='mine') {clauses.push('actor_oid=? COLLATE NOCASE');bindings.push(identity.oid);}
+  if (cursor.timestamp) {clauses.push('(created_at<? OR (created_at=? AND operation_id<?))');bindings.push(cursor.timestamp,cursor.timestamp,cursor.id);}
+  const result=await db.prepare(`SELECT operation_id,tenant_id,target_id,action,actor_oid,actor_name,actor_upn,state,phase,acknowledged,result_invoice_id,result_invoice_number,created_at,updated_at
+    FROM xero_activity_operations WHERE ${clauses.join(' AND ')} ORDER BY created_at DESC,operation_id DESC LIMIT 101`).bind(...bindings).all();
+  const rows=result.results || [], page=rows.slice(0,100),last=page[page.length-1];
+  const operations=page.map(({actor_oid,...row})=>({...row,can_acknowledge:row.state==='confirmed' && actor_oid.toLowerCase()===identity.oid.toLowerCase()}));
+  return {operations,next:rows.length>100 ? last.created_at+'|'+last.operation_id : null};
 }
 export async function getPendingProviderOperation(db, id, identity) {
   if (!identity?.oid || !identity?.upn) throw Object.assign(new Error('Authentication required'),{status:401});
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id || '')) throw Object.assign(new Error('Invalid operation ID'),{status:400});
   const all=Boolean(identity.isAdmin || identity.canViewAllActivity);
-  const row=await db.prepare(`SELECT operation_id,tenant_id,target_id,action,actor_name,actor_upn,state,phase,created_at,updated_at
-    FROM xero_activity_operations WHERE operation_id=? AND state IN ('pending','unresolved','partially_confirmed')
-    AND (?=1 OR (actor_oid=? AND actor_upn=?))`).bind(id,all ? 1 : 0,identity.oid,identity.upn).first();
+  const row=await db.prepare(`SELECT operation_id,tenant_id,target_id,action,actor_oid,actor_name,actor_upn,state,phase,acknowledged,result_invoice_id,result_invoice_number,created_at,updated_at
+    FROM xero_activity_operations WHERE operation_id=? AND (state IN ('pending','unresolved','partially_confirmed') OR (state='confirmed' AND acknowledged=0))
+    AND (?=1 OR actor_oid=? COLLATE NOCASE)`).bind(id,all ? 1 : 0,identity.oid).first();
   if (!row) throw Object.assign(new Error('Operation not found'),{status:404});
   return row;
+}
+
+export async function acknowledgeProviderOperation(db, id, identity) {
+  const operation=await getPendingProviderOperation(db,id,identity);
+  if (operation.actor_oid.toLowerCase()!==identity.oid.toLowerCase()) throw Object.assign(new Error('Only the person who started the operation can acknowledge it'),{status:403});
+  if (operation.state!=='confirmed') throw conflict('Only a confirmed operation can be acknowledged');
+  const invoiceId=operation.result_invoice_id || (operation.target_id==='new-invoice' ? '' : operation.target_id);
+  if (!invoiceId) throw conflict('The confirmed invoice must be identified before acknowledgement');
+  const mutation=db.prepare("UPDATE xero_activity_operations SET acknowledged=1,updated_at=? WHERE operation_id=? AND state='confirmed' AND acknowledged=0").bind(new Date().toISOString(),id);
+  await commitActivityMutation(db,mutation,identity,{key:`xero-operation:${id}:acknowledged`,type:'xero_operation_acknowledged',outcome:'confirmed',targetId:invoiceId,target:operation.result_invoice_number || invoiceId,referenceType:operation.result_invoice_number ? 'invoice_number' : 'invoice_id'},'Operation changed while being acknowledged');
 }

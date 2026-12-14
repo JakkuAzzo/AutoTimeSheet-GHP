@@ -18,7 +18,7 @@ console.log('provider snapshot atomicity tests passed');
 sql.exec('DROP TRIGGER reject_activity');
 // Provider operations must never be automatically re-executed after a claim.
 const { claimProviderOperation, finishProviderOperation, advanceProviderOperation }=await import('../cloudflare-worker/src/provider-operations.js');
-sql.exec(readFileSync(new URL('../cloudflare-worker/migrations/0028_provider_operations.sql',import.meta.url),'utf8'));
+for(const f of ['0028_provider_operations.sql','0030_provider_acknowledgement.sql'])sql.exec(readFileSync(new URL('../cloudflare-worker/migrations/'+f,import.meta.url),'utf8'));
 const op={id:'11111111-1111-4111-8111-111111111111',tenant:'tenant',action:'send',target:'invoice',fingerprint:'a'.repeat(64),identity:actor};
 assert.deepEqual(await claimProviderOperation(db,op),{claimed:true,state:'pending',phase:'started'});
 assert.deepEqual(await claimProviderOperation(db,op),{claimed:false,state:'pending',phase:'started'});
@@ -33,7 +33,8 @@ await assert.rejects(()=>claimProviderOperation(db,{...op,id:'22222222-2222-4222
 assert.equal(sql.prepare("SELECT count(*) n FROM portal_activity WHERE event_type='xero_invoice_send' AND outcome='partially_confirmed'").get().n,1);
 const op2={...op,id:'33333333-3333-4333-8333-333333333333',target:'invoice-2'};
 await claimProviderOperation(db,op2);await finishProviderOperation(db,op2,'confirmed');
-assert.deepEqual(await claimProviderOperation(db,op2),{claimed:false,state:'confirmed',phase:'started'});
+assert.deepEqual(await claimProviderOperation(db,op2),{claimed:false,state:'confirmed',phase:'started',acknowledged:false});
+await assert.rejects(()=>claimProviderOperation(db,{...op2,id:'88888888-8888-4888-8888-888888888888'}),/review|progress|unresolved/i);
 assert.equal(sql.prepare("SELECT count(*) n FROM portal_activity WHERE event_type='xero_invoice_send' AND outcome='confirmed'").get().n,1);
 console.log('provider operation idempotency tests passed');
 const { executeProviderOperation, providerFingerprint }=await import('../cloudflare-worker/src/provider-operations.js');
@@ -48,9 +49,10 @@ assert.deepEqual({...sql.prepare('SELECT state,phase FROM xero_activity_operatio
 console.log('provider execution safety tests passed');
 const { listPendingProviderOperations }=await import('../cloudflare-worker/src/provider-operations.js');
 await assert.rejects(()=>listPendingProviderOperations(db,{oid:'staff',upn:'staff@gmt.test'},'all'),e=>e.status===403);
-const pending=await listPendingProviderOperations(db,actor,'mine');assert.ok(pending.some(x=>x.operation_id===op4.id && x.state==='partially_confirmed'));
-assert.equal((await listPendingProviderOperations(db,{oid:'other',upn:'other@gmt.test'},'mine')).length,0);
-assert.equal((await listPendingProviderOperations(db,{...actor,isAdmin:true},'all')).some(x=>x.operation_id===op2.id),false);
+const renamed=await listPendingProviderOperations(db,{...actor,upn:'renamed@gmt.test'},'mine');assert.ok(renamed.operations.some(x=>x.operation_id===op4.id));
+const pending=await listPendingProviderOperations(db,actor,'mine');assert.ok(pending.operations.some(x=>x.operation_id===op4.id && x.state==='partially_confirmed'));
+assert.equal((await listPendingProviderOperations(db,{oid:'other',upn:'other@gmt.test'},'mine')).operations.length,0);
+assert.equal((await listPendingProviderOperations(db,{...actor,isAdmin:true},'all')).operations.some(x=>x.operation_id===op2.id),true);
 console.log('provider unresolved visibility tests passed');
 const { getPendingProviderOperation }=await import('../cloudflare-worker/src/provider-operations.js');
 assert.equal((await getPendingProviderOperation(db,op4.id,actor)).state,'partially_confirmed');
@@ -64,3 +66,19 @@ const op6={...op,id:'77777777-7777-4777-8777-777777777777',target:'invoice-6'};
 await assert.rejects(()=>executeProviderOperation(db,op6,async({authorised})=>{await authorised();throw Object.assign(new Error('email rejected'),{code:'XERO_CONFIRMED_VALIDATION'});}),/review/i);
 assert.equal(sql.prepare('SELECT state FROM xero_activity_operations WHERE operation_id=?').get(op6.id).state,'partially_confirmed');
 console.log('provider confirmed rejection tests passed');
+const { acknowledgeProviderOperation }=await import('../cloudflare-worker/src/provider-operations.js');
+assert.equal((await getPendingProviderOperation(db,op2.id,actor)).state,'confirmed');
+await assert.rejects(()=>acknowledgeProviderOperation(db,op2.id,{oid:'other',upn:'other@gmt.test'}),e=>e.status===404);
+await acknowledgeProviderOperation(db,op2.id,actor);
+assert.equal(sql.prepare('SELECT acknowledged FROM xero_activity_operations WHERE operation_id=?').get(op2.id).acknowledged,1);
+assert.equal((await claimProviderOperation(db,{...op2,id:'88888888-8888-4888-8888-888888888888'})).claimed,true);
+console.log('confirmed Xero operation acknowledgement tests passed');
+for(let i=0;i<105;i++) {
+ const id='aaaaaaaa-aaaa-4aaa-8aaa-'+i.toString(16).padStart(12,'0');
+ sql.prepare("INSERT INTO xero_activity_operations (operation_id,tenant_id,target_id,action,request_fingerprint,actor_oid,actor_upn,actor_name,state,phase,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)").run(id,'tenant','bulk-'+i,'update','f'.repeat(64),actor.oid,actor.upn,actor.name,'unresolved','started','2026-12-14T10:00:00.000Z','2026-12-14T10:00:00.000Z');
+}
+const firstPage=await listPendingProviderOperations(db,actor,'mine');assert.equal(firstPage.operations.length,100);assert.ok(firstPage.next);
+const secondPage=await listPendingProviderOperations(db,actor,'mine',firstPage.next);assert.ok(secondPage.operations.length>0);
+assert.equal(new Set([...firstPage.operations,...secondPage.operations].map(x=>x.operation_id)).size,firstPage.operations.length+secondPage.operations.length);
+await assert.rejects(()=>listPendingProviderOperations(db,actor,'mine','invalid'),e=>e.status===400);
+console.log('provider review pagination tests passed');

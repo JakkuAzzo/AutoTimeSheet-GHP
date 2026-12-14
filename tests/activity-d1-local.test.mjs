@@ -8,8 +8,11 @@ const cli=process.env.GMT_WRANGLER_BIN;
 if(!cli) throw new Error('GMT_WRANGLER_BIN must point to a local Wrangler binary');
 const dir=await mkdtemp(join(tmpdir(),'gmt-activity-local-d1-'));
 await copyFile(new URL('../cloudflare-worker/src/activity-log.js',import.meta.url),join(dir,'activity-log.mjs'));
+await copyFile(new URL('../cloudflare-worker/src/activity-log.js',import.meta.url),join(dir,'activity-log.js'));
+await copyFile(new URL('../cloudflare-worker/src/provider-operations.js',import.meta.url),join(dir,'provider-operations.js'));
 await writeFile(join(dir,'wrangler.toml'),`name = "gmt-activity-local-fixture"\nmain = "worker.mjs"\ncompatibility_date = "2026-09-10"\n[[d1_databases]]\nbinding = "DB"\ndatabase_name = "local-activity-fixture"\ndatabase_id = "22222222-2222-4222-8222-222222222222"\n[vars]\nDISPATCH_ENABLED = "false"\n`);
 await writeFile(join(dir,'worker.mjs'),`import {commitActivityMutation} from './activity-log.mjs';
+import {claimProviderOperation,finishProviderOperation,acknowledgeProviderOperation} from './provider-operations.js';
 export default {async fetch(request,env){try{
  const db=env.DB;
  for(const q of ["CREATE TABLE IF NOT EXISTS records(id TEXT PRIMARY KEY,revision INTEGER NOT NULL,value TEXT NOT NULL)","CREATE TABLE IF NOT EXISTS activity_batch_assertion(value INTEGER NOT NULL CONSTRAINT activity_mutation_changed CHECK(value=1))","CREATE TABLE IF NOT EXISTS portal_activity(id INTEGER PRIMARY KEY AUTOINCREMENT,event_key TEXT UNIQUE,event_type TEXT,actor_oid TEXT,actor_upn TEXT,actor_name TEXT,target_reference TEXT,occurred_at TEXT,subject_oid TEXT,subject_upn TEXT,target_id TEXT,reference_type TEXT,outcome TEXT,event_fingerprint TEXT)","CREATE TRIGGER IF NOT EXISTS portal_activity_key_conflict BEFORE INSERT ON portal_activity WHEN EXISTS(SELECT 1 FROM portal_activity WHERE event_key=NEW.event_key AND event_fingerprint<>NEW.event_fingerprint) BEGIN SELECT RAISE(ABORT,'Activity event key conflict'); END"])await db.prepare(q).run();
@@ -21,12 +24,21 @@ export default {async fetch(request,env){try{
  await db.prepare("CREATE TRIGGER fail_event BEFORE INSERT ON portal_activity BEGIN SELECT RAISE(ABORT,'failure'); END").run();
  let rolledBack=false;try{await commitActivityMutation(db,db.prepare("UPDATE records SET value='bad' WHERE id='one' AND revision=2").bind(),actor,{key:'one:bad',type:'timesheet_updated'},'conflict');}catch(e){rolledBack=true;}
  const row=await db.prepare("SELECT value,revision FROM records WHERE id='one'").first(), count=await db.prepare('SELECT count(*) AS n FROM portal_activity').first();
- return Response.json({conflict,rolledBack,row,count:count.n});
+ await db.prepare('DROP TRIGGER fail_event').run();
+ await db.prepare("CREATE TABLE xero_activity_operations(operation_id TEXT PRIMARY KEY,tenant_id TEXT NOT NULL,target_id TEXT NOT NULL,action TEXT NOT NULL,request_fingerprint TEXT NOT NULL,actor_oid TEXT NOT NULL,actor_upn TEXT NOT NULL,actor_name TEXT NOT NULL,state TEXT NOT NULL,phase TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,acknowledged INTEGER NOT NULL DEFAULT 0,result_invoice_id TEXT NOT NULL DEFAULT '',result_invoice_number TEXT NOT NULL DEFAULT '')").run();
+ await db.prepare("CREATE UNIQUE INDEX xero_activity_active_target ON xero_activity_operations(tenant_id,target_id) WHERE state IN ('pending','unresolved','partially_confirmed') OR (state='confirmed' AND acknowledged=0)").run();
+ const op={id:'11111111-1111-4111-8111-111111111111',tenant:'tenant',action:'create',target:'new-invoice',fingerprint:'a'.repeat(64),identity:actor};
+ await claimProviderOperation(db,op);await finishProviderOperation(db,op,'confirmed',{invoiceId:'invoice-1',invoiceNumber:'SI-1'});
+ const sameRetry=await claimProviderOperation(db,op);
+ let confirmedBarrier=false;try{await claimProviderOperation(db,{...op,id:'22222222-2222-4222-8222-222222222222'});}catch(e){confirmedBarrier=e.status===409;}
+ await acknowledgeProviderOperation(db,op.id,actor);
+ const next=await claimProviderOperation(db,{...op,id:'22222222-2222-4222-8222-222222222222'});
+ return Response.json({conflict,rolledBack,row,count:count.n,confirmedBarrier,acknowledgedRelease:next.claimed,sameRetry:sameRetry.claimed===false && sameRetry.state==='confirmed'});
 }catch(e){return Response.json({error:e.message},{status:500});}}};`);
 const sock=createServer();await new Promise(resolve=>sock.listen(0,'127.0.0.1',resolve));const port=sock.address().port;await new Promise(resolve=>sock.close(resolve));
 const child=spawn(cli,['dev','--local','--config',join(dir,'wrangler.toml'),'--persist-to',join(dir,'state'),'--ip','127.0.0.1','--port',String(port)],{cwd:dir,stdio:'ignore',env:{...process.env,NO_COLOR:'1'}});
 try {
  let response;for(let attempt=0;attempt<80;attempt++){try{response=await fetch(`http://127.0.0.1:${port}/`);break;}catch(_){await new Promise(resolve=>setTimeout(resolve,250));}}
- if(!response)throw new Error('Local D1 fixture did not start');const body=await response.json();assert.equal(response.status,200,JSON.stringify(body));assert.equal(body.conflict,true);assert.equal(body.rolledBack,true);assert.equal(body.row.value,'after');assert.equal(body.row.revision,2);assert.equal(body.count,1);
+ if(!response)throw new Error('Local D1 fixture did not start');const body=await response.json();assert.equal(response.status,200,JSON.stringify(body));assert.equal(body.conflict,true);assert.equal(body.rolledBack,true);assert.equal(body.row.value,'after');assert.equal(body.row.revision,2);assert.equal(body.count,1);assert.equal(body.confirmedBarrier,true);assert.equal(body.acknowledgedRelease,true);assert.equal(body.sameRetry,true);
  console.log('local Wrangler D1 transaction fixture passed');
 }finally{child.kill('SIGTERM');}
