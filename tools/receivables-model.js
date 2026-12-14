@@ -62,7 +62,8 @@
     if (!/^\d{4}-\d{2}-\d{2}$/.test(due) || !Number.isFinite(date.getTime()) || date.toISOString().slice(0,10)!==due || !Number.isFinite(now.getTime())) return null;
     var days=Math.floor((now.getTime()-date.getTime())/86400000); if (days<0) return null;
     var stage=days<30 ? 0 : days<37 ? 1 : days<45 ? 2 : days<52 ? 3 : days<61 ? 4 : days<68 ? 5 : days<75 ? 6 : 7;
-    return {days:days,stage:stage};
+    var stageStart=[0,30,37,45,52,61,68,75][stage];
+    return {days:days,daysInStage:stage===0 ? days : days-stageStart,stage:stage};
   }
   function dateCountdown(dueDate, today) {
     var due=String(dueDate || '').slice(0,10), date=new Date(due+'T00:00:00Z'), now=new Date(today+'T00:00:00Z');
