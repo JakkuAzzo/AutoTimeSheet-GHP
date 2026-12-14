@@ -115,3 +115,13 @@ export async function resolveProviderOperation(db,id,identity,review) {
   const invoiceId=operation.result_invoice_id || (operation.target_id==='new-invoice' ? '' : operation.target_id);
   await commitActivityMutation(db,mutation,identity,{key:`xero-operation:${id}:reviewed`,type:'xero_operation_reviewed',outcome:review.decision,targetId:invoiceId,target:operation.result_invoice_number || invoiceId,referenceType:operation.result_invoice_number ? 'invoice_number' : invoiceId ? 'invoice_id' : ''},'Operation changed while being reviewed',[recorded]);
 }
+
+export async function getProviderOperationReview(db,id,identity) {
+  if (!identity?.isXeroAdmin) throw Object.assign(new Error('Xero access is required'),{status:403});
+  if (!identity.oid || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id || '')) throw Object.assign(new Error('Invalid operation ID'),{status:400});
+  const row=await db.prepare(`SELECT r.operation_id,r.reviewer_oid,r.reviewer_upn,r.decision,r.note,r.reviewed_at,o.actor_oid
+    FROM xero_activity_operation_reviews r JOIN xero_activity_operations o ON o.operation_id=r.operation_id WHERE r.operation_id=?`).bind(id).first();
+  const oid=identity.oid.toLowerCase();
+  if (!row || (!identity.isAdmin && !identity.canViewAllActivity && row.actor_oid.toLowerCase()!==oid && row.reviewer_oid.toLowerCase()!==oid)) throw Object.assign(new Error('Review not found'),{status:404});
+  const {actor_oid,reviewer_oid,...visible}=row;return visible;
+}

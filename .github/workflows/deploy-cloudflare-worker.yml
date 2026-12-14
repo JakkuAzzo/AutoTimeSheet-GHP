@@ -61,7 +61,7 @@ jobs:
           node tests/activity-isolated-gateway.test.mjs
 
       - name: Verify local D1 transaction semantics
-        run: npx --yes -p wrangler@4.153.0 -c 'GMT_WRANGLER_BIN=$(command -v wrangler) node tests/activity-d1-local.test.mjs && GMT_WRANGLER_BIN=$(command -v wrangler) node tests/activity-isolated-local.test.mjs'
+        run: npx --yes -p wrangler@4.153.0 -c 'GMT_WRANGLER_BIN=$(command -v wrangler) node tests/activity-d1-local.test.mjs && GMT_WRANGLER_BIN=$(command -v wrangler) node tests/activity-isolated-local.test.mjs && GMT_WRANGLER_BIN=$(command -v wrangler) node tests/activity-artifact-build.test.mjs'
 
       - name: Install browser for activity checks
         run: npx playwright install --with-deps chromium

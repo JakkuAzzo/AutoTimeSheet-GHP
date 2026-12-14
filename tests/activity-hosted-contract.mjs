@@ -1,8 +1,7 @@
 import {createHmac, randomBytes, randomUUID, timingSafeEqual} from 'node:crypto';
-import {readFile} from 'node:fs/promises';
+import {readFile,mkdtemp,writeFile,rm} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
-import {execFile} from 'node:child_process';
-import {promisify} from 'node:util';
+import {execFile} from 'node:child_process';import {promisify} from 'node:util';import {join} from 'node:path';import {tmpdir} from 'node:os';
 const productionDatabase='911701fb-bad4-4615-a715-98f92b41144c';
 const fail=message=>{throw new Error('Isolation check: '+message);};
 export function validateIsolation(m) {
@@ -34,6 +33,33 @@ export function validateControlPlane(manifest,control) {
   const versions=deployments[0]?.versions;
   if(!Array.isArray(versions) || versions.length!==1 || versions[0].version_id!==manifest.versionId || versions[0].percentage!==100)fail('active deployment is not the isolated candidate');
   return true;
+}
+// Bytes must come from a fresh build of the exact Git commit and Cloudflare's
+// authenticated version-content API respectively, not from Worker variables.
+export function verifyDeployedArtifact(manifest,version,candidateBytes) {
+  validateIsolation(manifest);
+  if(!version || version.id!==manifest.versionId || !Buffer.isBuffer(candidateBytes) || !candidateBytes.length || !Array.isArray(version.modules) || version.modules.length!==1 || version.main_module!=='activity-isolated-gateway.js' || version.modules[0].name!==version.main_module || typeof version.modules[0].content_base64!=='string')fail('deployed artifact provenance unavailable');
+  const encoded=version.modules[0].content_base64;
+  if(!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded))fail('deployed artifact encoding invalid');
+  const remote=Buffer.from(encoded,'base64');
+  if(remote.length!==candidateBytes.length || !timingSafeEqual(remote,candidateBytes))fail('deployed artifact differs from candidate build');
+  return true;
+}
+export async function buildCandidateBundle(sha,cli) {
+  if(!/^[a-f0-9]{40}$/.test(sha || '') || !cli)fail('invalid candidate build request');
+  const dir=await mkdtemp(join(tmpdir(),'gmt-activity-candidate-')),run=promisify(execFile),archive=join(dir,'candidate.tar'),source=join(dir,'source'),out=join(dir,'bundle');
+  const env={...process.env};delete env.GMT_ACTIVITY_ATTESTATION_SECRET;delete env.CLOUDFLARE_API_TOKEN;delete env.GMT_ACTIVITY_CLOUDFLARE_READ_TOKEN;
+  try {
+    let objectType;try {objectType=(await run('git',['cat-file','-t',sha],{env})).stdout.trim();}catch(_){fail('candidate Git commit could not be found');}
+    if(objectType!=='commit')fail('candidate Git object is not a commit');
+    await run('mkdir',['-p',source],{env});
+    try {await run('git',['archive','--format=tar','--output',archive,sha],{env});}catch(_){fail('candidate Git commit could not be archived');}
+    await run('tar',['-xf',archive,'-C',source],{env});
+    const config=join(source,'activity-test-build.toml');
+    await writeFile(config,'name = "gmt-activity-isolated-build"\nmain = "cloudflare-worker/test-only/activity-isolated-gateway.js"\ncompatibility_date = "2026-09-10"\n');
+    await run(cli,['deploy','--dry-run','--config',config,'--outdir',out],{cwd:source,env,maxBuffer:2_000_000});
+    return await readFile(join(out,'activity-isolated-gateway.js'));
+  } finally {await rm(dir,{recursive:true,force:true});}
 }
 export async function runHostedContract(manifest,secret,fetchImpl=fetch,control) {
   validateIsolation(manifest);
@@ -88,9 +114,16 @@ if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   try {
     if(!process.env.GMT_ACTIVITY_ISOLATION_MANIFEST)fail('isolated manifest is required');
     const manifest=JSON.parse(await readFile(process.env.GMT_ACTIVITY_ISOLATION_MANIFEST,'utf8'));
-    const cli=process.env.GMT_WRANGLER_BIN;if(!cli)fail('local Wrangler binary is required for control-plane verification');
-    const childEnv={...process.env,CLOUDFLARE_ACCOUNT_ID:manifest.accountId};
-    delete childEnv.GMT_ACTIVITY_ATTESTATION_SECRET;
+    validateIsolation(manifest);
+    const cli=process.env.GMT_WRANGLER_BIN,readToken=process.env.GMT_ACTIVITY_CLOUDFLARE_READ_TOKEN;
+    if(!cli || !readToken)fail('deployed artifact provenance requires Wrangler and an independently scoped Cloudflare read token');
+    const candidateBytes=await buildCandidateBundle(manifest.candidateSha,cli);
+    const response=await fetch(`https://api.cloudflare.com/client/v4/accounts/${manifest.accountId}/workers/workers/${manifest.workerName}/versions/${manifest.versionId}`,{headers:{Authorization:'Bearer '+readToken,Accept:'application/json'},redirect:'error'});
+    if(!response.ok)fail('deployed artifact provenance could not be read from Cloudflare');
+    const envelope=await response.json();if(!envelope?.success)fail('deployed artifact provenance request failed');
+    verifyDeployedArtifact(manifest,envelope.result,candidateBytes);
+    const childEnv={...process.env,CLOUDFLARE_ACCOUNT_ID:manifest.accountId,CLOUDFLARE_API_TOKEN:readToken};
+    delete childEnv.GMT_ACTIVITY_ATTESTATION_SECRET;delete childEnv.GMT_ACTIVITY_CLOUDFLARE_READ_TOKEN;
     const execute=promisify(execFile),options={env:childEnv,maxBuffer:4_000_000};
     const [versionRaw,deploymentsRaw]=await Promise.all([execute(cli,['versions','view',manifest.versionId,'--name',manifest.workerName,'--json'],options),execute(cli,['deployments','list','--name',manifest.workerName,'--json'],options)]);
     const control={accountId:manifest.accountId,workerName:manifest.workerName,version:JSON.parse(versionRaw.stdout),deployments:JSON.parse(deploymentsRaw.stdout)};

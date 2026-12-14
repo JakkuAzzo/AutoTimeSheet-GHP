@@ -65,6 +65,9 @@ try {
  assert.equal((await request(accounts,'/api/activity/operations/'+uncertainId+'/resolve','POST',{...review,extra:true})).status,400);
  assert.equal((await request(accounts,'/api/activity/operations/'+uncertainId+'/resolve','POST',review)).status,200);
  assert.equal(sql.prepare('SELECT reviewer_oid FROM xero_activity_operation_reviews WHERE operation_id=?').get(uncertainId).reviewer_oid,oidC);
+ const reviewedLog=await (await request(accounts,'/api/activity?scope=mine&type=xero_operation_reviewed')).json();assert.equal(reviewedLog.entries[0].review_operation_id,uncertainId);
+ assert.equal((await request(staff,'/api/activity/operations/'+uncertainId+'/review')).status,403);
+ assert.equal((await (await request(accounts,'/api/activity/operations/'+uncertainId+'/review')).json()).note,review.note);
  assert.equal((await request(admin,'/api/admin/users','POST',{...assignment,action:'revoke'})).status,200);
  assert.equal((await request(accounts,'/api/activity?scope=all')).status,403);
  assert.equal((await request(staff,'/api/activity?scope=invalid')).status,400);

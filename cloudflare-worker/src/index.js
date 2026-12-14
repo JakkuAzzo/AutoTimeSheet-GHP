@@ -1,4 +1,4 @@
-import { executeProviderOperation, providerFingerprint, listPendingProviderOperations, getPendingProviderOperation, acknowledgeProviderOperation, resolveProviderOperation } from './provider-operations.js';
+import { executeProviderOperation, providerFingerprint, listPendingProviderOperations, getPendingProviderOperation, acknowledgeProviderOperation, resolveProviderOperation, getProviderOperationReview } from './provider-operations.js';
 import { activityStatement, recordActivity, listActivity, parseActivityCursor } from './activity-log.js';
 import { offsiteAppointmentsEndpoint } from './offsite-appointments.js';
 import { addCellRecord, listCellRecords, removeCellRecord, updateCellRecord, validateCellRecord } from './receivables-cell-records.js';
@@ -5722,6 +5722,8 @@ async function handle(request, env, ctx) {
     await resolveProviderOperation(env.DB,decodeURIComponent(operationResolveMatch[1]),identity,review);
     return json({ok:true},200,origin || '');
   }
+  const operationReviewMatch=url.pathname.match(/^\/api\/activity\/operations\/([^/]+)\/review$/);
+  if (operationReviewMatch && request.method==='GET') return json(await getProviderOperationReview(env.DB,decodeURIComponent(operationReviewMatch[1]),identity),200,origin || '');
   const operationEvidenceMatch=url.pathname.match(/^\/api\/activity\/operations\/([^/]+)\/evidence$/);
   if (operationEvidenceMatch && request.method === 'GET') {
     return json(await providerOperationEvidence(env,identity,decodeURIComponent(operationEvidenceMatch[1])),200,origin || '');

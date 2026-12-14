@@ -46,7 +46,7 @@ export async function listActivity(db, identity, before = '', scope = 'all', fil
   if (before) {clauses.push('id < ?');bindings.push(before);}
   if (filters.actor?.trim()) {clauses.push('(instr(lower(actor_name),lower(?))>0 OR instr(lower(actor_upn),lower(?))>0)');bindings.push(filters.actor.trim(),filters.actor.trim());}
   if (filters.type) {clauses.push('event_type=?');bindings.push(filters.type);}
-  const query=`SELECT id,event_type,actor_name,actor_upn,subject_oid,subject_upn,target_reference,target_id,reference_type,outcome,occurred_at
+  const query=`SELECT id,event_type,actor_name,actor_upn,subject_oid,subject_upn,target_reference,target_id,reference_type,outcome,occurred_at,CASE WHEN event_type='xero_operation_reviewed' OR (event_type IN ('xero_invoice_create','xero_invoice_update','xero_invoice_send','xero_invoice_delete') AND outcome IN ('unresolved','partially_confirmed')) THEN substr(event_key,16,36) ELSE '' END AS review_operation_id
     FROM portal_activity ${clauses.length ? 'WHERE '+clauses.join(' AND ') : ''} ORDER BY id DESC LIMIT 101`;
   const result=await db.prepare(query).bind(...bindings).all();
   const rows=result.results || [], entries=rows.slice(0,100);

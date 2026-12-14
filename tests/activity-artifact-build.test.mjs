@@ -1,0 +1,13 @@
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {buildCandidateBundle} from './activity-hosted-contract.mjs';
+const cli=process.env.GMT_WRANGLER_BIN;if(!cli)throw new Error('GMT_WRANGLER_BIN is required');
+const sha=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
+const bytes=await buildCandidateBundle(sha,cli);
+assert.ok(Buffer.isBuffer(bytes) && bytes.length>1000);
+assert.match(bytes.toString('utf8'),/Fixture unavailable/);
+assert.deepEqual(await buildCandidateBundle(sha,cli),bytes,'building the same Git commit in a different temporary directory must produce the same artifact');
+await assert.rejects(()=>buildCandidateBundle('0'.repeat(40),cli),/candidate|git|object/i);
+const tree=execFileSync('git',['rev-parse','HEAD^{tree}'],{encoding:'utf8'}).trim();
+await assert.rejects(()=>buildCandidateBundle(tree,cli),/candidate|commit/i);
+console.log('Git candidate bundle provenance test passed');

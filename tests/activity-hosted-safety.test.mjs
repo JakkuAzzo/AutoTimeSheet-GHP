@@ -1,8 +1,16 @@
 import assert from 'node:assert/strict';
 import {createHmac} from 'node:crypto';
-import {validateIsolation, validateControlPlane, runHostedContract} from './activity-hosted-contract.mjs';
+import {mkdtemp,writeFile} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join} from 'node:path';import {spawnSync} from 'node:child_process';
+import {validateIsolation, validateControlPlane, runHostedContract, verifyDeployedArtifact} from './activity-hosted-contract.mjs';
 const good={baseUrl:'https://gmt-activity-isolated-20261214.raspy-breeze-e230.workers.dev',accountId:'a'.repeat(32),workerName:'gmt-activity-isolated-20261214',versionId:'11111111-1111-4111-8111-111111111111',databaseId:'22222222-2222-4222-8222-222222222222',databaseMarker:'activity-fixture-7f14',candidateSha:'a'.repeat(40),dispatchEnabled:false,providerMode:'mock'};
 assert.doesNotThrow(()=>validateIsolation(good));
+const temp=await mkdtemp(join(tmpdir(),'gmt-hosted-provenance-')),manifestPath=join(temp,'manifest.json');await writeFile(manifestPath,JSON.stringify(good));
+const cliRun=spawnSync(process.execPath,[new URL('./activity-hosted-contract.mjs',import.meta.url).pathname],{env:{...process.env,GMT_ACTIVITY_ISOLATION_MANIFEST:manifestPath,GMT_WRANGLER_BIN:process.execPath,GMT_ACTIVITY_CLOUDFLARE_READ_TOKEN:'',GMT_ACTIVITY_ATTESTATION_SECRET:'test-secret-with-at-least-32-bytes-long'},encoding:'utf8'});
+assert.notEqual(cliRun.status,0);assert.match(cliRun.stderr,/deployed artifact provenance/i);
+const moduleBytes=Buffer.from('candidate-bundle');const versionArtifact={id:good.versionId,main_module:'activity-isolated-gateway.js',modules:[{name:'activity-isolated-gateway.js',content_base64:moduleBytes.toString('base64')}]};
+assert.doesNotThrow(()=>verifyDeployedArtifact(good,versionArtifact,moduleBytes));
+assert.throws(()=>verifyDeployedArtifact(good,{...versionArtifact,modules:[{...versionArtifact.modules[0],content_base64:Buffer.from('different').toString('base64')}]},moduleBytes),/artifact/i);
+assert.throws(()=>verifyDeployedArtifact(good,{...versionArtifact,modules:[...versionArtifact.modules,{name:'extra.js',content_base64:'YQ=='}]},moduleBytes),/artifact/i);
 const control={accountId:good.accountId,workerName:good.workerName,version:{id:good.versionId,resources:{bindings:[{name:'DB',type:'d1',database_id:good.databaseId},{name:'CF_VERSION_METADATA',type:'version_metadata'},...Object.entries({ACTIVITY_TEST_ONLY:'true',DISPATCH_ENABLED:'false',PROVIDER_MODE:'mock',ACTIVITY_TEST_MARKER:good.databaseMarker,ACTIVITY_TEST_DATABASE_ID:good.databaseId,ACTIVITY_TEST_CANDIDATE_SHA:good.candidateSha,ACTIVITY_TEST_WORKER_NAME:good.workerName,ACTIVITY_TEST_ACCOUNT_ID:good.accountId,ACTIVITY_TEST_BASE:good.baseUrl}).map(([name,text])=>({name,type:'plain_text',text})),{name:'ACTIVITY_TEST_SECRET',type:'secret_text'},{name:'ACTIVITY_TEST_PRIVATE_JWK',type:'secret_text'}]}},deployments:[{created_on:'2026-12-14T00:00:00Z',versions:[{version_id:good.versionId,percentage:100}]}]};
 assert.doesNotThrow(()=>validateControlPlane(good,control));
 assert.throws(()=>validateControlPlane(good,{...control,version:{...control.version,resources:{bindings:[{name:'DB',type:'d1',database_id:'911701fb-bad4-4615-a715-98f92b41144c'}]}}}),/isolat|binding/i);
