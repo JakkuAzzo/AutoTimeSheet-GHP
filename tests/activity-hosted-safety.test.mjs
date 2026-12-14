@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';
+import {createHmac} from 'node:crypto';
+import {validateIsolation, runHostedContract} from './activity-hosted-contract.mjs';
+const good={baseUrl:'https://gmt-activity-isolated-20261214.raspy-breeze-e230.workers.dev',accountId:'a'.repeat(32),workerName:'gmt-activity-isolated-20261214',versionId:'11111111-1111-4111-8111-111111111111',databaseId:'22222222-2222-4222-8222-222222222222',databaseMarker:'activity-fixture-7f14',candidateSha:'a'.repeat(40),dispatchEnabled:false,providerMode:'mock'};
+assert.doesNotThrow(()=>validateIsolation(good));
+for(const bad of [{...good,baseUrl:'https://gmt-services.co.uk'},{...good,workerName:'gmt-portal-api'},{...good,databaseId:'911701fb-bad4-4615-a715-98f92b41144c'},{...good,dispatchEnabled:true},{...good,providerMode:'xero'},{...good,versionId:''},{...good,baseUrl:'https://gmt-portal-api.raspy-breeze-e230.workers.dev'}])assert.throws(()=>validateIsolation(bad),/isolat|production|invalid/i);
+let calls=0;await assert.rejects(()=>runHostedContract({...good,dispatchEnabled:true},'test-secret-with-at-least-32-bytes-long',async()=>{calls++;}),/isolat/i);assert.equal(calls,0);
+await assert.rejects(()=>runHostedContract(good,'test-secret-with-at-least-32-bytes-long',async()=>{calls++;return new Response('{}')}),/attest/i);assert.equal(calls,1);
+const fake=async(url,init)=>{calls++;const body=JSON.parse(init.body);if(url.endsWith('/__activity-test/attest')){const proof={...good,nonce:body.nonce};const signature=createHmac('sha256','test-secret-with-at-least-32-bytes-long').update(JSON.stringify(proof)).digest('hex');return Response.json({proof,signature});}return Response.json({ok:true,checks:['own-isolation','shared-access','timesheet-atomicity','reconciliation-atomicity','retry-safety','provider-unresolved']});};
+await assert.rejects(()=>runHostedContract(good,'test-secret-with-at-least-32-bytes-long',fake),/adapter.*not configured/i);
+console.log('hosted activity isolation gate tests passed');

@@ -5676,6 +5676,14 @@ async function handle(request, env, ctx) {
   if (url.pathname === '/api/activity/operations' && request.method === 'GET') {
     return json({operations:await listPendingProviderOperations(env.DB,identity,url.searchParams.get('scope') || 'mine')},200,origin || '');
   }
+  if (url.pathname === '/api/activity/pending-images' && request.method === 'GET') {
+    requireXeroAdmin(identity);
+    const scope=url.searchParams.get('scope') || 'mine';
+    if (!['mine','all'].includes(scope)) throw Object.assign(new Error('Invalid activity scope'),{status:400});
+    if (scope==='all' && !identity.isAdmin && !identity.canViewAllActivity) throw Object.assign(new Error('Activity is restricted to approved users'),{status:403});
+    const result=await env.DB.prepare(`SELECT upload_id,entry_id,tenant_id,created_at FROM receivables_pending_images WHERE (?='all' OR actor_oid=?) ORDER BY created_at DESC LIMIT 100`).bind(scope,identity.oid).all();
+    return json({images:result.results || []},200,origin || '');
+  }
   const operationEvidenceMatch=url.pathname.match(/^\/api\/activity\/operations\/([^/]+)\/evidence$/);
   if (operationEvidenceMatch && request.method === 'GET') {
     return json(await providerOperationEvidence(env,identity,decodeURIComponent(operationEvidenceMatch[1])),200,origin || '');

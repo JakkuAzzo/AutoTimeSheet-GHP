@@ -4,6 +4,7 @@
   var more=document.querySelector('[data-activity-more]'), scope=document.querySelector('[data-activity-scope]');
   var scopeControl=document.querySelector('[data-activity-scope-control]');
   var operationList=document.querySelector('[data-activity-operations]'), operationStatus=document.querySelector('[data-activity-operation-status]');
+  var pendingSection=document.querySelector('[data-pending-images]'), pendingStatus=document.querySelector('[data-pending-images-status]'), pendingList=document.querySelector('[data-pending-images-list]');
   var cursor=null, generation=0;
   var accessReady=window.GMTPortalApi && typeof window.GMTPortalApi.access==='function' ? window.GMTPortalApi.access().catch(function(){return null;}) : Promise.resolve(null);
   accessReady.then(function(access){if(access && access.canViewAllActivity)scopeControl.hidden=false;});
@@ -30,7 +31,7 @@
   async function load(append) {
     var current=++generation, selected=scope.value;
     status.textContent='Loading activity…';more.disabled=true;
-    if (!append) {list.replaceChildren();operationList.replaceChildren();cursor=null;more.hidden=true;}
+    if (!append) {list.replaceChildren();operationList.replaceChildren();pendingList.replaceChildren();cursor=null;more.hidden=true;}
     var params='?scope='+encodeURIComponent(selected)+(append && cursor ? '&before='+encodeURIComponent(cursor) : '');
     try {
       var data=await window.GMTPortalApi.request('/api/activity'+params);
@@ -68,6 +69,16 @@
       });
       operationStatus.textContent=open.operations.length ? 'Check these in Xero before attempting the action again.' : 'No operations are awaiting review.';
     } catch(error) {if(current===generation)operationStatus.textContent=error.message || 'Operation status could not be loaded.';}
+    var pendingPermissions=await accessReady;
+    if(current!==generation || !pendingPermissions || !pendingPermissions.isXeroAdmin)return;
+    pendingSection.hidden=false;pendingStatus.textContent='Checking uploads…';
+    try {
+      var uploads=await window.GMTPortalApi.request('/api/activity/pending-images?scope='+encodeURIComponent(selected));
+      if(current!==generation)return;
+      if(!uploads || !Array.isArray(uploads.images))throw new Error('Upload status is unavailable');
+      uploads.images.forEach(function(upload){var item=document.createElement('li');item.textContent='Entry '+upload.entry_id+' · upload '+upload.upload_id+' · '+formatDate(upload.created_at);pendingList.appendChild(item);});
+      pendingStatus.textContent=uploads.images.length ? 'Review these uploads before changing any SharePoint files.' : 'No uploads are awaiting review.';
+    } catch(error){if(current===generation)pendingStatus.textContent=error.message || 'Upload status could not be loaded.';}
   }
   document.querySelector('[data-activity-refresh]').addEventListener('click',function(){load(false);});
   more.addEventListener('click',function(){load(true);});
