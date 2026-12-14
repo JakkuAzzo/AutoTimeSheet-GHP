@@ -80,6 +80,10 @@ for (const [days,stage] of [[0,0],[29,0],[30,1],[36,1],[37,2],[44,2],[45,3],[51,
   assert.equal(result.daysInStage, stage===0 ? days : days-[0,30,37,45,52,61,68,75][stage]);
 }
 assert.equal(collectionsStage('2026-10-28','2026-12-03').daysInStage,6,'36 days overdue should display 6 days within Stage 1');
+const collectionCounter = require('../tools/receivables-model.js').collectionCounter;
+assert.equal(collectionCounter(collectionsStage('2026-10-28','2026-12-03')),'6 days overdue');
+assert.equal(collectionCounter(collectionsStage('2026-10-19','2026-12-03')),'0 days in this stage','the start of a later stage must not imply the invoice is newly overdue');
+assert.equal(collectionCounter(collectionsStage('2026-12-03','2026-12-03')),'Due today · 0 days');
 assert.equal(collectionsStage('2026-12-04','2026-12-03'),null);
 assert.equal(collectionsStage('2026-02-30','2026-12-03'),null);
 
