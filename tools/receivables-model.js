@@ -65,6 +65,12 @@
     var stageStart=[0,30,37,45,52,61,68,75][stage];
     return {days:days,daysInStage:stage===0 ? days : days-stageStart,stage:stage};
   }
+  function collectionCounter(stage) {
+    if (!stage) return '';
+    if (stage.days === 0) return 'Due today · 0 days';
+    if (stage.stage > 0 && stage.daysInStage === 0) return '0 days in this stage';
+    return stage.daysInStage + (stage.daysInStage === 1 ? ' day overdue' : ' days overdue');
+  }
   function dateCountdown(dueDate, today) {
     var due=String(dueDate || '').slice(0,10), date=new Date(due+'T00:00:00Z'), now=new Date(today+'T00:00:00Z');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(due) || !Number.isFinite(date.getTime()) || date.toISOString().slice(0,10)!==due || !Number.isFinite(now.getTime())) return null;
@@ -102,5 +108,5 @@
     var next = months.findIndex(function (m) { return m > month; });
     return (next < 0 ? months.length : next) / months.length;
   }
-  return { dueBucket:dueBucket, visiblePeriod:visiblePeriod, dateCountdown:dateCountdown, collectionsStage:collectionsStage, followupChoice:followupChoice, splitOutstanding:splitOutstanding, dueCutoffPosition:dueCutoffPosition, resizePeriod:resizePeriod, groupInvoices: groupInvoices, filterInvoices: filterInvoices, monthlyTotals: monthlyTotals, axisScale:axisScale, barPercent:barPercent, togglePeriod:togglePeriod };
+  return { dueBucket:dueBucket, visiblePeriod:visiblePeriod, dateCountdown:dateCountdown, collectionsStage:collectionsStage, collectionCounter:collectionCounter, followupChoice:followupChoice, splitOutstanding:splitOutstanding, dueCutoffPosition:dueCutoffPosition, resizePeriod:resizePeriod, groupInvoices: groupInvoices, filterInvoices: filterInvoices, monthlyTotals: monthlyTotals, axisScale:axisScale, barPercent:barPercent, togglePeriod:togglePeriod };
 }));
