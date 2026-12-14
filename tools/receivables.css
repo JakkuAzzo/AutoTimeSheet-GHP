@@ -117,3 +117,4 @@ button.cell-bubble { text-align:left; cursor:pointer; color:inherit; width:100%;
 
 .receivable-grid[data-table-kind="paid"][data-followups-visible="false"] tr > :nth-child(n+6) { display:none; }
 .paid-columns-toggle { white-space:nowrap; }
+.status-reconciliation-warning { display:block; max-width:18rem; margin-top:.35rem; color:#8b2f1b; font-weight:600; }

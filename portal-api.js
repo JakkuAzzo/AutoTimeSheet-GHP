@@ -510,6 +510,7 @@
   }
   function receivablesCellRecords(tenantId) { return request('/api/xero/receivables/cell-records?tenantId=' + encodeURIComponent(tenantId)); }
   function addReceivablesCellRecord(tenantId, invoiceId, data) { return request('/api/xero/receivables/cell-records/' + encodeURIComponent(invoiceId), {method:'POST',body:Object.assign({},data,{tenant_id:tenantId})}); }
+  function updateReceivablesCellRecord(tenantId, id, data) { return request('/api/xero/receivables/cell-records/' + encodeURIComponent(id) + '?tenantId=' + encodeURIComponent(tenantId), {method:'PUT',body:Object.assign({},data,{tenant_id:tenantId})}); }
   function removeReceivablesCellRecord(tenantId, id) { return request('/api/xero/receivables/cell-records/' + encodeURIComponent(id) + '?tenantId=' + encodeURIComponent(tenantId), {method:'DELETE'}); }
   function receivablesCellImage(tenantId, id) { return request('/api/xero/receivables/cell-records/' + encodeURIComponent(id) + '/image?tenantId=' + encodeURIComponent(tenantId)); }
   function receivablesFollowups(tenantId) {
@@ -654,6 +655,7 @@
     updateReceivablesSharedCache: updateReceivablesSharedCache,
     receivablesCellRecords: receivablesCellRecords,
     addReceivablesCellRecord: addReceivablesCellRecord,
+    updateReceivablesCellRecord: updateReceivablesCellRecord,
     receivablesCellImage: receivablesCellImage,
     removeReceivablesCellRecord: removeReceivablesCellRecord,
     receivablesFollowups: receivablesFollowups,

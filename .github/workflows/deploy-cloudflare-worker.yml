@@ -6,6 +6,9 @@ on:
     paths:
       - 'cloudflare-worker/**'
       - 'tests/xero-integration-contract.mjs'
+      - 'tests/xero-status-health.test.mjs'
+      - 'tests/receivables-cell-records.test.mjs'
+      - 'tests/receivables.test.cjs'
       - 'package.json'
       - 'package-lock.json'
       - '.github/workflows/deploy-cloudflare-worker.yml'
@@ -38,6 +41,9 @@ jobs:
 
       - name: Verify Xero integration contract
         run: npm run test:xero:integration-contract
+
+      - name: Verify receivables status and follow-up entries
+        run: node --test tests/xero-status-health.test.mjs && node tests/receivables-cell-records.test.mjs && node tests/receivables.test.cjs
 
       - name: Apply production D1 migrations
         uses: cloudflare/wrangler-action@v4
