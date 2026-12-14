@@ -4786,7 +4786,7 @@ async function cellActivityReference(env, connection, entryId) {
   const row = await env.DB.prepare('SELECT invoice_id FROM receivables_cell_records WHERE tenant_id=? AND id=? AND deleted_at IS NULL').bind(connection.tenant_id,entryId).first();
   return activityInvoiceReference(env,connection,row?.invoice_id || '');
 }
-async function publishReceivablesSharedSnapshot(env, connection, snapshot, version) {
+async function publishReceivablesSharedSnapshot(env, connection, snapshot, version, identity) {
   const folder = `Invoices/Xero/${archiveFilename(connection.tenant_id)}/Receivables`;
   const path = `${folder}/snapshot-${crypto.randomUUID()}.json`;
   const payload = JSON.stringify(snapshot);
@@ -4794,7 +4794,7 @@ async function publishReceivablesSharedSnapshot(env, connection, snapshot, versi
   await ensureSharePointFolder(env, folder);
   const response = await graphSharePointRequest(env, `/root:/${encodeDrivePath(path)}:/content`, {method:'PUT',headers:{'content-type':'application/json',accept:'application/json'},body:payload});
   if (!response.ok) throw Object.assign(new Error('Shared receivables snapshot could not be saved'),{status:503});
-  const nextVersion = await publishPointer(env.DB, connection.tenant_id, path, snapshot.refreshed_at, await sha256Base64Url(payload), version);
+  const nextVersion = await publishPointer(env.DB, connection.tenant_id, path, snapshot.refreshed_at, await sha256Base64Url(payload), version, identity);
   return {version:nextVersion,snapshot};
 }
 async function readReceivablesXeroPage(settings, token, connection, cutoff, scope, page, ids) {
@@ -4854,8 +4854,7 @@ async function sharedReceivablesEndpoint(request, env, identity, origin) {
     try { await checkBaselineFromXero(invoices, page => readReceivablesXeroPage(settings,token,connection,'','baseline',page)); }
     catch (error) { throw receivablesRefreshError(error); }
     const timestamp = body.pages[0].captured_at;
-    const published = await publishReceivablesSharedSnapshot(env,connection,{schema_version:1,complete:true,tenant_id:connection.tenant_id,tenant_name:connection.tenant_name,refreshed_at:timestamp,older_paid_as_of:timestamp,cutoff:fiveYearCutoff(timestamp),invoices},0);
-    await tryRecordActivity(env.DB, identity, 'xero_snapshot_refreshed', { key:`xero-snapshot:${connection.tenant_id}:${published.version}` });
+    const published = await publishReceivablesSharedSnapshot(env,connection,{schema_version:1,complete:true,tenant_id:connection.tenant_id,tenant_name:connection.tenant_name,refreshed_at:timestamp,older_paid_as_of:timestamp,cutoff:fiveYearCutoff(timestamp),invoices},0,identity);
     return json(published,200,origin || '');
   }
   if (body.mode !== 'refresh' || !current.snapshot) throw Object.assign(new Error('A complete shared snapshot is required before refreshing'),{status:400});
@@ -4864,8 +4863,7 @@ async function sharedReceivablesEndpoint(request, env, identity, origin) {
   try { invoices = await refreshFromXero({baseline:current.snapshot.invoices,cutoff,fetchPage:(scope,page,ids) => readReceivablesXeroPage(settings,token,connection,cutoff,scope,page,ids)}); }
   catch (error) { throw receivablesRefreshError(error); }
   const snapshot = {schema_version:1,complete:true,tenant_id:connection.tenant_id,tenant_name:connection.tenant_name,refreshed_at:timestamp,older_paid_as_of:current.snapshot.older_paid_as_of,cutoff,invoices};
-  const published = await publishReceivablesSharedSnapshot(env,connection,snapshot,current.version);
-  await tryRecordActivity(env.DB, identity, 'xero_snapshot_refreshed', { key:`xero-snapshot:${connection.tenant_id}:${published.version}` });
+  const published = await publishReceivablesSharedSnapshot(env,connection,snapshot,current.version,identity);
   return json(published,200,origin || '');
 }
 

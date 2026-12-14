@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { readFileSync } from 'node:fs';
+import { publishPointer } from '../cloudflare-worker/src/receivables-shared-cache.js';
+const sql=new DatabaseSync(':memory:');
+for(const f of ['0019_receivables_cache_snapshots.sql','0024_activity_log.sql','0025_activity_contract.sql'])sql.exec(readFileSync(new URL('../cloudflare-worker/migrations/'+f,import.meta.url),'utf8'));
+sql.exec('CREATE TABLE activity_batch_assertion(value INTEGER NOT NULL CONSTRAINT activity_mutation_changed CHECK(value=1))');
+const db={prepare(query){return {bind(...args){return {async run(){return {meta:{changes:Number(sql.prepare(query).run(...args).changes)}}},async first(){return sql.prepare(query).get(...args)||null},async all(){return {results:sql.prepare(query).all(...args)}}};}};},async batch(stmts){sql.exec('BEGIN');try{const out=[];for(const stmt of stmts)out.push(await stmt.run());sql.exec('COMMIT');return out;}catch(e){sql.exec('ROLLBACK');throw e;}}};
+const actor={oid:'accounts',upn:'accounts@gmt.test',name:'Accounts'};
+assert.equal(await publishPointer(db,'tenant','path','2026-12-14T00:00:00Z','hash',0,actor),1);
+assert.equal(sql.prepare('SELECT count(*) n FROM portal_activity').get().n,1);
+await assert.rejects(()=>publishPointer(db,'tenant','stale','2026-12-14T01:00:00Z','hash2',0,actor),/changed/i);
+assert.equal(sql.prepare('SELECT count(*) n FROM portal_activity').get().n,1);
+sql.exec("CREATE TRIGGER reject_activity BEFORE INSERT ON portal_activity BEGIN SELECT RAISE(ABORT,'event failure'); END");
+await assert.rejects(()=>publishPointer(db,'tenant','new-path','2026-12-14T02:00:00Z','hash3',1,actor),/event failure/);
+assert.equal(sql.prepare('SELECT version FROM receivables_cache_snapshots WHERE tenant_id=?').get('tenant').version,1);
+console.log('provider snapshot atomicity tests passed');

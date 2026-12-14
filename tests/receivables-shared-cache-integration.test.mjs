@@ -3,8 +3,9 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {encryptXeroSecret,listXeroInvoices,sharedReceivablesEndpoint,xeroSettings} from '../cloudflare-worker/src/index.js';
 const sql=new DatabaseSync(':memory:');
-for(const filename of ['0002_xero.sql','0016_xero_refresh_locks.sql','0019_receivables_cache_snapshots.sql']) sql.exec(readFileSync(new URL('../cloudflare-worker/migrations/'+filename,import.meta.url),'utf8'));
+for(const filename of ['0002_xero.sql','0016_xero_refresh_locks.sql','0019_receivables_cache_snapshots.sql','0024_activity_log.sql','0025_activity_contract.sql']) sql.exec(readFileSync(new URL('../cloudflare-worker/migrations/'+filename,import.meta.url),'utf8'));
 const db={prepare(statement){return {bind(...args){const stmt=sql.prepare(statement);return {async first(){return stmt.get(...args)||null},async all(){return {results:stmt.all(...args)}},async run(){return {meta:{changes:Number(stmt.run(...args).changes)}}}}},async all(){return {results:sql.prepare(statement).all()}}}},async batch(statements){sql.exec('BEGIN');try{const out=[];for(const s of statements)out.push(await s.run());sql.exec('COMMIT');return out}catch(e){sql.exec('ROLLBACK');throw e}}};
+sql.exec('CREATE TABLE activity_batch_assertion(value INTEGER NOT NULL CONSTRAINT activity_mutation_changed CHECK(value=1))');
 const env={DB:db,ENTRA_TENANT_ID:'cache-test',XERO_CLIENT_ID:'client',XERO_CLIENT_SECRET:'secret',XERO_REDIRECT_URI:'https://example.test/callback',XERO_TOKEN_ENCRYPTION_KEY:Buffer.alloc(32,9).toString('base64url'),XERO_API_URL:'https://xero.test',XERO_TOKEN_URL:'https://token.xero.test',SHAREPOINT_GRAPH_CLIENT_ID:'graph',SHAREPOINT_GRAPH_CLIENT_SECRET:'secret',SHAREPOINT_SITE_ID:'testsite',SHAREPOINT_DRIVE_ID:'testdrive'};
 const encrypted=await encryptXeroSecret('first-refresh',xeroSettings(env));
 sql.prepare('INSERT INTO xero_connections (tenant_id,connection_id,tenant_name,tenant_type,scopes,refresh_token_ciphertext,refresh_token_iv,connected_by_oid,connected_by_upn,connected_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)').run('tenant-1','connection-1','Test Org','ORGANISATION','accounting.invoices',encrypted.ciphertext,encrypted.iv,'owner','accounts@example.test','2026-01-01','2026-01-01');
@@ -33,7 +34,7 @@ globalThis.fetch=async (input,init={})=>{
  }
  throw new Error('Unexpected fixture request: '+u);
 };
-const identity={isXeroAdmin:true,upn:'accounts@example.test'}, origin='https://example.test';
+const identity={isXeroAdmin:true,oid:'accounts-test',upn:'accounts@example.test',name:'Accounts'}, origin='https://example.test';
 const request=(method,body)=>new Request('https://example.test/api/xero/receivables/shared-cache?tenantId=tenant-1',{method,headers:{'content-type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
 try {
  const noCache=await sharedReceivablesEndpoint(request('GET'),env,identity,origin); assert.equal((await noCache.json()).snapshot,null);

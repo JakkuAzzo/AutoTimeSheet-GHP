@@ -1,3 +1,4 @@
+import { commitActivityMutation } from './activity-log.js';
 // Pure reconciliation: published snapshots must not lose records when Xero
 // moves invoices between the recent, old-open, paid and voided sets.
 export function fiveYearCutoff(value) {
@@ -116,10 +117,10 @@ export async function verifyPages(keyBytes,pages,tenantId) {
   }
   return result;
 }
-export async function publishPointer(db,tenant,path,refreshedAt,contentHash,expectedVersion) {
-  const result = expectedVersion === 0
-    ? await db.prepare('INSERT INTO receivables_cache_snapshots (tenant_id, snapshot_path, refreshed_at, content_hash, version) VALUES (?, ?, ?, ?, 1) ON CONFLICT(tenant_id) DO NOTHING').bind(tenant,path,refreshedAt,contentHash).run()
-    : await db.prepare('UPDATE receivables_cache_snapshots SET snapshot_path=?, refreshed_at=?, content_hash=?, version=version+1 WHERE tenant_id=? AND version=?').bind(path,refreshedAt,contentHash,tenant,expectedVersion).run();
-  if (Number(result?.meta?.changes||0)!==1) throw Object.assign(new Error('The shared snapshot changed during refresh; reload it and try again'),{status:409});
+export async function publishPointer(db,tenant,path,refreshedAt,contentHash,expectedVersion,identity) {
+  const mutation = expectedVersion === 0
+    ? await db.prepare('INSERT INTO receivables_cache_snapshots (tenant_id, snapshot_path, refreshed_at, content_hash, version) VALUES (?, ?, ?, ?, 1) ON CONFLICT(tenant_id) DO NOTHING').bind(tenant,path,refreshedAt,contentHash)
+    : await db.prepare('UPDATE receivables_cache_snapshots SET snapshot_path=?, refreshed_at=?, content_hash=?, version=version+1 WHERE tenant_id=? AND version=?').bind(path,refreshedAt,contentHash,tenant,expectedVersion);
+  await commitActivityMutation(db,mutation,identity,{key:`xero-snapshot:${tenant}:${expectedVersion+1}`,type:'xero_snapshot_refreshed',outcome:'confirmed'},'The shared snapshot changed during refresh; reload it and try again');
   return expectedVersion+1;
 }
