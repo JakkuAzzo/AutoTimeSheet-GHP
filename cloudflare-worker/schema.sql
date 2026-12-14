@@ -371,3 +371,19 @@ CREATE TABLE IF NOT EXISTS receivables_cell_records (
   updated_at TEXT, updated_by TEXT
 );
 CREATE INDEX IF NOT EXISTS receivables_cell_records_tenant ON receivables_cell_records(tenant_id, invoice_id, field, created_at);
+
+-- Minimal portal activity. Never store note bodies, tokens or financial data.
+CREATE TABLE IF NOT EXISTS portal_activity (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  event_key TEXT NOT NULL UNIQUE, event_type TEXT NOT NULL,
+  actor_oid TEXT NOT NULL, actor_upn TEXT NOT NULL, actor_name TEXT NOT NULL,
+  target_reference TEXT NOT NULL DEFAULT '', occurred_at TEXT NOT NULL,
+  subject_oid TEXT NOT NULL DEFAULT '', subject_upn TEXT NOT NULL DEFAULT '',
+  target_id TEXT NOT NULL DEFAULT '', reference_type TEXT NOT NULL DEFAULT '',
+  outcome TEXT NOT NULL DEFAULT 'confirmed', event_fingerprint TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS portal_activity_order ON portal_activity(id DESC);
+CREATE INDEX IF NOT EXISTS portal_activity_actor_order ON portal_activity(actor_oid, actor_upn, id DESC);
+CREATE TRIGGER IF NOT EXISTS portal_activity_key_conflict BEFORE INSERT ON portal_activity
+WHEN EXISTS (SELECT 1 FROM portal_activity WHERE event_key=NEW.event_key AND event_fingerprint<>NEW.event_fingerprint)
+BEGIN SELECT RAISE(ABORT, 'Activity event key conflict'); END;

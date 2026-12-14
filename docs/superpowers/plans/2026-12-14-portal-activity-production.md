@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Full portal administrator is the initial viewer; use verified actor identity and distinguish acting on behalf of another employee.
+- Every user can see their own events; full portal administrators and specifically approved Accounts users with a dedicated activity-log role can also see all events; use verified actor identity and distinguish acting on behalf of another employee.
 - Never store tokens, note text, attachments, timesheet rows, financial amounts or raw requests in activity entries.
 - Portal submission is not proof of delivery; delivery receipt events are future scope. Xero snapshot publication is not a Xero mutation.
 - No automatic replay of uncertain external operations; no production queues, provider changes, migrations or deployment without explicit approval.
@@ -22,7 +22,7 @@
 ## Review Focus
 
 - D1 event failure must roll back the associated local mutation, including versions and revision checks (Tasks 2–3).
-- An authenticated non-admin, malformed cursor or forged actor/session ID must not expose other users' data or impersonate them (Tasks 1, 4 and 6).
+- An authenticated ordinary user, malformed cursor or forged actor/session ID must not expose other users' data or impersonate them (Tasks 1, 4 and 6).
 - A timeout after a provider may have acted must remain unresolved, without replay or an invented success (Task 5).
 - A retried request, stale edit or concurrent pointer update must create at most one accurate event (Tasks 2–5).
 - Missing invoice number, DST transition, HTML-like names and failed list requests must remain comprehensible and safe (Tasks 3 and 6).
@@ -35,7 +35,7 @@
 
 **Interfaces:** Produce `activityStatement(db, identity, event)` returning a D1 prepared statement, and `listActivity(db, identity, before)` returning `{entries, next}`. Event fields: stable event key, type, actor OID/UPN/name, optional subject OID/UPN, target ID/reference, outcome, server UTC timestamp. Each type has a fixed allowed outcome and reference length.
 
-- [ ] Write failing tests for authenticated actor binding, event-type/outcome allowlist, redaction, same key idempotency, key reuse with a conflicting canonical fingerprint rejection and admin-only bounded keyset pagination, including invalid cursors and non-admin denial.
+- [ ] Write failing tests for authenticated actor binding, event-type/outcome allowlist, redaction, same key idempotency, key reuse with a conflicting canonical fingerprint rejection and authorised-viewer-only bounded keyset pagination, including invalid cursors and non-admin denial.
 - [ ] Run `node tests/activity-contract.test.mjs`; confirm the contract tests fail against the prototype.
 - [ ] Implement the prepared statement and validation, indexes and safe migration. Before altering migration 0024, verify it has never run anywhere; otherwise add a new forward-only migration. Keep table compatible with existing candidate data.
 - [ ] Run `node tests/activity-contract.test.mjs && node tests/activity-log.test.mjs`; both pass. Commit this task.
@@ -88,9 +88,9 @@
 
 **Files:** Modify `portal/activity.html`, `portal/activity.js`, `portal/dashboard-updates.js`, `cloudflare-worker/src/index.js`; extend `tests/activity-ui.test.mjs`; create `tests/activity-access.test.mjs`.
 
-**Interfaces:** `GET /api/admin/activity?before=<id>` returns Task 1 `{entries,next}`; each UI row renders actor, action-specific outcome, typed target when available and UK-local timestamp. Only the validated `isAdmin` role may query all events.
+**Interfaces:** `GET /api/admin/activity?before=<id>` returns Task 1 `{entries,next}`; each UI row renders actor, action-specific outcome, typed target when available and UK-local timestamp. Every validated user can query their own events; only `isAdmin` or a dedicated explicitly assigned activity-log role may query all events. Xero access alone is insufficient.
 
-- [ ] Test admin/staff API authorization, browser direct navigation, retries and error states, cursor validation, pagination after inserts, XSS-like actor/reference text, missing references, daylight-saving transition and a visible unresolved-provider outcome.
+- [ ] Test administrator, specifically approved Accounts, unapproved Accounts and ordinary staff own/all API authorization, browser direct navigation, retries and error states, cursor validation, pagination after inserts, XSS-like actor/reference text, missing references, daylight-saving transition and a visible unresolved-provider outcome.
 - [ ] Run `node tests/activity-access.test.mjs && node tests/activity-ui.test.mjs`; confirm failures until implemented.
 - [ ] Implement accessible status/refresh/pagination and text-node rendering; do not expose raw error bodies or incorrectly label Xero snapshot refresh as an Xero change.
 - [ ] Run both tests plus `npm run test:pages:public-root`; all pass. Document the existing dashboard smoke-test heading mismatch against unchanged `d2857bc`; repair the test only if its expected contract is demonstrably stale and independently review that fix. Commit this task.
@@ -112,7 +112,7 @@
 
 **Interfaces:** Merge to `main` triggers both Pages deployment and Worker workflow, including remote D1 migrations; the candidate SHA and migration set must match the reviewed release.
 
-- [ ] Confirm Tasks 1–7 pass, owner decisions on retention and session coverage are resolved, no unresolved regressions affect release, and exact production effective settings and queue state were reviewed. Prepare an explicit release request identifying automatic deployment and migrations.
+- [ ] Confirm Tasks 1–7 pass, the initial approved Accounts assignees are resolved, no unresolved regressions affect release, and exact production effective settings and queue state were reviewed. Prepare an explicit release request identifying automatic deployment and migrations.
 - [ ] Only after explicit release approval, merge the verified branch; monitor both GitHub workflows and confirm the exact deployed Worker/Pages versions and migration results. If any step fails, stop and preserve state; do not retry external operations blindly.
 - [ ] Verify administrator access and non-admin denial using designated accounts; confirm a separately authorised, low-impact portal-session event and compare the visible event with the server-side source. Test business mutations only with explicitly authorised safe records; never submit a live timesheet, edit a real invoice or drain a queue as a smoke test.
 - [ ] Record hosted production evidence and remaining limitations; verify remote `main`, then remove obsolete feature branches only when safe. Production ready means all approved acceptance gates pass, not merely that deployments succeeded.

@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import { recordActivity, listActivity, tryRecordActivity } from '../cloudflare-worker/src/activity-log.js';
 const sqlite = new DatabaseSync(':memory:');
-sqlite.exec(readFileSync(new URL('../cloudflare-worker/migrations/0024_activity_log.sql', import.meta.url), 'utf8'));
+for (const file of ['0024_activity_log.sql','0025_activity_contract.sql']) sqlite.exec(readFileSync(new URL('../cloudflare-worker/migrations/' + file, import.meta.url), 'utf8'));
 const db = {prepare(sql) { return {bind(...args) { const statement = sqlite.prepare(sql); return {
   async run() { return statement.run(...args); }, async all() { return {results:statement.all(...args)}; }
 }; }}; }};
