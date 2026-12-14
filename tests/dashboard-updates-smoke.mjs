@@ -118,6 +118,7 @@ async function createDashboardPage(viewport, scenario) {
     });
     window.GMTPortalApi = {
       enabled: () => !failure.disconnected,
+      access: async () => ({ isAdmin: failure.admin }),
       payMonthStarts: async () => ({ startDates }),
       history: async (kind, options) => {
         historyCalls.push({ kind, options: options || {} });
@@ -134,10 +135,11 @@ async function createDashboardPage(viewport, scenario) {
     fixtureTasks: empty ? [] : tasks,
     fixtureNotifications: empty ? [] : [...notificationRecords, ...personalRecords],
     startDates: configuredStartDates,
-    failure: { tasks: failTasks, notifications: failNotifications, invalidNotifications, disconnected, missingIdentity }
+    failure: { tasks: failTasks, notifications: failNotifications, invalidNotifications, disconnected, missingIdentity, admin: scenario === 'admin' }
   });
   await page.addScriptTag({ path: resolve(repoRoot, 'pay-periods.js') });
   await page.addScriptTag({ path: resolve(repoRoot, 'portal/dashboard-updates.js') });
+  await page.addScriptTag({ path: resolve(repoRoot, 'portal/dashboard-carousel.js') });
   await page.waitForFunction(() => {
     const taskStatus = document.querySelector('#portal-task-board-status');
     const notificationStatus = document.querySelector('#portal-notification-status');
@@ -149,11 +151,13 @@ async function createDashboardPage(viewport, scenario) {
 
 try {
   const page = await createDashboardPage({ width: 390, height: 844 }, 'populated');
-  assert.equal(await page.locator('[data-updates-slide], [data-updates-carousel], [data-updates-dot], [data-updates-next], [data-updates-prev]').count(), 0, 'dashboard tasks and statistics should be visible without carousel navigation');
-  const dashboardSections = await page.locator('main > section').evaluateAll((items) => items.map((item) => item.getAttribute('aria-label') || item.querySelector('h2')?.textContent?.trim() || ''));
-  assert.deepEqual(dashboardSections.slice(0, 5), ['Today', 'What do you need to do?', 'My work', 'My statistics', 'Shared information']);
+  const dashboardSections = await page.locator('.portal-dashboard-carousel > section').evaluateAll((items) => items.map((item) => item.getAttribute('aria-label')));
+  assert.deepEqual(dashboardSections, ['Today', 'My work', 'My statistics']);
+  await page.locator('input[name="employee_name"]').fill('Retained dashboard entry');
+  await page.locator('[data-dashboard-next]').click();
   assert.equal(await page.locator('#portal-task-board').isVisible(), true);
   assert.equal(await page.locator('#portal-notifications').isVisible(), true);
+  await page.locator('[data-dashboard-next]').click();
   assert.equal(await page.locator('#portal-statistics-title').isVisible(), true);
   assert.equal(await page.locator('#portal-statistics-pay-month').inputValue(), currentPayMonth, 'statistics should default to the current GMT pay month');
   assert.equal(await page.locator('[data-statistics-value="worked-days"]').innerText(), '2', 'distinct worked dates should exclude duplicates and holidays');
@@ -173,10 +177,10 @@ try {
   await page.locator('#portal-statistics-pay-month').selectOption(currentPayMonth);
   assert.match(await page.locator('#portal-notification-status').innerText(), /Showing the 8 most recent of 31 updates\./, 'the eight-notification limit should be visible to users');
 
-  await page.locator('input[name="employee_name"]').fill('Retained dashboard entry');
+  await page.locator('[data-dashboard-next]').click();
   assert.equal(await page.locator('[data-clock-form]').isVisible(), true, 'clock-in should stay in Today');
-  assert.equal(await page.locator('[data-statistics-value="worked-days"]').innerText(), '2', 'checking another dashboard panel should not hide or reset statistics');
   assert.equal(await page.locator('input[name="employee_name"]').inputValue(), 'Retained dashboard entry', 'dashboard sections should preserve clock-in form data');
+  await page.locator('[data-dashboard-next]').click();
   assert.equal(await page.locator('#portal-task-board .portal-task-card').count(), tasks.length, 'every task should remain available');
   assert.equal(await page.locator('#portal-notifications [data-notification-index]').count(), 8, 'Updates should be capped at eight notifications');
   const firstTask = page.locator('#portal-task-board .portal-task-card').first();
@@ -191,6 +195,8 @@ try {
   await page.locator('[data-notification-index="0"]').click();
   assert.equal(await page.locator('.portal-notification-dialog[open]').count(), 1, 'notification details should still open');
   await page.locator('[data-notification-close]').click();
+  await page.locator('[data-dashboard-next]').click();
+  assert.equal(await page.locator('[data-statistics-value="worked-days"]').innerText(), '2', 'checking another dashboard panel should preserve statistics');
 
   const responsiveResults = [];
   for (const width of [1440, 1024, 851, 850, 768, 390, 320]) {
@@ -212,7 +218,7 @@ try {
     responsiveResults.push(metrics);
     assert.ok(metrics.documentWidth <= width, `document overflows at ${width}px: ${JSON.stringify(metrics)}`);
     assert.ok(metrics.bodyWidth <= width, `body overflows at ${width}px: ${JSON.stringify(metrics)}`);
-    assert.ok(metrics.cardColumns >= 1 && metrics.cardColumns <= 5, `statistics cards should fit their grid at ${width}px: ${JSON.stringify(metrics)}`);
+    assert.ok(metrics.cardColumns >= 1 && metrics.cardColumns <= 6, `statistics cards should fit their grid at ${width}px: ${JSON.stringify(metrics)}`);
     if (width === 390) assert.ok(metrics.cardColumns <= 2, 'phone widths should use a compact statistics grid');
     if (width >= 1024) assert.ok(metrics.cardColumns >= 4, 'desktop widths should show multiple statistics cards in one row');
   }
@@ -229,6 +235,13 @@ try {
   assert.match(await emptyPage.locator('#portal-notifications').innerText(), /no new notifications/i);
   assert.equal(await emptyPage.locator('#portal-notifications').getAttribute('aria-live'), null, 'notification count should be the only live announcement');
   assert.equal(await emptyPage.locator('#portal-notifications [role="status"]').count(), 0, 'the visual empty card should not create a second live announcement');
+
+  const adminPage = await createDashboardPage({ width: 390, height: 844 }, 'admin');
+  await adminPage.locator('[data-dashboard-next]').click();await adminPage.locator('[data-dashboard-next]').click();
+  assert.equal(await adminPage.locator('#portal-statistics-employee-label').isVisible(),true);
+  assert.equal(await adminPage.locator('[data-statistics-value="estimates-written"]').innerText(),'2','administrators can see the combined total');
+  await adminPage.locator('#portal-statistics-employee').selectOption('other@example.com');
+  assert.equal(await adminPage.locator('[data-statistics-value="estimates-written"]').innerText(),'1','the administrator employee filter selects that employee');
 
   const errorPage = await createDashboardPage({ width: 390, height: 844 }, 'error');
   assert.equal(await errorPage.locator('#portal-statistics-status').innerText(), 'Personal statistics are unavailable.');
@@ -264,7 +277,8 @@ try {
 
   const requestedHistory = await page.evaluate(() => window.GMTPortalApi.calls());
   assert.ok(requestedHistory.some((call) => call.kind === 'all' && call.options.limit === 500), 'personal statistics should reuse history with the Worker record bound');
-  assert.equal(requestedHistory.filter((call) => call.kind === 'all').length, 1, 'notifications and personal statistics should share one history response');
+  assert.equal(requestedHistory.filter((call) => call.kind === 'all' && call.options.limit === 500).length, 1, 'notifications should load once');
+  assert.deepEqual(requestedHistory.filter((call) => call.kind === 'all' && call.options.limit === 1000).map((call) => call.options.payMonth).sort(), [currentPayMonth, priorPayMonth].sort(), 'statistics should load each selected pay month once and reuse its cache');
 
   console.log(`Dashboard updates, task board and personal statistics acceptance: PASS (${responsiveResults.map((result) => `${result.width}px/${result.cardColumns}col`).join(', ')})`);
 } finally {

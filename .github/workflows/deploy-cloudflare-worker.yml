@@ -6,6 +6,10 @@ on:
     paths:
       - 'cloudflare-worker/**'
       - 'tests/activity-*.mjs'
+      - 'tests/dashboard-history-owner.test.mjs'
+      - 'tests/secure-history-integration.mjs'
+      - 'tests/job-card-access-policy.mjs'
+      - 'tests/pay-month-correction-policy.mjs'
       - 'tests/portal-role-access.mjs'
       - 'tests/xero-invoice-ui.mjs'
       - 'tests/xero-integration-contract.mjs'
@@ -59,6 +63,10 @@ jobs:
           node tests/activity-xero-client.test.mjs
           node tests/activity-hosted-safety.test.mjs
           node tests/activity-isolated-gateway.test.mjs
+          node tests/dashboard-history-owner.test.mjs
+          node tests/secure-history-integration.mjs
+          node tests/job-card-access-policy.mjs
+          node tests/pay-month-correction-policy.mjs
 
       - name: Verify local D1 transaction semantics
         run: npx --yes -p wrangler@4.153.0 -c 'GMT_WRANGLER_BIN=$(command -v wrangler) node tests/activity-d1-local.test.mjs && GMT_WRANGLER_BIN=$(command -v wrangler) node tests/activity-isolated-local.test.mjs && GMT_WRANGLER_BIN=$(command -v wrangler) node tests/activity-artifact-build.test.mjs'

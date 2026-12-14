@@ -5490,7 +5490,12 @@ async function listRecords(request, env, identity, payPeriods = defaultPayPeriod
   const includeSynthetic = identity.isAdmin && url.searchParams.get('includeSynthetic') === '1';
   const pageRows = result.results || [];
   const hasMoreLocalRecords = pageRows.length > limit;
-  const projectedLocalRecords = pageRows.slice(0, limit).map((row) => projectRow(row, true, env, payPeriods));
+  const projectedLocalRecords = pageRows.slice(0, limit).map((row) => ({
+    ...projectRow(row, true, env, payPeriods),
+    viewer_is_owner: Boolean(identity.oid && row.owner_oid && row.owner_oid === identity.oid)
+      || Boolean(row.kind === 'timesheets' && row.action === 'pay_month_correction' && identity.upn && row.owner_upn && row.owner_upn.toLowerCase() === identity.upn.toLowerCase())
+  }));
+  const localOwnership = new Map(projectedLocalRecords.map((row) => [row.source_record_id, row.viewer_is_owner]));
   const syntheticRecordCount = projectedLocalRecords.filter((row) => row.synthetic).length;
   let records = includeSynthetic ? projectedLocalRecords : projectedLocalRecords.filter((row) => !row.synthetic);
   const localRecordCount = records.length;
@@ -5604,6 +5609,7 @@ async function listRecords(request, env, identity, payPeriods = defaultPayPeriod
   const canViewAllTimesheets = identity.isTimesheetViewer === true || identity.isSubmissionAdmin === true;
   records = records.map((record) => ({
     ...record,
+    ...(localOwnership.has(record.source_record_id) ? { viewer_is_owner: localOwnership.get(record.source_record_id) } : {}),
     can_edit_record: canEditRecord(identity, record, new Date(), payPeriods),
     can_edit: ['timesheets', 'clock'].includes(canonicalKind(record.kind || record.action))
       ? canEditRecord(identity, record, new Date(), payPeriods)

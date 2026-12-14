@@ -62,6 +62,7 @@
   }
 
   function recordOwnerMatches(record, identity) {
+    if (record && typeof record.viewer_is_owner === "boolean") return record.viewer_is_owner;
     var payload = payloadFor(record);
     var ownerOid = String(record && (record.owner_oid || record.ownerOid) || payload.ownerOid || payload.owner_oid || "").trim().toLowerCase();
     var ownerUpn = String(record && (record.employee_upn || record.employee_email || record.employeeEmail || record.owner_upn) || payload.employeeUpn || payload.employeeEmail || payload.ownerUpn || payload.owner_upn || "").trim().toLowerCase();
@@ -262,6 +263,10 @@
       return loadStatisticsMonth(month);
     }
     var records = statisticsMonthCache[month];
+    if (!statisticsAdmin) {
+      var identity = profileIdentity();
+      records = records.filter(function (record) { return record && recordOwnerMatches(record, identity); });
+    }
     personalHistoryRecords = records;
     if (statisticsAdmin && statisticsEmployee && statisticsEmployee.value) records = records.filter(function (record) { return employeeKey(record) === statisticsEmployee.value; });
     var result = calculateStatistics(records, month);
@@ -273,7 +278,7 @@
     });
     statisticsStatus.textContent = statisticsMonthIncomplete[month]
       ? "Some history is unavailable; these totals may be incomplete."
-      : (result.hasRecords ? "Activity totals for " + monthLabel(month) + " · " + statisticsMonthCache[month].length + " records loaded."
+      : (result.hasRecords ? "Activity totals for " + monthLabel(month) + " · " + records.length + " record" + (records.length === 1 ? "" : "s") + " loaded."
       : (statisticsAdmin ? "No records are available for this pay month." : "No personal records are available for this pay month."));
     if (result.provisionalHours || result.missingDaily) statisticsStatus.textContent += " Some hours are provisional or daily detail is missing.";
   }

@@ -213,26 +213,26 @@ const historyDb = { prepare(sql) { historySql = sql; return { bind(...values) { 
 const operationsHistory = await listRecords(new Request('https://gmt.example/api/history?kind=all'), { DB: historyDb, STAFF_DIRECTORY_JSON: '[]' }, identityFromInfoToken);
 assert.equal(operationsHistory.records.length, 0);
 assert.match(historySql, /kind NOT IN \('timesheets', 'clock'\).*owner_oid = \?/);
-assert.deepEqual(historyBindings, ['info-oid', 'info@gmt-services.co.uk', 200]);
+assert.deepEqual(historyBindings, ['info-oid', 'info@gmt-services.co.uk', 201, 0]);
 assert.equal(operationsHistory.meta.is_operations_admin, true);
 
 const michelleHistory = await listRecords(new Request('https://gmt.example/api/history?kind=all'), { DB: historyDb, STAFF_DIRECTORY_JSON: '[]' }, identityFromMichelleToken);
 assert.match(historySql, /r\.kind = 'calendar' OR \(r\.owner_oid = \?/);
 assert.doesNotMatch(historySql, /r\.kind IN \('timesheets', 'clock', 'calendar'\)/);
-assert.deepEqual(historyBindings, ['michelle-oid', 'micheller.admin@gmt-services.co.uk', 200]);
+assert.deepEqual(historyBindings, ['michelle-oid', 'micheller.admin@gmt-services.co.uk', 201, 0]);
 assert.equal(michelleHistory.meta.completion, null, 'HR does not receive an all-staff timesheet completeness roster');
 assert.equal(michelleHistory.meta.can_view_all_timesheets, false);
 
 const adminWithoutTimesheetScope = { ...identityFromAmandaToken, isTimesheetViewer: false };
 const restrictedAdminHistory = await listRecords(new Request('https://gmt.example/api/history?kind=all'), { DB: historyDb, STAFF_DIRECTORY_JSON: '[]' }, adminWithoutTimesheetScope);
 assert.match(historySql, /r\.kind NOT IN \('timesheets', 'clock'\) OR \(r\.owner_oid = \?/);
-assert.deepEqual(historyBindings, ['amanda-oid', 'amanda-admin@example.test', 200]);
+assert.deepEqual(historyBindings, ['amanda-oid', 'amanda-admin@example.test', 201, 0]);
 assert.equal(restrictedAdminHistory.meta.can_view_all_timesheets, false);
 
 const faithHistory = await listRecords(new Request('https://gmt.example/api/history?kind=all'), { DB: historyDb, STAFF_DIRECTORY_JSON: '[]' }, identityFromFaithToken);
 assert.match(historySql, /r\.kind IN \('timesheets', 'clock'\) OR \(r\.owner_oid = \?/);
 assert.match(historySql, /r\.kind IN \('job-cards'\)/);
-assert.deepEqual(historyBindings, ['faith-oid', 'faith-viewer@example.test', 200]);
+assert.deepEqual(historyBindings, ['faith-oid', 'faith-viewer@example.test', 201, 0]);
 assert.equal(faithHistory.meta.can_view_all_timesheets, true);
 
 console.log('Job-card access and projection policy: PASS');

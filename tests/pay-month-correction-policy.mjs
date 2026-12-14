@@ -30,9 +30,11 @@ const now = new Date('2026-09-27T12:00:00Z');
 assert.equal(isCurrentPayMonthRecord({ kind: 'timesheets', payload_json: JSON.stringify({ payMonth: '2026-09' }) }, 'Europe/London', now), true);
 assert.equal(isCurrentPayMonthRecord({ kind: 'timesheets', payload_json: JSON.stringify({ payMonth: '2026-08' }) }, 'Europe/London', now), false);
 
-validatePayMonthCorrection(correction, now);
-assert.throws(() => validatePayMonthCorrection({ ...correction, payload: { ...correction.payload, rows: [{ date: '2026-09-22' }] } }, now), /pay month/i);
-assert.throws(() => validatePayMonthCorrection({ ...correction, payload: { ...correction.payload, payMonth: '2026-08' } }, now), /editable/i);
+const timesheetAdmin = { ...admin, isTimesheetViewer: true };
+validatePayMonthCorrection(correction, now, undefined, timesheetAdmin);
+assert.throws(() => validatePayMonthCorrection(correction, now), /current pay month/i);
+assert.throws(() => validatePayMonthCorrection({ ...correction, payload: { ...correction.payload, rows: [{ date: '2026-09-22' }] } }, now, undefined, timesheetAdmin), /pay month/i);
+assert.throws(() => validatePayMonthCorrection({ ...correction, payload: { ...correction.payload, payMonth: '2026-08' } }, now, undefined, timesheetAdmin), /current pay month/i);
 const stored = { kind: 'timesheets', action: 'pay_month_correction', owner_oid: 'accounts-oid', owner_upn: 'matthew@gmt-services.co.uk' };
 assert.equal(canAccessRecord({ oid: 'matthew-oid', upn: 'matthew@gmt-services.co.uk', isAdmin: false }, stored), true);
 assert.equal(canAccessRecord({ oid: 'simon-oid', upn: 'simon@gmt-services.co.uk', isAdmin: false }, stored), false);
