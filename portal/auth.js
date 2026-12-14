@@ -60,48 +60,13 @@
   function revealApplication() {
     if (revealPromise) return revealPromise;
     revealPromise = (async function () {
-      var isDashboard = document.documentElement.classList.contains("portal-dashboard-document");
-      var message = status.querySelector("[data-auth-status-message]");
-      var detail = status.querySelector("[data-auth-status-detail]");
-      if (isDashboard) {
-        if (message) message.textContent = "Loading your GMT dashboard…";
-        if (detail) detail.textContent = "Checking your saved profile, calendar and dashboard records before opening the workspace.";
-        // The dashboard's remaining scripts are deferred. Wait until all of
-        // them have run before reading their readiness promises, otherwise a
-        // fast cached SSO session can expose the shell before they register.
-        var dashboardReady = (async function () {
-          if (document.readyState !== "complete") {
-            await new Promise(function (resolve) {
-              window.addEventListener("load", resolve, { once: true });
-            });
-          }
-          var startupPromises = [];
-          if (window.GMT_PORTAL_PROFILE_READY) startupPromises.push(window.GMT_PORTAL_PROFILE_READY);
-          if (window.GMT_PORTAL_CALENDAR_READY) startupPromises.push(window.GMT_PORTAL_CALENDAR_READY);
-          if (window.GMT_PORTAL_DASHBOARD_READY) startupPromises.push(window.GMT_PORTAL_DASHBOARD_READY);
-          await Promise.allSettled(startupPromises);
-        }());
-        var startupTimer;
-        var startupResult = await Promise.race([
-          dashboardReady.then(function () { return "ready"; }),
-          new Promise(function (resolve) { startupTimer = window.setTimeout(function () { resolve("slow"); }, 30000); })
-        ]);
-        window.clearTimeout(startupTimer);
-        if (startupResult === "slow") {
-          if (message) message.textContent = "Your GMT dashboard is taking longer than expected to load.";
-          if (detail) detail.textContent = "Your workspace is still protected while the profile, calendar and records finish loading. Reload to try again.";
-          var retry = status.querySelector("[data-auth-startup-retry]");
-          if (!retry) {
-            retry = document.createElement("button");
-            retry.type = "button";
-            retry.setAttribute("data-auth-startup-retry", "");
-            retry.textContent = "Reload dashboard";
-            retry.addEventListener("click", function () { window.location.reload(); });
-            status.appendChild(retry);
-          }
-          revealPromise = null;
-          return;
-        }
+      // Deferred dashboard scripts register their loading states and handlers
+      // by DOMContentLoaded. Independent provider reads must not block the
+      // authenticated shell; each panel reports its own loading/error state.
+      if (document.readyState === "loading") {
+        await new Promise(function (resolve) {
+          document.addEventListener("DOMContentLoaded", resolve, { once: true });
+        });
       }
       document.documentElement.dataset.gmtAuthenticated = "true";
       if (appMain) {
