@@ -13,7 +13,7 @@ const mime = { '.css': 'text/css', '.html': 'text/html', '.js': 'text/javascript
 const server = createServer((request, response) => {
   const url = new URL(request.url || '/', 'http://127.0.0.1');
   const pathname = url.pathname;
-  const rawPath = pathname.endsWith('/') ? `${pathname}index.html` : pathname;
+  const rawPath = pathname === '/timesheet-clock-progressive-20261214.js' ? '/timesheet-clock.js' : pathname.endsWith('/') ? `${pathname}index.html` : pathname;
   const filePath = normalize(join(repoRoot, rawPath));
   if (!filePath.startsWith(repoRoot) || !existsSync(filePath) || !statSync(filePath).isFile()) {
     response.writeHead(404).end('Not found');
@@ -82,6 +82,9 @@ try {
     detail: { name: 'Updated Profile Tester', username: 'profile.tester@example.test' }
   })));
   assert.equal(await clockName.inputValue(), 'Updated Profile Tester', 'clock-in updates when the saved profile hydrates');
+  await clockName.fill('Name entered by employee');
+  await page.evaluate(() => document.dispatchEvent(new CustomEvent('gmtportalprofile', { detail: { name: 'Late profile', username: 'profile.tester@example.test' } })));
+  assert.equal(await clockName.inputValue(), 'Name entered by employee', 'a late profile response must not overwrite an edited clock-in name');
 
   await page.goto(`${baseUrl}/timesheets/create.html?edit=synthetic-source`, { waitUntil: 'load' });
   await page.waitForFunction(() => document.querySelector('#timesheet-edit-status')?.textContent.includes('browser-saved copy was loaded'));

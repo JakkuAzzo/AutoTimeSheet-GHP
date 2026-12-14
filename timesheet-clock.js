@@ -715,7 +715,15 @@
   document.addEventListener('gmtportalidentity', (event) => {
     document.querySelectorAll('[data-clock-form]').forEach((card) => prefillClockIdentity(card, event.detail, true));
   });
+  document.addEventListener('input', (event) => {
+    if (event.target.matches('[data-clock-form] [name="employee_name"]')) event.target.dataset.clockNameEdited = 'true';
+  });
   document.addEventListener('gmtportalprofile', (event) => {
-    document.querySelectorAll('[data-clock-form]').forEach((card) => prefillClockIdentity(card, event.detail, true));
+    document.querySelectorAll('[data-clock-form]').forEach((card) => {
+      const input = card.elements.employee_name;
+      const editedName = input && input.dataset.clockNameEdited === 'true' ? input.value : null;
+      prefillClockIdentity(card, event.detail, true);
+      if (editedName !== null) input.value = editedName;
+    });
   });
 })();

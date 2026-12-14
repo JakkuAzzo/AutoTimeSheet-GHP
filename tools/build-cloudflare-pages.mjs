@@ -45,6 +45,8 @@ for (const file of [
   // and media in the same Pages bundle as the protected portal.
   'public-site.css', 'headline-lines-20261119.css', 'headline-name-larger-20261119.css', 'headline-one-line-20261119.css', 'headline-centred-established-20261119.css', 'headline-centred-gold-20261119.css', 'public-site-mapfix-20260928.js', 'viewport-effects.js'
 ]) copy(file);
+// The dashboard uses a distinct URL to avoid stale edge-cached clock scripts.
+copy('timesheet-clock.js', 'timesheet-clock-progressive-20261214.js');
 copy('sitemap.xml');
 // Public IndexNow ownership verification file.
 copy('e7d606f354bb4e84a5319087cc42e829.txt');
