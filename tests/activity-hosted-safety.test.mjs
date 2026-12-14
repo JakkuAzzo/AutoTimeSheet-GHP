@@ -20,7 +20,7 @@ assert.throws(()=>validateControlPlane(good,{...control,version:{...control.vers
 for(const bad of [{...good,baseUrl:'https://gmt-services.co.uk'},{...good,workerName:'gmt-portal-api'},{...good,databaseId:'911701fb-bad4-4615-a715-98f92b41144c'},{...good,dispatchEnabled:true},{...good,providerMode:'xero'},{...good,versionId:''},{...good,versionId:'------------------------------------'},{...good,baseUrl:'https://gmt-portal-api.raspy-breeze-e230.workers.dev'}])assert.throws(()=>validateIsolation(bad),/isolat|production|invalid/i);
 let calls=0;await assert.rejects(()=>runHostedContract({...good,dispatchEnabled:true},'test-secret-with-at-least-32-bytes-long',async()=>{calls++;},control),/isolat/i);assert.equal(calls,0);
 await assert.rejects(()=>runHostedContract(good,'test-secret-with-at-least-32-bytes-long',async()=>{calls++;return new Response('{}')},control),/attest/i);assert.equal(calls,1);
-const events=[];let recordId='',noteId='';
+const events=[];let recordId='',noteId='',reviewedOperation='',reviewedNote='',ignoreType=false,ignoreActor=false,exposeReview=false;
 const fake=async(url,init)=>{
  calls++;const path=new URL(url).pathname;const body=init.body ? JSON.parse(init.body) : {};
  if(path.endsWith('/__activity-test/attest')){const proof={...good,nonce:body.nonce};const signature=createHmac('sha256','test-secret-with-at-least-32-bytes-long').update(JSON.stringify(proof)).digest('hex');return Response.json({proof,signature});}
@@ -30,13 +30,20 @@ const fake=async(url,init)=>{
  if(path==='/api/records' && init.method==='POST' && body.recordId.includes('-rollback-'))return Response.json({error:'fixture failure'},{status:500});
  if(path.startsWith('/api/records/activity-fixture-rollback-'))return Response.json({error:'not found'},{status:404});
  if(path==='/__activity-test/provider-uncertain')return Response.json({state:'unresolved',calls:1});
+ if(path==='/__activity-test/pending-image')return Response.json({ok:true});
+ if(path.match(/^\/api\/activity\/pending-images\/[^/]+\/evidence$/))return init.headers?.Authorization==='Bearer ordinary-token' ? Response.json({error:'forbidden'},{status:403}) : init.headers?.Authorization==='Bearer otherxero-token' ? Response.json({error:'not found'},{status:404}) : Response.json({object:'present',record:'missing'});
+ if(path.match(/^\/api\/activity\/operations\/[^/]+\/resolve$/)){if(init.headers?.Authorization==='Bearer ordinary-token')return Response.json({error:'forbidden'},{status:403});reviewedOperation=path.split('/')[4];reviewedNote=body.note;events.push({id:events.length+1,event_type:'xero_operation_reviewed',review_operation_id:reviewedOperation,actor_upn:'staff@activity.invalid'});return Response.json({ok:true});}
+ if(path.match(/^\/api\/activity\/operations\/[^/]+\/review$/)){if(!exposeReview && init.headers?.Authorization==='Bearer ordinary-token')return Response.json({error:'forbidden'},{status:403});if(!exposeReview && init.headers?.Authorization==='Bearer otherxero-token')return Response.json({error:'not found'},{status:404});return Response.json({operation_id:reviewedOperation,note:reviewedNote});}
  if(path==='/api/records' && init.method==='POST'){recordId=body.recordId;events.push({id:events.length+1,event_type:'timesheet_submitted',target_id:recordId,actor_upn:'staff@activity.invalid'});return Response.json({ok:true,record_id:recordId},{status:201});}
  if(path.startsWith('/api/xero/receivables/cell-records/')){noteId=body.id;events.push({id:events.length+1,event_type:'receivables_entry_added',actor_upn:'staff@activity.invalid'});return Response.json({record:{id:noteId}},{status:201});}
- if(path==='/api/activity'){if(new URL(url).searchParams.get('scope')==='all' && staff)return Response.json({error:'forbidden'},{status:403});return Response.json({entries:events,next:null});}
+ if(path==='/api/activity'){const params=new URL(url).searchParams;if(params.get('scope')==='all' && staff)return Response.json({error:'forbidden'},{status:403});const type=params.get('type'),actor=params.get('actor');return Response.json({entries:events.filter(e=>(!type || ignoreType || e.event_type===type) && (!actor || ignoreActor || e.actor_upn?.includes(actor))),next:null});}
  throw new Error('Unexpected fixture route '+path);
 };
 const hosted=await runHostedContract(good,'test-secret-with-at-least-32-bytes-long',fake,control);
-assert.equal(hosted.ok,true);assert.deepEqual(hosted.checks,['session-idempotency','personal-scope','shared-scope','timesheet','reconciliation','rollback','provider-uncertain']);
+assert.equal(hosted.ok,true);assert.deepEqual(hosted.checks,['session-idempotency','personal-scope','shared-scope','timesheet','reconciliation','rollback','provider-uncertain','provider-review','activity-filters','pending-image-evidence']);
 const reordered={providerMode:good.providerMode,dispatchEnabled:good.dispatchEnabled,candidateSha:good.candidateSha,databaseMarker:good.databaseMarker,databaseId:good.databaseId,versionId:good.versionId,workerName:good.workerName,accountId:good.accountId,baseUrl:good.baseUrl};
 assert.equal((await runHostedContract(reordered,'test-secret-with-at-least-32-bytes-long',fake,control)).ok,true);
+ignoreType=true;await assert.rejects(()=>runHostedContract(good,'test-secret-with-at-least-32-bytes-long',fake,control),/filter/i);ignoreType=false;
+ignoreActor=true;await assert.rejects(()=>runHostedContract(good,'test-secret-with-at-least-32-bytes-long',fake,control),/filter/i);ignoreActor=false;
+exposeReview=true;await assert.rejects(()=>runHostedContract(good,'test-secret-with-at-least-32-bytes-long',fake,control),/review.*authoriz/i);
 console.log('hosted activity isolation gate tests passed');

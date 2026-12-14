@@ -18,7 +18,7 @@ try {
  const nonce=randomBytes(24).toString('hex');const attest=await localFetch(base+'/__activity-test/attest',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({nonce})});assert.equal(attest.status,200,await attest.clone().text());const proof=await attest.json();assert.equal(proof.proof.databaseMarker,marker);assert.equal(proof.signature,createHmac('sha256',secret).update(JSON.stringify(proof.proof)).digest('hex'));
  async function token(role){const signature=createHmac('sha256',secret).update(nonce+':'+role).digest('hex');const r=await localFetch(base+'/__activity-test/token',{method:'POST',headers:{'content-type':'application/json','X-GMT-Activity-Version':proof.proof.versionId},body:JSON.stringify({nonce,role,signature})});assert.equal(r.status,200);return (await r.json()).token;}
  const deniedToken=await localFetch(base+'/__activity-test/token',{method:'POST',headers:{'content-type':'application/json','X-GMT-Activity-Version':proof.proof.versionId},body:JSON.stringify({nonce,role:'staff',signature:'wrong'})});assert.equal(deniedToken.status,403);
- const staff=await token('staff'),admin=await token('admin');
+ const staff=await token('staff'),admin=await token('admin'),ordinary=await token('ordinary');
  async function call(path,bearer,method='GET',body){return localFetch(base+path,{method,headers:{Authorization:'Bearer '+bearer,'content-type':'application/json','X-GMT-Activity-Version':proof.proof.versionId},...(body?{body:JSON.stringify(body)}:{})});}
  assert.equal((await call('/api/records',staff,'POST',{recordId:'real-looking-id',kind:'timesheets'})).status,400);
  assert.equal((await call('/api/activity?scope=mine','invalid')).status,401);
@@ -33,6 +33,17 @@ try {
  assert.equal((await call('/api/records/'+rollbackId,staff)).status,404);
  const operationId=randomUUID(),signature=createHmac('sha256',secret).update(nonce+':provider:'+operationId).digest('hex');
  for(let attempt=0;attempt<2;attempt++){const result=await localFetch(base+'/__activity-test/provider-uncertain',{method:'POST',headers:{'content-type':'application/json','X-GMT-Activity-Version':proof.proof.versionId},body:JSON.stringify({nonce,operationId,signature})});assert.equal(result.status,200);assert.deepEqual(await result.json(),{state:'unresolved',calls:1});}
+ const reviewBody={decision:'effect_confirmed',note:'Checked the synthetic invoice history'};
+ assert.equal((await call('/api/activity/operations/'+operationId+'/resolve',ordinary,'POST',reviewBody)).status,403);
+ assert.equal((await call('/api/activity/operations/'+operationId+'/resolve',staff,'POST',reviewBody)).status,200);
+ const review=await call('/api/activity/operations/'+operationId+'/review',staff);assert.equal(review.status,200);assert.equal((await review.json()).note,reviewBody.note);
+ const filtered=await call('/api/activity?scope=mine&type=xero_operation_reviewed&actor=staff',staff);assert.equal(filtered.status,200);assert.ok((await filtered.json()).entries.some(e=>e.review_operation_id===operationId));
+ const uploadId=randomUUID(),entryId=randomUUID(),uploadSignature=createHmac('sha256',secret).update(nonce+':upload:'+uploadId+':'+entryId).digest('hex');
+ const rejectedSeed=await localFetch(base+'/__activity-test/pending-image',{method:'POST',headers:{'content-type':'application/json','X-GMT-Activity-Version':proof.proof.versionId},body:JSON.stringify({nonce,uploadId,entryId,signature:'wrong'})});assert.equal(rejectedSeed.status,403);
+ const seeded=await localFetch(base+'/__activity-test/pending-image',{method:'POST',headers:{'content-type':'application/json','X-GMT-Activity-Version':proof.proof.versionId},body:JSON.stringify({nonce,uploadId,entryId,signature:uploadSignature})});assert.equal(seeded.status,200);
+ assert.equal((await call('/api/activity/pending-images/'+uploadId+'/evidence',ordinary)).status,403);
+ assert.equal((await call('/api/activity/pending-images/'+randomUUID()+'/evidence',staff)).status,404);
+ const imageEvidence=await call('/api/activity/pending-images/'+uploadId+'/evidence',staff);assert.equal(imageEvidence.status,200);const imageResult=await imageEvidence.json();assert.equal(imageResult.object,'present');assert.equal(imageResult.record,'missing');assert.ok(!JSON.stringify(imageResult).includes('CellImages'));
  const {nonce:ignoredNonce,...manifest}=proof.proof;
  const fixtureTransport=(url,init={})=>{const remote=new URL(url);return localFetch(base+remote.pathname+remote.search,init);};
  const control={accountId:manifest.accountId,workerName:manifest.workerName,version:{id:manifest.versionId,resources:{bindings:[{name:'DB',type:'d1',database_id:manifest.databaseId},{name:'CF_VERSION_METADATA',type:'version_metadata'},...Object.entries({ACTIVITY_TEST_ONLY:'true',DISPATCH_ENABLED:'false',PROVIDER_MODE:'mock',ACTIVITY_TEST_MARKER:manifest.databaseMarker,ACTIVITY_TEST_DATABASE_ID:manifest.databaseId,ACTIVITY_TEST_CANDIDATE_SHA:manifest.candidateSha,ACTIVITY_TEST_WORKER_NAME:manifest.workerName,ACTIVITY_TEST_ACCOUNT_ID:manifest.accountId,ACTIVITY_TEST_BASE:manifest.baseUrl}).map(([name,text])=>({name,type:'plain_text',text})),{name:'ACTIVITY_TEST_SECRET',type:'secret_text'},{name:'ACTIVITY_TEST_PRIVATE_JWK',type:'secret_text'}]}},deployments:[{created_on:'2026-12-14T00:00:00Z',versions:[{version_id:manifest.versionId,percentage:100}]}]};

@@ -17,18 +17,20 @@ async function signature(secret,value) {const key=await crypto.subtle.importKey(
 function same(a,b) {if(typeof a!=='string' || typeof b!=='string' || a.length!==b.length)return false;let difference=0;for(let i=0;i<a.length;i++)difference|=a.charCodeAt(i)^b.charCodeAt(i);return difference===0;}
 async function issueToken(role,env) {
   const {privateKey}=await keyMaterial(env);
-  const oid=role==='admin' ? 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' : 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
-  const name=role==='admin' ? 'admin@activity.invalid' : 'staff@activity.invalid';
+  const oid=role==='admin' ? 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' : role==='staff' ? 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' : role==='otherxero' ? 'dddddddd-dddd-4ddd-8ddd-dddddddddddd' : 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  const name=role==='admin' ? 'admin@activity.invalid' : role==='staff' ? 'staff@activity.invalid' : role==='otherxero' ? 'otherxero@activity.invalid' : 'ordinary@activity.invalid';
   const header=encoded({alg:'RS256',kid:'activity-test-key'}),payload=encoded({tid:tenant,aud:audience,iss:`https://login.microsoftonline.com/${tenant}/v2.0`,exp:Math.floor(Date.now()/1000)+300,oid,preferred_username:name,name:role});
   const bytes=new Uint8Array(await crypto.subtle.sign('RSASSA-PKCS1-v1_5',privateKey,new TextEncoder().encode(`${header}.${payload}`)));let binary='';for(const b of bytes)binary+=String.fromCharCode(b);
   return `${header}.${payload}.${btoa(binary).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')}`;
 }
-async function restrictedFetch(input,env) {
-  const url=String(input);
-  if(url===`https://login.microsoftonline.com/${tenant}/discovery/v2.0/keys`)return Response.json({keys:[(await keyMaterial(env)).jwk]});
+async function restrictedFetch(input,env,init={}) {
+  const url=String(input),method=String(init.method || 'GET').toUpperCase();
+  if(method==='GET' && url===`https://login.microsoftonline.com/${tenant}/discovery/v2.0/keys`)return Response.json({keys:[(await keyMaterial(env)).jwk]});
+  if(method==='POST' && url===`https://login.microsoftonline.com/${tenant}/oauth2/v2.0/token`)return Response.json({access_token:'synthetic-fixture-token',expires_in:300});
+  if(method==='GET' && /^https:\/\/graph\.microsoft\.com\/v1\.0\/sites\/activity-test-site\/drives\/activity-test-drive\/root:\/Invoices\/Xero\/activity-test-tenant\/Receivables\/CellImages\/[0-9a-f-]{36}$/i.test(url))return Response.json({id:'synthetic-fixture-image'});
   throw new Error('External network is disabled in the isolated activity fixture');
 }
-function portalEnv(env) {return {DB:env.DB,ENTRA_TENANT_ID:tenant,ENTRA_AUDIENCES:audience,ADMIN_UPNS:'admin@activity.invalid',XERO_ADMIN_UPNS:'staff@activity.invalid',STAFF_DIRECTORY_JSON:'[]',DISPATCH_ENABLED:'false',PAY_MONTH_REPLAY_READY:'false'};}
+function portalEnv(env) {return {DB:env.DB,ENTRA_TENANT_ID:tenant,ENTRA_AUDIENCES:audience,ADMIN_UPNS:'admin@activity.invalid',XERO_ADMIN_UPNS:'staff@activity.invalid,otherxero@activity.invalid',STAFF_DIRECTORY_JSON:'[]',DISPATCH_ENABLED:'false',PAY_MONTH_REPLAY_READY:'false',SHAREPOINT_GRAPH_CLIENT_ID:'activity-test-client',SHAREPOINT_GRAPH_CLIENT_SECRET:'synthetic-fixture-secret',SHAREPOINT_SITE_ID:'activity-test-site',SHAREPOINT_DRIVE_ID:'activity-test-drive'};}
 export default {
   async fetch(request,env,ctx) {
     if (!await verifyIsolatedEnvironment(env) || typeof env.ACTIVITY_TEST_SECRET!=='string' || env.ACTIVITY_TEST_SECRET.length<32) return new Response('Fixture unavailable',{status:403});
@@ -43,7 +45,7 @@ export default {
     if (!env.CF_VERSION_METADATA?.id || request.headers.get('X-GMT-Activity-Version')!==env.CF_VERSION_METADATA.id) return new Response('Fixture version changed',{status:409});
     if (url.pathname==='/__activity-test/token' && request.method==='POST') {
       const body=await request.json().catch(()=>null);
-      if(!/^[0-9a-f]{48}$/.test(body?.nonce || '') || !['staff','admin'].includes(body?.role) || !same(body.signature,await signature(env.ACTIVITY_TEST_SECRET,`${body.nonce}:${body.role}`)))return new Response('Forbidden',{status:403});
+      if(!/^[0-9a-f]{48}$/.test(body?.nonce || '') || !['staff','admin','ordinary','otherxero'].includes(body?.role) || !same(body.signature,await signature(env.ACTIVITY_TEST_SECRET,`${body.nonce}:${body.role}`)))return new Response('Forbidden',{status:403});
       return Response.json({token:await issueToken(body.role,env)});
     }
     if (url.pathname==='/__activity-test/provider-uncertain' && request.method==='POST') {
@@ -56,14 +58,25 @@ export default {
       const count=await env.DB.prepare('SELECT calls FROM activity_test_provider_calls WHERE operation_id=?').bind(operation.id).first();
       return Response.json({state:row?.state || '',calls:Number(count?.calls || 0)});
     }
+    if (url.pathname==='/__activity-test/pending-image' && request.method==='POST') {
+      const body=await request.json().catch(()=>null),uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      if(!/^[0-9a-f]{48}$/.test(body?.nonce || '') || !uuid.test(body?.uploadId || '') || !uuid.test(body?.entryId || '') || !same(body.signature,await signature(env.ACTIVITY_TEST_SECRET,`${body.nonce}:upload:${body.uploadId}:${body.entryId}`)))return new Response('Forbidden',{status:403});
+      const path=`Invoices/Xero/${tenant}/Receivables/CellImages/${body.uploadId}`;
+      await env.DB.prepare('INSERT INTO receivables_pending_images (upload_id,entry_id,tenant_id,image_path,actor_oid,created_at) VALUES (?,?,?,?,?,?)').bind(body.uploadId,body.entryId,tenant,path,'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',new Date().toISOString()).run();
+      return Response.json({ok:true});
+    }
+    const operationPath='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+    const validReview=request.method==='GET' && new RegExp('^/api/activity/operations/'+operationPath+'/review$','i').test(url.pathname);
+    const validImageEvidence=request.method==='GET' && new RegExp('^/api/activity/pending-images/'+operationPath+'/evidence$','i').test(url.pathname);
+    const validResolve=request.method==='POST' && new RegExp('^/api/activity/operations/'+operationPath+'/resolve$','i').test(url.pathname);
     const validGet=request.method==='GET' && (url.pathname==='/api/activity' || /^\/api\/records\/activity-fixture-rollback-[0-9a-f-]{36}$/i.test(url.pathname));
     const validSession=request.method==='POST' && url.pathname==='/api/activity/session';
     const validRecord=request.method==='POST' && url.pathname==='/api/records';
     const validNote=request.method==='POST' && url.pathname==='/api/xero/receivables/cell-records/activity-test-invoice';
-    if(!validGet && !validSession && !validRecord && !validNote)return new Response('Fixture route unavailable',{status:404});
+    if(!validGet && !validReview && !validImageEvidence && !validResolve && !validSession && !validRecord && !validNote)return new Response('Fixture route unavailable',{status:404});
     if(validRecord){const body=await request.clone().json().catch(()=>null);if(!/^activity-fixture-(?:rollback-)?[0-9a-f-]{36}$/i.test(body?.recordId || '') || body.kind!=='timesheets')return new Response('Invalid fixture',{status:400});}
     if(validNote){const body=await request.clone().json().catch(()=>null);if(body?.tenant_id!=='activity-test-tenant' || body?.message!=='Synthetic fixture' || body?.image_data)return new Response('Invalid fixture',{status:400});}
-    globalThis.fetch=(input)=>restrictedFetch(input,env);
+    globalThis.fetch=(input,init)=>restrictedFetch(input,env,init);
     return portal.fetch(request,portalEnv(env),ctx);
   }
 };

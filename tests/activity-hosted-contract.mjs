@@ -78,7 +78,7 @@ export async function runHostedContract(manifest,secret,fetchImpl=fetch,control)
     if (!response.ok) fail('synthetic principal unavailable');
     const result=await response.json();if(typeof result.token!=='string' || !result.token) fail('invalid synthetic principal');return result.token;
   }
-  const staff=await token('staff'),admin=await token('admin');
+  const staff=await token('staff'),admin=await token('admin'),ordinary=await token('ordinary'),otherxero=await token('otherxero');
   async function call(path,bearer,method='GET',payload) {
     return fetchImpl(manifest.baseUrl+path,{method,headers:{Authorization:'Bearer '+bearer,'content-type':'application/json','X-GMT-Activity-Version':manifest.versionId},...(payload ? {body:JSON.stringify(payload)} : {}),redirect:'error'});
   }
@@ -108,7 +108,25 @@ export async function runHostedContract(manifest,secret,fetchImpl=fetch,control)
     if(!result.ok)fail('provider uncertainty fixture unavailable');
     const evidence=await result.json();if(evidence.state!=='unresolved' || evidence.calls!==1)fail('provider retry was not safely blocked');
   }
-  return {ok:true,checks:['session-idempotency','personal-scope','shared-scope','timesheet','reconciliation','rollback','provider-uncertain']};
+  const reviewPath='/api/activity/operations/'+encodeURIComponent(operationId), reviewBody={decision:'effect_confirmed',note:'Checked the synthetic invoice history'};
+  if((await call(reviewPath+'/resolve',ordinary,'POST',reviewBody)).status!==403)fail('provider review authorization failed');
+  if((await call(reviewPath+'/resolve',staff,'POST',reviewBody)).status!==200)fail('provider review fixture failed');
+  if((await call(reviewPath+'/review',ordinary)).status!==403 || (await call(reviewPath+'/review',otherxero)).status!==404)fail('provider review read authorization failed');
+  const review=await call(reviewPath+'/review',staff);if(review.status!==200 || (await review.json()).note!==reviewBody.note)fail('provider review evidence unavailable');
+  const filtered=await call('/api/activity?scope=mine&type=xero_operation_reviewed&actor=staff',staff);
+  if(filtered.status!==200)fail('activity filter fixture failed');
+  const matching=(await filtered.json()).entries;
+  if(!Array.isArray(matching) || !matching.some(e=>e.review_operation_id===operationId) || matching.some(e=>e.event_type!=='xero_operation_reviewed' || !String(e.actor_upn || '').includes('staff')))fail('activity type filter fixture failed');
+  const excluded=await call('/api/activity?scope=mine&type=xero_operation_reviewed&actor=ordinary',staff);
+  if(excluded.status!==200 || (await excluded.json()).entries?.length!==0)fail('activity actor filter fixture failed');
+  const uploadId=randomUUID(),entryId=randomUUID(),uploadSignature=createHmac('sha256',secret).update(nonce+':upload:'+uploadId+':'+entryId).digest('hex');
+  const seed=await fetchImpl(manifest.baseUrl+'/__activity-test/pending-image',{method:'POST',headers:{'content-type':'application/json','X-GMT-Activity-Version':manifest.versionId},body:JSON.stringify({nonce,uploadId,entryId,signature:uploadSignature}),redirect:'error'});
+  if(!seed.ok)fail('pending image fixture unavailable');
+  const imagePath='/api/activity/pending-images/'+encodeURIComponent(uploadId)+'/evidence';
+  if((await call(imagePath,ordinary)).status!==403 || (await call(imagePath,otherxero)).status!==404)fail('pending image authorization failed');
+  const image=await call(imagePath,staff);if(image.status!==200)fail('pending image evidence unavailable');
+  const imageData=await image.json();if(imageData.object!=='present' || imageData.record!=='missing' || JSON.stringify(imageData).includes('CellImages'))fail('pending image evidence invalid');
+  return {ok:true,checks:['session-idempotency','personal-scope','shared-scope','timesheet','reconciliation','rollback','provider-uncertain','provider-review','activity-filters','pending-image-evidence']};
 }
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   try {
