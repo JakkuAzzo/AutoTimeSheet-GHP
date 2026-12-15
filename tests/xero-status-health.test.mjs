@@ -223,7 +223,7 @@ test('reports healthy status only for a live matching tenant', async () => {
   assert.ok(calls.some((call) => call.url === `${settings.XERO_API_URL}/connections` && call.method === 'GET'));
   assert.equal(calls.some((call) => /\/Invoices(?:\?|\/|$)/.test(call.url)), false, 'health checks never call invoice mutation or list routes');
   assert.deepEqual(body.scopes, settings.XERO_SCOPES ? settings.XERO_SCOPES.split(/\s+/) : [
-    'openid', 'profile', 'email', 'offline_access', 'accounting.invoices', 'accounting.contacts', 'accounting.settings'
+    'openid', 'profile', 'email', 'offline_access', 'accounting.invoices', 'accounting.contacts', 'accounting.settings', 'accounting.payments.read'
   ]);
 });
 
