@@ -160,14 +160,16 @@
     var reconnectNeeded = list.some(function (item) {
       return item.refresh_health === "reconnect_required" || item.identity_status === "mismatch" || (!item.refresh_health && !!item.last_error);
     });
+    var granted = active && Array.isArray(active.scopes) ? active.scopes : [];
+    var paymentAccessMissing = !!active && !["accounting.payments.read", "accounting.payments", "accounting.transactions.read", "accounting.transactions"].some(function (scope) { return granted.includes(scope); });
     var activeHealth = active ? connectionHealthText(active) : "";
     if (chip) chip.textContent = !xeroBody || !xeroBody.configured
       ? "Not configured"
       : (!list.length ? "Not connected" : (activeHealth === "Verified with Xero" ? "Connected · verified" : activeHealth));
     if (connect) {
-      connect.hidden = list.length > 0 && !reconnectNeeded;
+      connect.hidden = list.length > 0 && !reconnectNeeded && !paymentAccessMissing;
       connect.style.display = connect.hidden ? "none" : "";
-      connect.textContent = reconnectNeeded ? "Reconnect Xero" : "Connect Xero";
+      connect.textContent = reconnectNeeded ? "Reconnect Xero" : (paymentAccessMissing ? "Update Xero permissions" : "Connect Xero");
     }
     if (status) {
       if (!xeroBody || !xeroBody.configured) status.textContent = "Xero is not configured on the portal service yet.";
