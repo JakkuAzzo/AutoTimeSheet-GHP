@@ -4,9 +4,9 @@
   var $ = function (id) { return document.getElementById(id); };
   var owner = '', tenantId = '', rows = [], followups = {}, followupsLoaded = false, hasSnapshot = false, isPartial = false, isArchiveFallback = false, retryBlockedUntil = 0, requestInFlight = false, archiveFallbackSupported = false, editing = null, sharedSnapshot = null;
   var chartData = {}, selectedRange = null, dragSide = null, retryNoticeMode = false;
-  var tableExpanded = {outstanding:true, notYetDue:true, undated:true, paid:true}, paidFollowupsVisible = false;
+  var tableExpanded = {outstanding:true, notYetDue:true, undated:true, verification:true, paid:true}, paidFollowupsVisible = false;
   var stageFilter = new Set(), dueFilter = new Set();
-  var tableWindowSizes = {outstanding:5,notYetDue:5,undated:5,paid:5}, tablePositions = {};
+  var tableWindowSizes = {outstanding:5,notYetDue:5,undated:5,verification:5,paid:5}, tablePositions = {};
   var stageLabels = ['Not yet at stage 1','First Reminder','Second Reminder','Urgent Reminder','Fourth Stage Escalation','Post-Call Confirmation','Final Demand','Debt Recovery Notice'];
   var stageRanges = ['0–29 days','30–36 days','37–44 days','45–51 days','52–60 days','61–67 days','68–74 days','75+ days'];
   var cellRecords = [], cellRecordsLoaded = false, cellEditing = null, cellViewing = null;
@@ -95,7 +95,7 @@
     var mismatch=choice==='Paid' && !xeroPaid;
     var controls = ['Paid','Unpaid','N/A'].map(function (v) { return '<label><input type="radio" name="' + esc(name) + '" data-followup-status="' + esc(invoice) + '" value="' + v + '"' + (choice === v ? ' checked' : '') + (followupsLoaded ? '' : ' disabled') + '> ' + v + '</label>'; }).join('');
     var previous = value && !choice ? '<small>Previous status: ' + esc(value) + '</small>' : '';
-    if (mismatch) previous += '<small class="status-reconciliation-warning">Xero still shows ' + esc(xeroRecord.payment_status || 'unpaid') + '. This Accounts label does not mark the invoice paid; it stays in the unpaid table until Xero confirms payment.</small>';
+    if (mismatch) previous += '<small class="status-reconciliation-warning">Awaiting Xero confirmation. Xero currently shows ' + esc(xeroRecord.payment_status || 'unpaid') + '.</small>';
     var history = cellRecords.filter(function (r) { return r.invoice_id === invoice && r.field === 'status'; }).map(function (r) { return '<button type="button" class="cell-bubble" data-cell-entry="' + esc(r.id) + '">' + esc(r.title || r.message || 'Image') + '<small>' + esc(new Date(r.created_at).toLocaleString('en-GB')) + ' · ' + esc(r.created_by) + '</small></button>'; }).join('');
     return '<td><fieldset class="followup-status-options" aria-label="Follow-up status for invoice ' + esc(invoice) + '">' + controls + '</fieldset>' + previous + history + '</td>';
   }
@@ -132,11 +132,13 @@
     var filtered = model.filterInvoices(rows,{company:$('company').value,query:$('search').value,from:from,to:to}).filter(function (r) {return r.currency === $('currency').value;});
     chart(filtered);
     var selected = filtered.filter(function (r) { var month = String(r.due_date || '').slice(0,7); return !selectedRange || (month >= selectedRange.start && month <= selectedRange.end); });
-    var dueGroups = model.splitOutstanding(selected,today), period = ' · ' + periodLabel(from,to,selectedRange);
+    var awaiting = followupsLoaded ? selected.filter(function (r) { return r.amount_due > 0 && model.followupChoice((followups[r.invoice_id] || {}).status) === 'Paid'; }) : [];
+    var awaitingIds = new Set(awaiting.map(function (r) { return r.invoice_id; }));
+    var dueGroups = model.splitOutstanding(selected.filter(function (r) { return !awaitingIds.has(r.invoice_id); }),today), period = ' · ' + periodLabel(from,to,selectedRange);
     var outstanding = dueGroups.outstanding.filter(function (r) { var stage=model.collectionsStage(r.due_date,today); return !stageFilter.size || (stage && stageFilter.has(stage.stage)); });
     var upcoming = dueGroups.notYetDue.filter(function (r) { return !dueFilter.size || dueFilter.has(model.dueBucket(r.due_date,today)); });
     $('results').querySelectorAll('[data-table-window]').forEach(function (box) { tablePositions[box.dataset.tableWindow] = {top:box.scrollTop,left:box.scrollLeft}; });
-    $('results').innerHTML = table('Amount outstanding' + period + (stageFilter.size ? ' · filtered' : ''),outstanding,'amount_due','outstanding') + table('Not yet due' + period + (dueFilter.size ? ' · filtered' : ''),upcoming,'amount_due','notYetDue') + (dueGroups.undated.length ? table('Due date missing or invalid' + period,dueGroups.undated,'amount_due','undated') : '') + table('Amount paid' + period,selected.filter(function (r) {return r.amount_paid > 0;}),'amount_paid','paid');
+    $('results').innerHTML = table('Amount outstanding' + period + (stageFilter.size ? ' · filtered' : ''),outstanding,'amount_due','outstanding') + table('Not yet due' + period + (dueFilter.size ? ' · filtered' : ''),upcoming,'amount_due','notYetDue') + (dueGroups.undated.length ? table('Due date missing or invalid' + period,dueGroups.undated,'amount_due','undated') : '') + '<p>Invoices marked Paid by Accounts remain here while Xero shows an outstanding balance. Refresh from Xero to check for updates; the displayed status uses the latest loaded snapshot.</p>' + table('Yet to be verified in Xero' + period,awaiting,'amount_due','verification') + table('Amount paid' + period,selected.filter(function (r) {return r.amount_paid > 0;}),'amount_paid','paid');
     requestAnimationFrame(sizeTableWindows);
   }
   function sizeTableWindows() {
