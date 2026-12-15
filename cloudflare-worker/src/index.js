@@ -4856,7 +4856,14 @@ async function receivablesReconciliationEndpoint(request, env, identity, invoice
   const connection = await selectXeroConnection(env, new URL(request.url).searchParams.get('tenantId') || '');
   const followups = await listFollowups(env.DB, connection.tenant_id);
   if (!followups.some(f => f.invoice_id === invoiceId && String(f.status || '').trim().toLowerCase() === 'paid')) throw Object.assign(new Error('Invoice is not marked paid for follow-up'), {status:404});
-  const result = await readInvoiceReconciliation(invoiceId, path => xeroAccountingRequest(env,connection,path,{propagateRateLimit:true}));
+  const scopes = new Set(String(connection.scopes || '').split(/\s+/).filter(Boolean));
+  const canReadPayments = ['accounting.payments.read', 'accounting.payments', 'accounting.transactions.read', 'accounting.transactions'].some(scope => scopes.has(scope));
+  const result = await readInvoiceReconciliation(invoiceId, path => {
+    if (path.startsWith('/Payments/') && !canReadPayments) {
+      throw Object.assign(new Error('Xero payment access is required. Ask an administrator to reconnect Xero with read-only payment access.'), {status: 403});
+    }
+    return xeroAccountingRequest(env,connection,path,{propagateRateLimit:true});
+  });
   return json({invoice_id:invoiceId, invoice:xeroInvoiceProjection(result.invoice), state:result.state, checked_at:now()},200,origin || '');
 }
 

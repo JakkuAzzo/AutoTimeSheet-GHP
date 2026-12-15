@@ -20,6 +20,9 @@ const identity={isXeroAdmin:true,upn:'accounts@example.test'};
 try {
   const result=await (await receivablesReconciliationEndpoint(request,env,identity,id,'')).json();
   assert.equal(result.state,'reconciled'); assert.equal(result.invoice.invoice_id,id); assert.ok(result.checked_at);
+  sql.prepare('UPDATE xero_connections SET scopes=? WHERE tenant_id=?').run('accounting.invoices','tenant-1');
+  await assert.rejects(()=>receivablesReconciliationEndpoint(request,env,identity,id,''),e=>e.status===403 && e.message.startsWith('Xero payment access is required.'));
+  sql.prepare('UPDATE xero_connections SET scopes=? WHERE tenant_id=?').run('accounting.payments.read','tenant-1');
   payment={...payment,IsReconciled:false}; assert.equal((await (await receivablesReconciliationEndpoint(request,env,identity,id,'')).json()).state,'unreconciled');
   fail=true; await assert.rejects(()=>receivablesReconciliationEndpoint(request,env,identity,id,''),e=>e.status===429);
   assert.ok(calls.filter(c=>c.url.startsWith('https://xero.test/')).every(c=>c.method==='GET'));
