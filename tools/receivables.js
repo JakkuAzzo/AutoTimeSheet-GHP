@@ -4,6 +4,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var owner = '', tenantId = '', rows = [], followups = {}, followupsLoaded = false, hasSnapshot = false, isPartial = false, isArchiveFallback = false, retryBlockedUntil = 0, requestInFlight = false, archiveFallbackSupported = false, editing = null, sharedSnapshot = null;
   var chartData = {}, selectedRange = null, dragSide = null, retryNoticeMode = false;
+  var reconciliation = {}, reconciliationGeneration = 0;
   var tableExpanded = {outstanding:true, notYetDue:true, undated:true, verification:true, paid:true}, paidFollowupsVisible = false;
   var stageFilter = new Set(), dueFilter = new Set();
   var tableWindowSizes = {outstanding:5,notYetDue:5,undated:5,verification:5,paid:5}, tablePositions = {};
@@ -95,7 +96,10 @@
     var mismatch=choice==='Paid' && !xeroPaid;
     var controls = ['Paid','Unpaid','N/A'].map(function (v) { return '<label><input type="radio" name="' + esc(name) + '" data-followup-status="' + esc(invoice) + '" value="' + v + '"' + (choice === v ? ' checked' : '') + (followupsLoaded ? '' : ' disabled') + '> ' + v + '</label>'; }).join('');
     var previous = value && !choice ? '<small>Previous status: ' + esc(value) + '</small>' : '';
-    if (mismatch) previous += '<small class="status-reconciliation-warning">Awaiting Xero confirmation. Xero currently shows ' + esc(xeroRecord.payment_status || 'unpaid') + '.</small>';
+    if (key === 'verification') {
+      var check = reconciliation[invoice], states = {outstanding:'Xero shows an outstanding balance',unreconciled:'Payment not reconciled in Xero',unknown:'Reconciliation could not be confirmed',checking:'Checking Xero…'};
+      previous += '<small class="status-reconciliation-warning">' + esc(check ? (states[check.state] || 'Reconciliation not checked') : 'Reconciliation not checked') + (check && check.checked_at ? ' · checked ' + esc(new Date(check.checked_at).toLocaleString('en-GB')) : '') + '</small><button type="button" class="secondary" data-check-reconciliation="' + esc(invoice) + '"' + (check && check.state === 'checking' ? ' disabled' : '') + '>Check Xero</button>';
+    } else if (mismatch) previous += '<small class="status-reconciliation-warning">Awaiting Xero confirmation.</small>';
     var history = cellRecords.filter(function (r) { return r.invoice_id === invoice && r.field === 'status'; }).map(function (r) { return '<button type="button" class="cell-bubble" data-cell-entry="' + esc(r.id) + '">' + esc(r.title || r.message || 'Image') + '<small>' + esc(new Date(r.created_at).toLocaleString('en-GB')) + ' · ' + esc(r.created_by) + '</small></button>'; }).join('');
     return '<td><fieldset class="followup-status-options" aria-label="Follow-up status for invoice ' + esc(invoice) + '">' + controls + '</fieldset>' + previous + history + '</td>';
   }
@@ -124,6 +128,7 @@
   function render() {
     if (!hasSnapshot) return;
     today = londonToday();
+    Object.keys(reconciliation).forEach(function (id) { var check=reconciliation[id]; if (check.checked_at && Date.now()-Date.parse(check.checked_at)>300000) delete reconciliation[id]; });
     $('partial-notice').hidden = !isPartial;
     $('partial-notice').textContent = isArchiveFallback ? 'Archived invoices are incomplete and may be out of date. Do not rely on these totals until Xero refreshes.' : 'Chart and table totals are incomplete and may change when more invoices are loaded.';
     $('chart-title').innerHTML = 'Amounts by due month · ' + esc(periodLabel($('from').value,$('to').value,null)) + incompleteBadge('incomplete-chart');
@@ -132,13 +137,13 @@
     var filtered = model.filterInvoices(rows,{company:$('company').value,query:$('search').value,from:from,to:to}).filter(function (r) {return r.currency === $('currency').value;});
     chart(filtered);
     var selected = filtered.filter(function (r) { var month = String(r.due_date || '').slice(0,7); return !selectedRange || (month >= selectedRange.start && month <= selectedRange.end); });
-    var awaiting = followupsLoaded ? selected.filter(function (r) { return r.amount_due > 0 && model.followupChoice((followups[r.invoice_id] || {}).status) === 'Paid'; }) : [];
+    var awaiting = selected.filter(function (r) { return model.needsVerification(r,followups,reconciliation,followupsLoaded); });
     var awaitingIds = new Set(awaiting.map(function (r) { return r.invoice_id; }));
     var dueGroups = model.splitOutstanding(selected.filter(function (r) { return !awaitingIds.has(r.invoice_id); }),today), period = ' · ' + periodLabel(from,to,selectedRange);
     var outstanding = dueGroups.outstanding.filter(function (r) { var stage=model.collectionsStage(r.due_date,today); return !stageFilter.size || (stage && stageFilter.has(stage.stage)); });
     var upcoming = dueGroups.notYetDue.filter(function (r) { return !dueFilter.size || dueFilter.has(model.dueBucket(r.due_date,today)); });
     $('results').querySelectorAll('[data-table-window]').forEach(function (box) { tablePositions[box.dataset.tableWindow] = {top:box.scrollTop,left:box.scrollLeft}; });
-    $('results').innerHTML = table('Amount outstanding' + period + (stageFilter.size ? ' · filtered' : ''),outstanding,'amount_due','outstanding') + table('Not yet due' + period + (dueFilter.size ? ' · filtered' : ''),upcoming,'amount_due','notYetDue') + (dueGroups.undated.length ? table('Due date missing or invalid' + period,dueGroups.undated,'amount_due','undated') : '') + '<p>Invoices marked Paid by Accounts remain here while Xero shows an outstanding balance. Refresh from Xero to check for updates; the displayed status uses the latest loaded snapshot.</p>' + table('Yet to be verified in Xero' + period,awaiting,'amount_due','verification') + table('Amount paid' + period,selected.filter(function (r) {return r.amount_paid > 0;}),'amount_paid','paid');
+    $('results').innerHTML = table('Amount outstanding' + period + (stageFilter.size ? ' · filtered' : ''),outstanding,'amount_due','outstanding') + table('Not yet due' + period + (dueFilter.size ? ' · filtered' : ''),upcoming,'amount_due','notYetDue') + (dueGroups.undated.length ? table('Due date missing or invalid' + period,dueGroups.undated,'amount_due','undated') : '') + '<p>Invoices marked Paid by Accounts stay here until their linked payments are confirmed reconciled in Xero. Use Check Xero to verify each invoice.</p>' + table('Yet to be verified in Xero' + period,awaiting,'amount_due','verification') + table('Amount paid' + period,selected.filter(function (r) {return r.amount_paid > 0 && !awaitingIds.has(r.invoice_id);}),'amount_paid','paid');
     requestAnimationFrame(sizeTableWindows);
   }
   function sizeTableWindows() {
@@ -162,7 +167,7 @@
   }
   function displayShared(snapshot) {
     if (!snapshot || snapshot.complete !== true || !snapshot.tenant_id || !Array.isArray(snapshot.invoices) || !Number.isFinite(Date.parse(snapshot.refreshed_at)) || !Number.isFinite(Date.parse(snapshot.older_paid_as_of))) throw new Error('Shared snapshot is invalid');
-    rows = snapshot.invoices; tenantId = snapshot.tenant_id; sharedSnapshot = snapshot; hasSnapshot = true; isPartial = false; isArchiveFallback = false;
+    rows = snapshot.invoices; tenantId = snapshot.tenant_id; reconciliation = {}; reconciliationGeneration++; sharedSnapshot = snapshot; hasSnapshot = true; isPartial = false; isArchiveFallback = false;
     var savedAt = new Date(snapshot.refreshed_at).toLocaleString('en-GB');
     var historicalAt = new Date(snapshot.older_paid_as_of).toLocaleString('en-GB');
     $('cache-status').textContent = 'SharePoint snapshot for ' + (snapshot.tenant_name || 'Xero organisation') + ' · recent and older outstanding invoices checked ' + savedAt + ' · older paid history cached as at ' + historicalAt + '. Values can change in Xero.';
@@ -176,6 +181,12 @@
       if (!result || !result.snapshot) throw new Error('Shared snapshot refresh returned an invalid response');
       displayShared(result.snapshot); $('status').textContent = 'Xero refresh complete; the shared SharePoint snapshot has been updated.';
       await loadFollowups();
+      var pending = rows.filter(function (r) {return model.followupChoice((followups[r.invoice_id] || {}).status)==='Paid';});
+      for (var i=0; i<Math.min(pending.length,20); i++) {
+        $('status').textContent='Checking Xero payment reconciliation ' + (i+1) + ' of ' + Math.min(pending.length,20) + '…';
+        if (!await checkReconciliation(pending[i].invoice_id)) break;
+      }
+      $('status').textContent = pending.length > 20 ? 'Xero refresh complete. Check the remaining invoices individually.' : 'Xero refresh complete; review any invoices that could not be verified.';
     } catch (error) { rememberRetry(error); $('status').textContent = 'Could not refresh Xero: ' + errorMessage(error, 'Please try again.') + ' The previous shared snapshot is still shown.'; }
     finally { requestInFlight = false; $('progress').hidden = true; updateRefreshAvailability(); }
   }
@@ -312,10 +323,12 @@
       var data={version:Number(previous.version || 0), notes:previous.notes || '', correspondence:previous.correspondence || '', status:selected, next_action_date:previous.next_action_date || '', owner:previous.owner || '', promised_payment_date:previous.promised_payment_date || ''};
       var result=await api.saveReceivablesFollowup(currentTenant,invoice,data);
       if (!result || !result.followup || result.followup.invoice_id !== invoice || result.followup.status !== selected) throw new Error('Save could not be confirmed');
-      if (tenantId === currentTenant) { followups[invoice]=result.followup; $('followup-status').textContent='Follow-up status saved in the portal.'; render(); }
+      if (tenantId === currentTenant) { delete reconciliation[invoice]; followups[invoice]=result.followup; $('followup-status').textContent='Follow-up status saved in the portal.'; render(); if (selected === 'Paid') await checkReconciliation(invoice); }
     } catch(error) { if (tenantId === currentTenant) { $('followup-status').textContent=(error.message || 'Could not save follow-up status') + ' Refresh the page before retrying.'; render(); } }
   });
   $('results').addEventListener('click',function (e) {
+    var checkButton=e.target.closest('[data-check-reconciliation]');
+    if (checkButton) { checkReconciliation(checkButton.dataset.checkReconciliation); return; }
     if (e.target.closest('[data-paid-columns]')) { paidFollowupsVisible=!paidFollowupsVisible; render(); var paidToggle=$('results').querySelector('[data-paid-columns]'); if (paidToggle) paidToggle.focus(); return; }
     if (e.target.closest('[data-clear-due]')) { dueFilter.clear(); render(); var firstDue=$('results').querySelector('[data-due-filter]'); if (firstDue) firstDue.focus(); return; }
     if (e.target.closest('[data-clear-stages]')) { stageFilter.clear(); render(); var first=$('results').querySelector('[data-stage-filter]'); if (first) first.focus(); return; }
@@ -329,6 +342,16 @@
     ['notes','correspondence','next_action_date','owner','promised_payment_date'].forEach(function (name) {$('followup-form').elements[name].value = f[name] || '';});
     $('followup-form').dataset.version = String(f.version || 0); $('edit-status').textContent = ''; $('followup-dialog').showModal();
   });
+  async function checkReconciliation(invoice) {
+    var tenant=tenantId, generation=reconciliationGeneration, marker={state:'checking'}; reconciliation[invoice]=marker; render();
+    try {
+      var result=await api.receivablesReconciliation(tenant,invoice);
+      if (!result || result.invoice_id !== invoice || !result.invoice || result.invoice.invoice_id !== invoice || !['outstanding','unknown','unreconciled','reconciled'].includes(result.state) || !Number.isFinite(Date.parse(result.checked_at))) throw new Error('Invalid verification response');
+      if (tenantId===tenant && reconciliationGeneration===generation && reconciliation[invoice]===marker && model.followupChoice((followups[invoice] || {}).status)==='Paid') { rows=rows.map(function (r) {return r.invoice_id===invoice ? result.invoice : r;}); reconciliation[invoice]=result; }
+      if (tenantId===tenant) render();
+      return true;
+    } catch (error) { rememberRetry(error); updateRefreshAvailability(); if (tenantId===tenant && reconciliationGeneration===generation && reconciliation[invoice]===marker) reconciliation[invoice]={state:'unknown'}; if (tenantId===tenant) render(); return false; }
+  }
   function showCellDetail(id) { var entry=cellRecords.find(function (r) { return r.id===id; }); if (!entry) return; cellViewing=entry; $('cell-detail-heading').textContent=entry.title || cellLabels[entry.field] || 'Entry'; $('cell-detail-meta').textContent=new Date(entry.created_at).toLocaleString('en-GB') + ' · ' + entry.created_by + (entry.updated_at ? ' · Edited ' + new Date(entry.updated_at).toLocaleString('en-GB') + ' by ' + entry.updated_by : ''); $('cell-detail-body').textContent=entry.message || ''; $('cell-detail-image').hidden=!entry.image_type; $('cell-detail-status').textContent=''; $('cell-remove-confirm').hidden=true; $('cell-detail-edit').hidden=!cellRecordsLoaded; $('cell-detail-remove').hidden=!cellRecordsLoaded; $('cell-detail-dialog').showModal(); }
   function showCellEditor(entry) {
     cellEditing=entry ? {id:entry.id,invoice:entry.invoice_id,field:entry.field,editing:true,expectedUpdatedAt:entry.updated_at || ''} : cellEditing;
@@ -365,7 +388,7 @@
     if (retryBlockedUntil > Date.now()) { $('retry-notice').hidden = !$('retry-notice').hidden; updateRefreshAvailability(); return; }
     if (!requestInFlight) load();
   });
-  setInterval(function () { if (londonToday() !== today) render(); }, 60000);
+  setInterval(function () { if (londonToday() !== today || Object.values(reconciliation).some(function (r) {return r.checked_at && Date.now()-Date.parse(r.checked_at)>300000;})) render(); }, 60000);
   var resizeTimer; window.addEventListener('resize', function () { clearTimeout(resizeTimer); resizeTimer = setTimeout(render, 120); });
   (async function () {
     try {

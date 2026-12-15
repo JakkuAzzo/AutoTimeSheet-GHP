@@ -97,6 +97,10 @@
     });
     return groups;
   }
+  function needsVerification(row, followups, checks, loaded) {
+    if (!loaded || followupChoice((followups[row.invoice_id] || {}).status) !== 'Paid') return false;
+    return !checks[row.invoice_id] || checks[row.invoice_id].state !== 'reconciled';
+  }
   function dueCutoffPosition(months, today) {
     if (!months.length) return null;
     var month = today.slice(0,7), index = months.indexOf(month);
@@ -108,5 +112,5 @@
     var next = months.findIndex(function (m) { return m > month; });
     return (next < 0 ? months.length : next) / months.length;
   }
-  return { dueBucket:dueBucket, visiblePeriod:visiblePeriod, dateCountdown:dateCountdown, collectionsStage:collectionsStage, collectionCounter:collectionCounter, followupChoice:followupChoice, splitOutstanding:splitOutstanding, dueCutoffPosition:dueCutoffPosition, resizePeriod:resizePeriod, groupInvoices: groupInvoices, filterInvoices: filterInvoices, monthlyTotals: monthlyTotals, axisScale:axisScale, barPercent:barPercent, togglePeriod:togglePeriod };
+  return { needsVerification:needsVerification, dueBucket:dueBucket, visiblePeriod:visiblePeriod, dateCountdown:dateCountdown, collectionsStage:collectionsStage, collectionCounter:collectionCounter, followupChoice:followupChoice, splitOutstanding:splitOutstanding, dueCutoffPosition:dueCutoffPosition, resizePeriod:resizePeriod, groupInvoices: groupInvoices, filterInvoices: filterInvoices, monthlyTotals: monthlyTotals, axisScale:axisScale, barPercent:barPercent, togglePeriod:togglePeriod };
 }));

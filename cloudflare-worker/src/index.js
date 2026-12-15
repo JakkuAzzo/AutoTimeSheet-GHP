@@ -2,6 +2,7 @@ import { offsiteAppointmentsEndpoint } from './offsite-appointments.js';
 import { addCellRecord, listCellRecords, removeCellRecord, updateCellRecord, validateCellRecord } from './receivables-cell-records.js';
 import { fiveYearCutoff, refreshFromXero, signPage, verifyPages, publishPointer, validateSnapshotRows, checkBaselineFromXero } from './receivables-shared-cache.js';
 import { listFollowups, saveFollowup } from './receivables-followup.js';
+import { readInvoiceReconciliation } from './receivables-reconciliation.js';
 import payPeriods from '../../pay-periods.js';
 import { deduplicateProviderRecords, removeStaleAbsenceRows } from './provider-reconciliation.js';
 import { canonicalEstimateInput, createEstimateIndexStore, correlateEstimateRecords } from './estimate-index.js';
@@ -4832,6 +4833,10 @@ async function xeroAccountingRequest(env, connection, path, options = {}) {
   try { body = raw ? JSON.parse(raw) : null; } catch (_) {}
   const invoice = body?.Invoices?.[0];
   const validation = Array.isArray(invoice?.ValidationErrors) ? invoice.ValidationErrors.map((item) => text(item?.Message, '', 250)).filter(Boolean).join('; ') : '';
+  if (response.status === 429 && options.propagateRateLimit) {
+    const seconds=Number(response.headers.get('retry-after'));
+    throw Object.assign(new Error('Xero has temporarily rate-limited requests.'),{status:429,retryAfter:Number.isInteger(seconds) && seconds>0 && seconds<=86400 ? seconds : 0});
+  }
   if (!response.ok || validation || body?.Status === 'ERROR') {
     throw Object.assign(new Error(xeroErrorMessage(body, validation || `Xero request failed (${response.status})`)), { status: response.status === 401 ? 502 : 422 });
   }
@@ -4844,6 +4849,15 @@ async function getXeroInvoice(env, tenantId, invoiceId, options = {}) {
   const invoice = body?.Invoices?.[0];
   if (!invoice?.InvoiceID) throw Object.assign(new Error('Invoice not found in the selected Xero organisation'), { status: 404 });
   return { connection, invoice };
+}
+
+async function receivablesReconciliationEndpoint(request, env, identity, invoiceId, origin) {
+  requireXeroAdmin(identity);
+  const connection = await selectXeroConnection(env, new URL(request.url).searchParams.get('tenantId') || '');
+  const followups = await listFollowups(env.DB, connection.tenant_id);
+  if (!followups.some(f => f.invoice_id === invoiceId && String(f.status || '').trim().toLowerCase() === 'paid')) throw Object.assign(new Error('Invoice is not marked paid for follow-up'), {status:404});
+  const result = await readInvoiceReconciliation(invoiceId, path => xeroAccountingRequest(env,connection,path,{propagateRateLimit:true}));
+  return json({invoice_id:invoiceId, invoice:xeroInvoiceProjection(result.invoice), state:result.state, checked_at:now()},200,origin || '');
 }
 
 function xeroLinkedRecordDisplay(row, payload) {
@@ -5701,6 +5715,10 @@ async function handle(request, env, ctx) {
     const connection = await selectXeroConnection(env, url.searchParams.get('tenantId') || '');
     return json({ tenant_id: connection.tenant_id, followups: await listFollowups(env.DB, connection.tenant_id) }, 200, origin || '');
   }
+  const reconciliationMatch = url.pathname.match(/^\/api\/xero\/receivables\/reconciliation\/([0-9a-f-]{36})$/i);
+  if (reconciliationMatch && request.method === 'GET') {
+    return receivablesReconciliationEndpoint(request,env,identity,reconciliationMatch[1],origin || '');
+  }
   const followupMatch = url.pathname.match(/^\/api\/xero\/receivables\/followups\/([^/]+)$/);
   if (followupMatch && request.method === 'PUT') {
     requireXeroAdmin(identity);
@@ -5886,6 +5904,7 @@ export default {
 };
 
 export {
+  receivablesReconciliationEndpoint,
   syncXeroJobCard,
   jobCardArchiveInvoiceLinkEndpoint,
   adminDispatchQueued,

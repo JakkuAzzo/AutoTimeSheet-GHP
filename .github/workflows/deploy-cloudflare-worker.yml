@@ -43,7 +43,7 @@ jobs:
         run: npm run test:xero:integration-contract
 
       - name: Verify receivables status and follow-up entries
-        run: node --test tests/xero-status-health.test.mjs && node tests/receivables-cell-records.test.mjs && node tests/receivables.test.cjs
+        run: node --test tests/xero-status-health.test.mjs tests/receivables-reconciliation.test.mjs tests/receivables-reconciliation-integration.test.mjs && node tests/receivables-cell-records.test.mjs && node tests/receivables.test.cjs
 
       - name: Apply production D1 migrations
         uses: cloudflare/wrangler-action@v4

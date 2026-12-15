@@ -516,6 +516,9 @@
   function receivablesFollowups(tenantId) {
     return request('/api/xero/receivables/followups?tenantId=' + encodeURIComponent(tenantId), { method:'GET' });
   }
+  function receivablesReconciliation(tenantId, invoiceId) {
+    return request('/api/xero/receivables/reconciliation/' + encodeURIComponent(invoiceId) + '?tenantId=' + encodeURIComponent(tenantId), {method:'GET'});
+  }
   function saveReceivablesFollowup(tenantId, invoiceId, data) {
     return request('/api/xero/receivables/followups/' + encodeURIComponent(invoiceId), { method:'PUT', body:Object.assign({}, data, {tenant_id:tenantId}) });
   }
@@ -659,6 +662,7 @@
     receivablesCellImage: receivablesCellImage,
     removeReceivablesCellRecord: removeReceivablesCellRecord,
     receivablesFollowups: receivablesFollowups,
+    receivablesReconciliation: receivablesReconciliation,
     saveReceivablesFollowup: saveReceivablesFollowup,
     xeroSetupData: xeroSetupData,
     xeroRecords: xeroRecords,

@@ -67,6 +67,13 @@ assert.deepEqual(groupedDue.notYetDue.map(x=>x.invoice_id), ['before','today','l
 assert.deepEqual(groupedDue.undated.map(x=>x.invoice_id), ['missing','invalid']);
 
 const followupChoice = require('../tools/receivables-model.js').followupChoice;
+const needsVerification = require('../tools/receivables-model.js').needsVerification;
+const rowForVerification={invoice_id:'i',amount_due:0,amount_paid:100};
+assert.equal(needsVerification(rowForVerification,{i:{status:'Paid'}},{},true),true);
+for (const state of ['outstanding','unreconciled','unknown','checking']) assert.equal(needsVerification(rowForVerification,{i:{status:'Paid'}},{i:{state}},true),true);
+assert.equal(needsVerification(rowForVerification,{i:{status:'Paid'}},{i:{state:'reconciled'}},true),false);
+assert.equal(needsVerification(rowForVerification,{i:{status:'Unpaid'}},{},true),false);
+assert.equal(needsVerification(rowForVerification,{i:{status:'Paid'}},{},false),false);
 assert.equal(followupChoice('Paid'),'Paid');
 assert.equal(followupChoice('unpaid'),'Unpaid');
 assert.equal(followupChoice('N/A'),'N/A');
