@@ -68,8 +68,7 @@
   function collectionCounter(stage) {
     if (!stage) return '';
     if (stage.days === 0) return 'Due today · 0 days';
-    if (stage.stage > 0 && stage.daysInStage === 0) return '0 days in this stage';
-    return stage.daysInStage + (stage.daysInStage === 1 ? ' day overdue' : ' days overdue');
+    return stage.days + (stage.days === 1 ? ' day overdue' : ' days overdue');
   }
   function dateCountdown(dueDate, today) {
     var due=String(dueDate || '').slice(0,10), date=new Date(due+'T00:00:00Z'), now=new Date(today+'T00:00:00Z');
