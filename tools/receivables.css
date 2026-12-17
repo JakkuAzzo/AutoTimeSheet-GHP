@@ -130,3 +130,22 @@ button.cell-bubble { text-align:left; cursor:pointer; color:inherit; width:100%;
 .column-picker-panel p { margin:0 0 .45rem; font-weight:700; }
 .column-picker-panel label { display:flex; align-items:flex-start; gap:.5rem; padding:.3rem 0; font-size:.85rem; line-height:1.35; }
 .column-picker-panel input[type="checkbox"] { appearance:auto; width:1rem; height:1rem; min-width:1rem; margin:.1rem 0 0; accent-color:#14552a; }
+
+/* Filters stay beside the table title and open only when needed. */
+.table-filter { position:relative; flex:none; }
+.table-filter summary { display:inline-flex; align-items:center; min-height:2.5rem; padding:.45rem .9rem; border:1px solid #184c28; border-radius:999px; background:#edf5e9; color:#173d22; font-weight:700; cursor:pointer; list-style:none; }
+.table-filter summary::-webkit-details-marker { display:none; }
+.table-filter summary::after { content:' ▾'; margin-left:.35rem; }
+.table-filter summary:focus-visible { outline:3px solid #aa7a00; outline-offset:2px; }
+.table-filter .table-filter-panel { position:absolute; z-index:16; left:0; top:calc(100% + .35rem); width:min(21rem,85vw); max-height:65vh; overflow:auto; padding:.8rem; background:#fff; box-shadow:0 6px 20px #0003; }
+.table-filter .stage-filters fieldset { display:block; margin:0 0 .65rem; }
+.table-filter .stage-filters label { display:grid; margin:.4rem 0; }
+.receivable-grid.portal-table th .column-collapse-toggle { display:inline-flex; align-items:center; justify-content:center; vertical-align:middle; min-width:1.6rem; min-height:1.6rem; width:1.6rem; height:1.6rem; margin-left:.3rem; padding:0; border:1px solid #769778; border-radius:.25rem; color:#174c25; background:#fff; font-size:.85rem; line-height:1; cursor:pointer; }
+.receivable-grid.portal-table th .column-collapse-toggle:focus-visible { outline:3px solid #aa7a00; outline-offset:1px; }
+.receivable-grid.portal-table .column-short-heading { display:none; }
+.receivable-grid.portal-table th.column-collapsed, .receivable-grid.portal-table td.column-collapsed { box-sizing:border-box; width:4.5rem; min-width:4.5rem; max-width:4.5rem; padding:.35rem; overflow:hidden; }
+.receivable-grid.portal-table th.column-collapsed .column-heading { display:none; }
+.receivable-grid.portal-table th.column-collapsed .column-short-heading { display:block; font-size:.7rem; overflow-wrap:anywhere; }
+.receivable-grid.portal-table th.column-collapsed .column-collapse-toggle { margin:.15rem 0 0; }
+.receivable-grid.portal-table td.column-collapsed { font-size:0; }
+.receivable-grid.portal-table td.column-collapsed > * { display:none; }
