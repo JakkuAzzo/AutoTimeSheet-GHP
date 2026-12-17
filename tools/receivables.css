@@ -115,6 +115,18 @@ button.cell-bubble { text-align:left; cursor:pointer; color:inherit; width:100%;
 .incomplete-tooltip { display:none; position:absolute; z-index:20; left:0; top:calc(100% + .35rem); width:min(23rem, 80vw); padding:.7rem .85rem; border-radius:.45rem; color:#fff; background:#183d28; box-shadow:0 4px 14px #0003; font-size:.85rem; font-weight:400; line-height:1.4; }
 .incomplete-help:hover .incomplete-tooltip, .incomplete-help:focus-within .incomplete-tooltip { display:block; }
 
-.receivable-grid[data-table-kind="paid"][data-followups-visible="false"] tr > :nth-child(n+6) { display:none; }
 .paid-columns-toggle { white-space:nowrap; }
 .status-reconciliation-warning { display:block; max-width:18rem; margin-top:.35rem; color:#8b2f1b; font-weight:600; }
+
+/* Let the report use the viewport; keep overflow inside each table on small screens. */
+.app-main.estimate-main { max-width:none; width:100%; box-sizing:border-box; }
+.receivable-grid .column-hidden { display:none; }
+.column-picker { position:relative; flex:none; }
+.column-picker summary { display:inline-flex; align-items:center; min-height:2.5rem; padding:.45rem .9rem; border:1px solid #184c28; border-radius:999px; background:#edf5e9; color:#173d22; font-weight:700; cursor:pointer; list-style:none; }
+.column-picker summary::-webkit-details-marker { display:none; }
+.column-picker summary::after { content:' ▾'; margin-left:.35rem; }
+.column-picker summary:focus-visible { outline:3px solid #aa7a00; outline-offset:2px; }
+.column-picker-panel { position:absolute; z-index:15; right:0; top:calc(100% + .35rem); width:min(20rem,80vw); max-height:65vh; overflow:auto; padding:.75rem; background:#fff; border:1px solid #c4d4c1; border-radius:.6rem; box-shadow:0 6px 20px #0003; }
+.column-picker-panel p { margin:0 0 .45rem; font-weight:700; }
+.column-picker-panel label { display:flex; align-items:flex-start; gap:.5rem; padding:.3rem 0; font-size:.85rem; line-height:1.35; }
+.column-picker-panel input[type="checkbox"] { appearance:auto; width:1rem; height:1rem; min-width:1rem; margin:.1rem 0 0; accent-color:#14552a; }

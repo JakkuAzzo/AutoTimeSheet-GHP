@@ -6,6 +6,30 @@
   var chartData = {}, selectedRange = null, dragSide = null, retryNoticeMode = false;
   var reconciliation = {}, reconciliationGeneration = 0;
   var tableExpanded = {outstanding:true, notYetDue:true, undated:true, verification:true, paid:true}, paidFollowupsVisible = false;
+  var hiddenColumns = {outstanding:new Set(), notYetDue:new Set(), undated:new Set(), verification:new Set(), paid:new Set(['notes','correspondence','followup','nextAction','owner','promised','actions'])};
+  var columnLabels = {due:'Due date', overdue:'Days overdue', stage:'Debtor action stage', countdown:'Days till overdue', company:'Company', invoice:'Invoice', payment:'Payment status', amount:'Amount', notes:'Notes / chasing history', correspondence:'Correspondence / follow-up', followup:'Follow-up status', nextAction:'Next-action date', owner:'Responsible owner', promised:'Promised-payment date', actions:'Actions'};
+  var followupColumns = ['notes','correspondence','followup','nextAction','owner','promised','actions'];
+  function columnsFor(key) { return ['due'].concat(key === 'outstanding' ? ['overdue','stage'] : key === 'notYetDue' ? ['countdown'] : [], ['company','invoice','payment','amount'], followupColumns); }
+  function columnPicker(key,title) {
+    return '<details class="column-picker"><summary aria-label="Choose columns for ' + esc(title) + '">Columns</summary><div class="column-picker-panel"><p>Show columns</p>' + columnsFor(key).map(function (column) { return '<label><input type="checkbox" data-column-toggle="' + column + '" data-column-table="' + key + '"' + (hiddenColumns[key].has(column) ? '' : ' checked') + '> ' + esc(columnLabels[column]) + '</label>'; }).join('') + '</div></details>';
+  }
+  function applyColumnVisibility(key) {
+    var section=$('table-' + key), grid=section && section.querySelector('table');
+    if (!grid) return;
+    var columns=columnsFor(key), hidden=hiddenColumns[key];
+    Array.from(grid.rows).forEach(function (row) {
+      if (row.cells.length === 1 && row.cells[0].hasAttribute('colspan')) { row.cells[0].colSpan=columns.length-hidden.size; return; }
+      Array.from(row.cells).forEach(function (cell,index) { cell.classList.toggle('column-hidden',hidden.has(columns[index])); });
+    });
+    var picker=section.closest('.receivable-table').querySelector('.column-picker');
+    if (picker) picker.querySelectorAll('[data-column-toggle]').forEach(function(input) { input.checked=!hidden.has(input.dataset.columnToggle); input.disabled=input.checked && columns.length-hidden.size===1; });
+    if (key === 'paid') {
+      paidFollowupsVisible=followupColumns.every(function (column) { return !hidden.has(column); });
+      var toggle=section.closest('.receivable-table').querySelector('[data-paid-columns]');
+      if (toggle) { toggle.setAttribute('aria-expanded',String(paidFollowupsVisible)); toggle.setAttribute('aria-label',(paidFollowupsVisible ? 'Hide' : 'Show') + ' Amount paid follow-up columns'); toggle.textContent=(paidFollowupsVisible ? '− Hide' : '+ Show') + ' follow-up columns'; }
+    }
+    requestAnimationFrame(sizeTableWindows);
+  }
   var stageFilter = new Set(), dueFilter = new Set();
   var tableWindowSizes = {outstanding:5,notYetDue:5,undated:5,verification:5,paid:5}, tablePositions = {};
   var stageLabels = ['Not yet at stage 1','First Reminder','Second Reminder','Urgent Reminder','Fourth Stage Escalation','Post-Call Confirmation','Final Demand','Debt Recovery Notice'];
@@ -115,7 +139,7 @@
   function table(title, items, amount, key) {
     var total = items.reduce(function (sum,r) { return sum + Math.round(r[amount]*100); },0)/100;
     var isOutstanding = key === 'outstanding', isUpcoming = key === 'notYetDue';
-    return '<section class="receivable-table"><div class="receivable-table-header"><h2>' + esc(title) + incompleteBadge('incomplete-' + key) + ' · ' + money(total,$('currency').value) + '</h2>' + (key === 'paid' ? '<button type="button" class="secondary paid-columns-toggle" data-paid-columns aria-expanded="' + paidFollowupsVisible + '" aria-controls="table-paid" aria-label="' + (paidFollowupsVisible ? 'Hide' : 'Show') + ' Amount paid follow-up columns">' + (paidFollowupsVisible ? '− Hide' : '+ Show') + ' follow-up columns</button>' : '') + '<button type="button" class="secondary" data-table-toggle="' + key + '" aria-expanded="' + tableExpanded[key] + '" aria-controls="table-' + key + '">' + (tableExpanded[key] ? 'Minimise' : 'Maximise') + '<span class="visually-hidden"> ' + esc(title) + '</span></button></div>' + (isUpcoming ? '<p class="receivable-stage-explanation">Includes invoices not yet due and invoices less than 30 days overdue (before stage 1).</p>' : '') + '<p class="receivable-scroll-hint">Scroll within the table to see more rows and columns.</p><div id="table-' + key + '" class="receivable-table-content"' + (tableExpanded[key] ? '' : ' hidden') + '><div class="receivable-table-area"><div class="table-scroll" data-table-window="' + key + '" tabindex="0" aria-label="Scroll ' + esc(title) + ' table vertically and horizontally"><table class="portal-table receivable-grid" data-table-kind="' + key + '"' + (key === 'paid' ? ' data-followups-visible="' + paidFollowupsVisible + '"' : '') + '><thead><tr><th>Due date</th>' + (isOutstanding ? '<th>Days overdue</th><th>Debtor action stage</th>' : isUpcoming ? '<th>Days till overdue</th>' : '') + '<th>Company</th><th>Invoice</th><th>Payment status</th><th>Amount</th><th>Notes / chasing history</th><th>Correspondence / follow-up</th><th>Follow-up status</th><th>Next-action date</th><th>Responsible owner</th><th>Promised-payment date</th><th>Actions</th></tr></thead><tbody>' + (items.length ? items.map(function (r) {
+    return '<section class="receivable-table"><div class="receivable-table-header"><h2>' + esc(title) + incompleteBadge('incomplete-' + key) + ' · ' + money(total,$('currency').value) + '</h2>' + (key === 'paid' ? '<button type="button" class="secondary paid-columns-toggle" data-paid-columns aria-expanded="' + paidFollowupsVisible + '" aria-controls="table-paid" aria-label="' + (paidFollowupsVisible ? 'Hide' : 'Show') + ' Amount paid follow-up columns">' + (paidFollowupsVisible ? '− Hide' : '+ Show') + ' follow-up columns</button>' : '') + columnPicker(key,title) + '<button type="button" class="secondary" data-table-toggle="' + key + '" aria-expanded="' + tableExpanded[key] + '" aria-controls="table-' + key + '">' + (tableExpanded[key] ? 'Minimise' : 'Maximise') + '<span class="visually-hidden"> ' + esc(title) + '</span></button></div>' + (isUpcoming ? '<p class="receivable-stage-explanation">Includes invoices not yet due and invoices less than 30 days overdue (before stage 1).</p>' : '') + '<p class="receivable-scroll-hint">Scroll within the table to see more rows and columns.</p><div id="table-' + key + '" class="receivable-table-content"' + (tableExpanded[key] ? '' : ' hidden') + '><div class="receivable-table-area"><div class="table-scroll" data-table-window="' + key + '" tabindex="0" aria-label="Scroll ' + esc(title) + ' table vertically and horizontally"><table class="portal-table receivable-grid" data-table-kind="' + key + '"' + (key === 'paid' ? ' data-followups-visible="' + paidFollowupsVisible + '"' : '') + '><thead><tr><th>Due date</th>' + (isOutstanding ? '<th>Days overdue</th><th>Debtor action stage</th>' : isUpcoming ? '<th>Days till overdue</th>' : '') + '<th>Company</th><th>Invoice</th><th>Payment status</th><th>Amount</th><th>Notes / chasing history</th><th>Correspondence / follow-up</th><th>Follow-up status</th><th>Next-action date</th><th>Responsible owner</th><th>Promised-payment date</th><th>Actions</th></tr></thead><tbody>' + (items.length ? items.map(function (r) {
       var f = followups[r.invoice_id] || {};
       var stage = isOutstanding ? model.collectionsStage(r.due_date,today) : null;
       var countdown = isUpcoming ? model.dateCountdown(r.due_date,today) : null;
@@ -144,7 +168,7 @@
     var upcoming = dueGroups.notYetDue.filter(function (r) { return !dueFilter.size || dueFilter.has(model.dueBucket(r.due_date,today)); });
     $('results').querySelectorAll('[data-table-window]').forEach(function (box) { tablePositions[box.dataset.tableWindow] = {top:box.scrollTop,left:box.scrollLeft}; });
     $('results').innerHTML = table('Amount outstanding' + period + (stageFilter.size ? ' · filtered' : ''),outstanding,'amount_due','outstanding') + table('Not yet due' + period + (dueFilter.size ? ' · filtered' : ''),upcoming,'amount_due','notYetDue') + (dueGroups.undated.length ? table('Due date missing or invalid' + period,dueGroups.undated,'amount_due','undated') : '') + '<p>Invoices marked Paid by Accounts stay here until their linked payments are confirmed reconciled in Xero. Use Check Xero to verify each invoice.</p>' + table('Yet to be verified in Xero' + period,awaiting,'amount_due','verification') + table('Amount paid' + period,selected.filter(function (r) {return r.amount_paid > 0 && !awaitingIds.has(r.invoice_id);}),'amount_paid','paid');
-    requestAnimationFrame(sizeTableWindows);
+    ['outstanding','notYetDue','undated','verification','paid'].forEach(applyColumnVisibility);
   }
   function sizeTableWindows() {
     $('results').querySelectorAll('[data-table-window]').forEach(function (box) {
@@ -311,6 +335,7 @@
   $('chart').addEventListener('pointerout', function (event) { if (!event.relatedTarget || !event.relatedTarget.closest('[data-month]')) $('chart-tooltip').hidden = true; });
   $('chart').addEventListener('focusout', function () { $('chart-tooltip').hidden = true; });
   $('results').addEventListener('scroll',function (e) { var box=e.target.closest('[data-table-window]'); if (box) tablePositions[box.dataset.tableWindow]={top:box.scrollTop,left:box.scrollLeft}; },true);
+  $('results').addEventListener('change',function (e) { var input=e.target.closest('[data-column-toggle]'); if (!input) return; var hidden=hiddenColumns[input.dataset.columnTable]; if (input.checked) hidden.delete(input.dataset.columnToggle); else hidden.add(input.dataset.columnToggle); applyColumnVisibility(input.dataset.columnTable); });
   $('results').addEventListener('change',function (e) { var select=e.target.closest('[data-window-size]'); if (!select) return; tableWindowSizes[select.dataset.windowSize]=Number(select.value); sizeTableWindows(); });
   $('results').addEventListener('change',function (e) { var filter=e.target.closest('[data-due-filter]'); if (!filter) return; var bucket=filter.dataset.dueFilter; if (filter.checked) dueFilter.add(bucket); else dueFilter.delete(bucket); render(); var restored=$('results').querySelector('[data-due-filter="' + bucket + '"]'); if (restored) restored.focus(); });
   $('results').addEventListener('change',function (e) { var filter=e.target.closest('[data-stage-filter]'); if (!filter) return; var stage=Number(filter.dataset.stageFilter); if (filter.checked) stageFilter.add(stage); else stageFilter.delete(stage); render(); var restored=$('results').querySelector('[data-stage-filter="' + stage + '"]'); if (restored) restored.focus(); });
@@ -329,7 +354,7 @@
   $('results').addEventListener('click',function (e) {
     var checkButton=e.target.closest('[data-check-reconciliation]');
     if (checkButton) { checkReconciliation(checkButton.dataset.checkReconciliation); return; }
-    if (e.target.closest('[data-paid-columns]')) { paidFollowupsVisible=!paidFollowupsVisible; render(); var paidToggle=$('results').querySelector('[data-paid-columns]'); if (paidToggle) paidToggle.focus(); return; }
+    if (e.target.closest('[data-paid-columns]')) { var show=!paidFollowupsVisible; followupColumns.forEach(function(column) { if (show) hiddenColumns.paid.delete(column); else hiddenColumns.paid.add(column); }); if (hiddenColumns.paid.size === columnsFor('paid').length) hiddenColumns.paid.delete('invoice'); applyColumnVisibility('paid'); return; }
     if (e.target.closest('[data-clear-due]')) { dueFilter.clear(); render(); var firstDue=$('results').querySelector('[data-due-filter]'); if (firstDue) firstDue.focus(); return; }
     if (e.target.closest('[data-clear-stages]')) { stageFilter.clear(); render(); var first=$('results').querySelector('[data-stage-filter]'); if (first) first.focus(); return; }
     var entry=e.target.closest('[data-cell-entry]'); if (entry) { showCellDetail(entry.dataset.cellEntry); return; }
