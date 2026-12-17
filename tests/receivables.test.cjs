@@ -63,8 +63,20 @@ const groupedDue = splitOutstanding([
   {invoice_id:'internal-paid-label-only',due_date:'2026-12-02',amount_due:7,status:'AUTHORISED',payment_status:'Unpaid',followup_status:'Paid'}
 ], '2026-12-03');
 assert.deepEqual(groupedDue.outstanding.map(x=>x.invoice_id), ['stage1']);
-assert.deepEqual(groupedDue.notYetDue.map(x=>x.invoice_id), ['before','today','later','part-paid','internal-paid-label-only']);
+assert.deepEqual(groupedDue.earlyOverdue.map(x=>x.invoice_id), ['before','part-paid','internal-paid-label-only']);
+assert.deepEqual(groupedDue.notYetDue.map(x=>x.invoice_id), ['today','later']);
 assert.deepEqual(groupedDue.undated.map(x=>x.invoice_id), ['missing','invalid']);
+
+const applyPaymentTerms = require('../tools/receivables-model.js').applyPaymentTerms;
+const artic = {invoice_id:'artic',contact_name:'Artic Building Services Ltd',date:'2026-11-10',due_date:'2026-12-10',amount_due:100};
+const adjustedArtic=applyPaymentTerms(artic);
+assert.equal(adjustedArtic.due_date,'2027-01-09');
+assert.equal(adjustedArtic.xero_due_date,'2026-12-10');
+assert.equal(artic.due_date,'2026-12-10','source invoice must not be mutated');
+assert.equal(splitOutstanding([adjustedArtic],'2026-12-17').notYetDue[0].invoice_id,'artic');
+assert.equal(applyPaymentTerms({contact_name:'Elis Merton',date:'2026-10-01',due_date:'2026-10-31'}).due_date,'2026-11-30');
+assert.equal(applyPaymentTerms({contact_name:'Elis Merton',date:'2026-02-30',due_date:'2026-03-30'}).due_date,'','missing or invalid invoice dates require review');
+assert.equal(applyPaymentTerms({contact_name:'Another company',date:'2026-11-10',due_date:'2026-12-10'}).due_date,'2026-12-10');
 
 const followupChoice = require('../tools/receivables-model.js').followupChoice;
 const needsVerification = require('../tools/receivables-model.js').needsVerification;

@@ -57,6 +57,14 @@
   function togglePeriod(current, selected) { return current === selected ? '' : selected; }
   function resizePeriod(range, side, month) { return side === 'start' ? {start:month > range.end ? range.end : month,end:range.end} : {start:range.start,end:month < range.start ? range.start : month}; }
   function followupChoice(value) { var key=String(value || '').trim().toLowerCase(); return key === 'paid' ? 'Paid' : key === 'unpaid' ? 'Unpaid' : key === 'n/a' ? 'N/A' : ''; }
+  function applyPaymentTerms(row) {
+    var name=String(row.contact_name || '').trim().toLowerCase();
+    if (name !== 'elis merton' && name !== 'artic building services ltd') return row;
+    var issued=String(row.date || '').slice(0,10), date=new Date(issued+'T00:00:00Z');
+    var valid=/^\d{4}-\d{2}-\d{2}$/.test(issued) && Number.isFinite(date.getTime()) && date.toISOString().slice(0,10)===issued;
+    if (valid) date.setUTCDate(date.getUTCDate()+60);
+    return Object.assign({},row,{xero_due_date:row.due_date, due_date:valid ? date.toISOString().slice(0,10) : '', payment_term_days:60});
+  }
   function collectionsStage(dueDate, today) {
     var due=String(dueDate || '').slice(0,10), date=new Date(due + 'T00:00:00Z'), now=new Date(today + 'T00:00:00Z');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(due) || !Number.isFinite(date.getTime()) || date.toISOString().slice(0,10)!==due || !Number.isFinite(now.getTime())) return null;
@@ -81,7 +89,7 @@
     var days=countdown.dueIn; return days < 0 ? 'overdue' : days === 0 ? 'today' : days <= 7 ? 'week' : days <= 14 ? 'fortnight' : days <= 30 ? 'month' : 'later';
   }
   function splitOutstanding(rows, today) {
-    var groups = {outstanding:[], notYetDue:[], undated:[]};
+    var groups = {outstanding:[], earlyOverdue:[], notYetDue:[], undated:[]};
     rows.forEach(function (r) {
       // Payment state comes from Xero, never from the internal follow-up label.
       // Only a Xero-confirmed paid invoice (or its fully-paid projection) leaves
@@ -92,6 +100,7 @@
       var parsed = new Date(date + 'T00:00:00Z');
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0,10) !== date) groups.undated.push(r);
       else if (dateCountdown(date,today).stageIn === 0) groups.outstanding.push(r);
+      else if (date < today) groups.earlyOverdue.push(r);
       else groups.notYetDue.push(r);
     });
     return groups;
@@ -111,5 +120,5 @@
     var next = months.findIndex(function (m) { return m > month; });
     return (next < 0 ? months.length : next) / months.length;
   }
-  return { needsVerification:needsVerification, dueBucket:dueBucket, visiblePeriod:visiblePeriod, dateCountdown:dateCountdown, collectionsStage:collectionsStage, collectionCounter:collectionCounter, followupChoice:followupChoice, splitOutstanding:splitOutstanding, dueCutoffPosition:dueCutoffPosition, resizePeriod:resizePeriod, groupInvoices: groupInvoices, filterInvoices: filterInvoices, monthlyTotals: monthlyTotals, axisScale:axisScale, barPercent:barPercent, togglePeriod:togglePeriod };
+  return { applyPaymentTerms:applyPaymentTerms, needsVerification:needsVerification, dueBucket:dueBucket, visiblePeriod:visiblePeriod, dateCountdown:dateCountdown, collectionsStage:collectionsStage, collectionCounter:collectionCounter, followupChoice:followupChoice, splitOutstanding:splitOutstanding, dueCutoffPosition:dueCutoffPosition, resizePeriod:resizePeriod, groupInvoices: groupInvoices, filterInvoices: filterInvoices, monthlyTotals: monthlyTotals, axisScale:axisScale, barPercent:barPercent, togglePeriod:togglePeriod };
 }));
