@@ -59,7 +59,7 @@
   function followupChoice(value) { var key=String(value || '').trim().toLowerCase(); return key === 'paid' ? 'Paid' : key === 'unpaid' ? 'Unpaid' : key === 'n/a' ? 'N/A' : ''; }
   function applyPaymentTerms(row) {
     var name=String(row.contact_name || '').trim().toLowerCase();
-    if (name !== 'elis merton' && name !== 'artic building services ltd') return row;
+    if (!['elis merton', 'elis uk', 'elis dartford', 'elis northern gateway', 'artic building services ltd'].includes(name)) return row;
     var issued=String(row.date || '').slice(0,10), date=new Date(issued+'T00:00:00Z');
     var valid=/^\d{4}-\d{2}-\d{2}$/.test(issued) && Number.isFinite(date.getTime()) && date.toISOString().slice(0,10)===issued;
     if (valid) date.setUTCDate(date.getUTCDate()+60);
@@ -105,6 +105,12 @@
     });
     return groups;
   }
+  function dueView(groups, filters, today) {
+    if (!filters.size) return groups.notYetDue;
+    return groups.outstanding.concat(groups.earlyOverdue, groups.notYetDue).filter(function (row) {
+      return filters.has(dueBucket(row.due_date, today));
+    });
+  }
   function needsVerification(row, followups, checks, loaded) {
     if (!loaded || followupChoice((followups[row.invoice_id] || {}).status) !== 'Paid') return false;
     return !checks[row.invoice_id] || checks[row.invoice_id].state !== 'reconciled';
@@ -120,5 +126,5 @@
     var next = months.findIndex(function (m) { return m > month; });
     return (next < 0 ? months.length : next) / months.length;
   }
-  return { applyPaymentTerms:applyPaymentTerms, needsVerification:needsVerification, dueBucket:dueBucket, visiblePeriod:visiblePeriod, dateCountdown:dateCountdown, collectionsStage:collectionsStage, collectionCounter:collectionCounter, followupChoice:followupChoice, splitOutstanding:splitOutstanding, dueCutoffPosition:dueCutoffPosition, resizePeriod:resizePeriod, groupInvoices: groupInvoices, filterInvoices: filterInvoices, monthlyTotals: monthlyTotals, axisScale:axisScale, barPercent:barPercent, togglePeriod:togglePeriod };
+  return { applyPaymentTerms:applyPaymentTerms, needsVerification:needsVerification, dueBucket:dueBucket, dueView:dueView, visiblePeriod:visiblePeriod, dateCountdown:dateCountdown, collectionsStage:collectionsStage, collectionCounter:collectionCounter, followupChoice:followupChoice, splitOutstanding:splitOutstanding, dueCutoffPosition:dueCutoffPosition, resizePeriod:resizePeriod, groupInvoices: groupInvoices, filterInvoices: filterInvoices, monthlyTotals: monthlyTotals, axisScale:axisScale, barPercent:barPercent, togglePeriod:togglePeriod };
 }));
