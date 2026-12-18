@@ -39,6 +39,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Verify public announcement scheduling and access
+        run: node --test tests/public-announcements.test.mjs
+
       - name: Verify Xero integration contract
         run: npm run test:xero:integration-contract
 
