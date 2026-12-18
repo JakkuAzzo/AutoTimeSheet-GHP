@@ -43,7 +43,7 @@ for (const file of [
   'timesheet-mobile-fixes.js', 'timesheet-preflight.js', 'timesheet-status-labels.js',
   // The custom domain serves the public company site at /. Keep its scripts
   // and media in the same Pages bundle as the protected portal.
-  'public-site.css', 'headline-lines-20261119.css', 'headline-name-larger-20261119.css', 'headline-one-line-20261119.css', 'headline-centred-established-20261119.css', 'headline-centred-gold-20261119.css', 'public-site-mapfix-20260928.js', 'viewport-effects.js'
+  'public-announcement-202612.css', 'public-announcement-202612.js', 'public-site.css', 'headline-lines-20261119.css', 'headline-name-larger-20261119.css', 'headline-one-line-20261119.css', 'headline-centred-established-20261119.css', 'headline-centred-gold-20261119.css', 'public-site-mapfix-20260928.js', 'viewport-effects.js'
 ]) copy(file);
 // The dashboard uses a distinct URL to avoid stale edge-cached clock scripts.
 copy('timesheet-clock.js', 'timesheet-clock-progressive-20261214.js');

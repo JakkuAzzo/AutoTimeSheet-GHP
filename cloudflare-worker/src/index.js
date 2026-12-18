@@ -1,3 +1,4 @@
+import { currentAnnouncement, manageAnnouncement } from './public-announcements.js';
 import { offsiteAppointmentsEndpoint } from './offsite-appointments.js';
 import { addCellRecord, listCellRecords, removeCellRecord, updateCellRecord, validateCellRecord } from './receivables-cell-records.js';
 import { fiveYearCutoff, refreshFromXero, signPage, verifyPages, publishPointer, validateSnapshotRows, checkBaselineFromXero } from './receivables-shared-cache.js';
@@ -5586,6 +5587,10 @@ async function handle(request, env, ctx) {
   if (url.pathname === '/api/archive/sync/estimates' && request.method === 'POST') {
     return estimateArchiveIngestEndpoint(request, env, origin || '');
   }
+  if (url.pathname === '/api/public/announcement' && request.method === 'GET') {
+    if (!env.DB) throw Object.assign(new Error('Storage is not configured'), { status: 503 });
+    return json({ announcement: await currentAnnouncement(env.DB) }, 200, origin || '');
+  }
   const identity = await authenticate(request, env);
   if (!env.DB) throw Object.assign(new Error('Protected storage is not configured'), { status: 503 });
 
@@ -5604,6 +5609,7 @@ async function handle(request, env, ctx) {
   if (url.pathname === '/api/pay-month-starts' && ['GET', 'POST'].includes(request.method)) {
     return payMonthStartsEndpoint(request, env, identity, origin || '');
   }
+  if (url.pathname === '/api/admin/announcement' && ['GET', 'POST'].includes(request.method)) return json(await manageAnnouncement(request, env, identity, readJson), 200, origin || '');
   if (url.pathname === '/api/admin/users' && ['GET', 'POST'].includes(request.method)) return adminUsersEndpoint(request, env, identity, origin || '');
 
   if (url.pathname === '/api/admin/job-card-batches/start' && request.method === 'POST') return jobCardBatchStartEndpoint(request, env, identity, origin || '');

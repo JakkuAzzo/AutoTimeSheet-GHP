@@ -81,6 +81,9 @@
     return request('/api/access', { method: 'GET' });
   }
 
+  function announcement() { return request('/api/admin/announcement'); }
+  function saveAnnouncement(body) { return request('/api/admin/announcement', { method: 'POST', body: body }); }
+
   function adminUsers() {
     return request('/api/admin/users', { method: 'GET' });
   }
@@ -596,6 +599,8 @@
     enabled: enabled,
     request: request,
     access: access,
+    announcement: announcement,
+    saveAnnouncement: saveAnnouncement,
     adminUsers: adminUsers,
     updateUserAccess: updateUserAccess,
     payMonthStarts: payMonthStarts,
