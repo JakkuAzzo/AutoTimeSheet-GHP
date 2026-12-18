@@ -66,6 +66,9 @@ assert.deepEqual(groupedDue.outstanding.map(x=>x.invoice_id), ['stage1']);
 assert.deepEqual(groupedDue.earlyOverdue.map(x=>x.invoice_id), ['before','part-paid','internal-paid-label-only']);
 assert.deepEqual(groupedDue.notYetDue.map(x=>x.invoice_id), ['today','later']);
 assert.deepEqual(groupedDue.undated.map(x=>x.invoice_id), ['missing','invalid']);
+const dueView = require('../tools/receivables-model.js').dueView;
+assert.deepEqual(dueView(groupedDue,new Set(),'2026-12-03').map(x=>x.invoice_id), ['today','later']);
+assert.deepEqual(dueView(groupedDue,new Set(['overdue','today']),'2026-12-03').map(x=>x.invoice_id), ['stage1','before','part-paid','internal-paid-label-only','today']);
 
 const applyPaymentTerms = require('../tools/receivables-model.js').applyPaymentTerms;
 const artic = {invoice_id:'artic',contact_name:'Artic Building Services Ltd',date:'2026-11-10',due_date:'2026-12-10',amount_due:100};
@@ -75,6 +78,11 @@ assert.equal(adjustedArtic.xero_due_date,'2026-12-10');
 assert.equal(artic.due_date,'2026-12-10','source invoice must not be mutated');
 assert.equal(splitOutstanding([adjustedArtic],'2026-12-17').notYetDue[0].invoice_id,'artic');
 assert.equal(applyPaymentTerms({contact_name:'Elis Merton',date:'2026-10-01',due_date:'2026-10-31'}).due_date,'2026-11-30');
+assert.equal(applyPaymentTerms({contact_name:'ELIS UK',date:'2026-10-01',due_date:'2026-10-31'}).due_date,'2026-11-30');
+for (const name of ['Elis Dartford','Elis Northern Gateway']) assert.equal(applyPaymentTerms({contact_name:name,date:'2026-10-01',due_date:'2026-10-31'}).due_date,'2026-11-30');
+const artic33016 = applyPaymentTerms({contact_name:'Artic Building Services Ltd',date:'2026-10-08',due_date:'2026-11-07',amount_due:360});
+assert.equal(artic33016.due_date,'2026-12-07');
+assert.equal(require('../tools/receivables-model.js').collectionsStage(artic33016.due_date,'2026-12-16').days,9);
 assert.equal(applyPaymentTerms({contact_name:'Elis Merton',date:'2026-02-30',due_date:'2026-03-30'}).due_date,'','missing or invalid invoice dates require review');
 assert.equal(applyPaymentTerms({contact_name:'Another company',date:'2026-11-10',due_date:'2026-12-10'}).due_date,'2026-12-10');
 
