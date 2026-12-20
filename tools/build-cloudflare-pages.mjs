@@ -120,6 +120,21 @@ for (const file of [
   fs.writeFileSync(target, contents);
 }
 
+// Give the privacy-hardened tracker a fresh URL so older edge caches cannot
+// continue to load the previous version from otherwise current pages.
+copy('analytics.js', 'analytics-privacy-20261220.js');
+function updateAnalyticsReferences(directory) {
+  for (const item of fs.readdirSync(directory, { withFileTypes: true })) {
+    const target = path.join(directory, item.name);
+    if (item.isDirectory()) updateAnalyticsReferences(target);
+    else if (item.isFile() && item.name.endsWith('.html')) {
+      const contents = fs.readFileSync(target, 'utf8');
+      fs.writeFileSync(target, contents.replace(/analytics\.js(?:\?[^"']*)?/g, 'analytics-privacy-20261220.js'));
+    }
+  }
+}
+updateAnalyticsReferences(output);
+
 // Cloudflare's Pages host needs the custom-domain path rules as well as the
 // protected Worker origin. The worker URL is injected only at deployment
 // time; local builds remain API-disabled by default.
