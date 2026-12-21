@@ -1000,10 +1000,15 @@
     }).join("; ");
     add("summary", "Updated: " + submittedDetail + ". " + remaining);
     add("message", "Timesheet correction for " + employee + " by " + editor + ". Updated: " + submittedDetail + ". " + remaining);
-    var response = await fetch(endpoint, { method: "POST", body: new FormData(form), headers: { Accept: "application/json" }, credentials: "omit", referrerPolicy: "strict-origin-when-cross-origin" });
+    var response;
+    try {
+      response = await fetch(endpoint, { method: "POST", body: new FormData(form), headers: { Accept: "application/json" }, credentials: "omit", referrerPolicy: "strict-origin-when-cross-origin" });
+    } catch (_) {
+      throw new Error("Email notification could not be confirmed. Ask Accounts to check their inbox before sending another notice.");
+    }
     var body = null;
     try { body = await response.json(); } catch (_) {}
-    if (!response.ok || (body && (body.success === false || body.success === "false"))) throw new Error("Timesheet was saved, but its email receipt was not accepted. Please retry notification from Accounts.");
+    if (!response.ok || !body || (body.success !== true && body.success !== "true")) throw new Error("Email notification could not be confirmed. Ask Accounts to check their inbox before sending another notice.");
     return true;
   }
   function correctionRecordId(sheet) {
@@ -1099,7 +1104,10 @@
       var notificationRecord = { source_record_id: id, employee_name: sheet.employeeName, employee_upn: sheet.employeeUpn };
       var queueIssue = "";
       setProgress("Portal record saved. Queueing workbook update…", 55);
-      try { await queuePayMonthWorkbook(id, sheet, payload, period); }
+      try {
+        var queueResult = await queuePayMonthWorkbook(id, sheet, payload, period);
+        if (!queueResult || queueResult.queued !== true) queueIssue = "Accounts workbook filing was not confirmed as queued.";
+      }
       catch (error) { queueIssue = error && error.message || "Accounts workbook filing was not queued."; }
       var emailIssue = "";
       setProgress(queueIssue ? "Portal record saved. Workbook queue needs attention; sending notice…" : "Workbook update queued. Sending confirmation…", 80);
@@ -1108,7 +1116,7 @@
       preferredSheetKey = sheet.key;
       document.dispatchEvent(new CustomEvent("gmt:history-record-updated", { detail: { sheetKey: sheet.key } }));
       await load();
-      var outcome = "Saved in the portal. " + (queueIssue || "Accounts workbook filing queued.") + " " + (emailIssue || "Email receipt accepted.");
+      var outcome = "Saved in the portal. " + (queueIssue || "Accounts workbook filing queued; filing is not yet confirmed.") + " " + (emailIssue || "Email service accepted the notification; delivery is not confirmed.");
       setProgress(queueIssue || emailIssue ? "Portal save complete; follow-up needs attention." : "Save complete.", 100);
       if (status) status.textContent = outcome;
     } catch (error) {

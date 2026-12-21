@@ -11,13 +11,19 @@ const browser = await chromium.launch({ headless: true, executablePath: '/Applic
 
 try {
   const page = await browser.newPage();
+  await page.clock.install({ time: new Date('2026-09-21T12:00:00Z') });
   const html = readFileSync(resolve(root, 'portal/submissions.html'), 'utf8').replace(/<script\b[^>]*><\/script>/g, '');
   await page.route('https://gmt.test/**', (route) => route.fulfill({ status: 200, contentType: route.request().url().includes('/portal/submissions?') ? 'text/html' : 'text/css', body: route.request().url().includes('/portal/submissions?') ? html : '' }));
   await page.goto('https://gmt.test/portal/submissions?record=matthew-local&day=2026-09-03');
   await page.locator('main').evaluate((main) => { main.hidden = false; });
-  await page.evaluate(() => {
+  await page.evaluate(({ notice, queue }) => {
     window.GMT_APP_CONFIG = { timesheetFormSubmitEndpoint: 'https://formsubmit.co/example', formSubmitCc: 'acc.gmtelect@outlook.com' };
-    window.fetch = async (_url, options) => { window.__receipt = { ...Object.fromEntries(options.body.entries()), referrerPolicy: options.referrerPolicy }; return { ok: true, json: async () => ({ success: true }) }; };
+    window.fetch = async (_url, options) => {
+      window.__receipt = { ...Object.fromEntries(options.body.entries()), referrerPolicy: options.referrerPolicy };
+      if (notice === 'transport') throw new Error('network unavailable');
+      const result = notice === 'string-reject' ? 'false' : notice === 'string-success' ? 'true' : notice !== 'reject';
+      return { ok: notice !== 'http', json: async () => notice === 'empty' ? null : ({ success: result }) };
+    };
     window.ensureXlsxLoaded = async () => ({
       utils: { book_new: () => ({ SheetNames: [] }), aoa_to_sheet: (matrix) => ({ matrix }), book_append_sheet: (book, _sheet, name) => book.SheetNames.push(name) },
       write: () => new Uint8Array([1, 2, 3]).buffer
@@ -25,10 +31,10 @@ try {
     window.GMTPortalApi = {
       enabled: () => true,
       saveRecord: async (record) => { window.__savedCorrection = record; return { ok: true }; },
-      queueAttachments: async (recordId, attachments) => { window.__queuedCorrection = { recordId, attachments }; return { queued: true }; },
+      queueAttachments: async (recordId, attachments) => { window.__queuedCorrection = { recordId, attachments }; return { queued: queue !== 'skipped', skipped: queue === 'skipped' }; },
       updateRecord: async () => { throw new Error('Original source records must not be overwritten'); },
       history: async () => ({
-        meta: { is_admin: true, editable_pay_months: ['2026-09', '2026-10'], completion: { employees: [
+        meta: { is_admin: true, can_view_all_timesheets: true, editable_pay_months: ['2026-09', '2026-10'], completion: { employees: [
           { employee_name: 'Matthew', employee_upn: 'matthew@gmt-services.co.uk' },
           { employee_name: 'Ainsley', employee_upn: 'ainsley@gmt-services.co.uk' },
           { employee_name: 'Faith', employee_upn: 'faith.b@gmt-services.co.uk' }
@@ -44,7 +50,7 @@ try {
         ]
       })
     };
-  });
+  }, { notice: process.env.GMT_TEST_NOTICE || 'success', queue: process.env.GMT_TEST_QUEUE || 'queued' });
   await page.addScriptTag({ path: resolve(root, 'pay-periods.js') });
   await page.addScriptTag({ path: resolve(root, 'timesheet-coverage.js') });
   await page.addScriptTag({ path: resolve(root, 'portal/pay-month-workbook.js') });
@@ -59,7 +65,7 @@ try {
   assert.equal(await page.locator('[data-sheet-index]').filter({ hasText: 'ARCHIVE REAL' }).count(), 0);
   assert.equal(await page.locator('[data-sheet-index]').filter({ hasText: 'Faith' }).count(), 1, 'Accounts can start an empty roster employee sheet');
   await page.locator('[data-sheet-index]').filter({ hasText: 'Ainsley' }).click();
-  assert.match(await page.getByRole('link', { name: 'Open full editor' }).getAttribute('href'), /month=2026-09/, 'an August-dated source opens its September pay-month editor');
+  assert.match(await page.locator('#submissions-preview .timesheet-paper-meta').innerText(), /2026-09/, 'an August-dated source opens its September pay-month editor');
   await page.locator('#submissions-day').fill('');
   await page.locator('#submissions-day').dispatchEvent('change');
   await page.locator('[data-sheet-index]').filter({ hasText: 'Matthew' }).click();
@@ -101,6 +107,14 @@ try {
   assert.equal(correctedUnpaid.ot15Hours, 0);
   assert.equal(correctedUnpaid.ot20Hours, 0);
   await page.waitForFunction(() => Boolean(window.__queuedCorrection && window.__receipt));
+  await page.waitForFunction(() => document.querySelector('#submissions-status')?.textContent.includes('Saved in the portal.'));
+  const outcome = await page.locator('#submissions-status').innerText();
+  if (process.env.GMT_TEST_QUEUE === 'skipped') assert.match(outcome, /not confirmed as queued/);
+  else assert.match(outcome, /filing is not yet confirmed/);
+  if (process.env.GMT_TEST_NOTICE && !['success', 'string-success'].includes(process.env.GMT_TEST_NOTICE)) {
+    assert.match(outcome, /notification could not be confirmed.*check their inbox/i);
+    assert.doesNotMatch(outcome, /Email service accepted/);
+  } else assert.match(outcome, /Email service accepted.*delivery is not confirmed/i);
   const queued = await page.evaluate(() => window.__queuedCorrection);
   assert.equal(queued.recordId, correction.recordId);
   assert.deepEqual(queued.attachments.map((attachment) => attachment.fieldName).sort(), ['attachment', 'attachment_csv', 'attachment_record']);
