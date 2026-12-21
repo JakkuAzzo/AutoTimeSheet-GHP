@@ -1,0 +1,76 @@
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { readFile } from 'node:fs/promises';
+import worker from '../cloudflare-worker/src/index.js';
+
+const db = new DatabaseSync(':memory:');
+db.exec(await readFile(new URL('../cloudflare-worker/schema.sql', import.meta.url), 'utf8'));
+db.exec(await readFile(new URL('../cloudflare-worker/migrations/0025_request_decisions.sql', import.meta.url), 'utf8'));
+const d1 = {
+  beforeBatch: null,
+  prepare(sql) {
+    const make = (args = []) => ({ sql, args, bind(...values) { return make(values); },
+      first() { return db.prepare(sql).get(...args) || null; },
+      all() { return { results: db.prepare(sql).all(...args) }; },
+      run() { return { meta: db.prepare(sql).run(...args) }; } });
+    return make();
+  },
+  async batch(statements) {
+    if (this.beforeBatch) { const callback = this.beforeBatch; this.beforeBatch = null; callback(); }
+    db.exec('BEGIN');
+    try { const results = statements.map(s => ({ meta: db.prepare(s.sql).run(...s.args) })); db.exec('COMMIT'); return results; }
+    catch (error) { db.exec('ROLLBACK'); throw error; }
+  }
+};
+const insert = db.prepare(`INSERT INTO records (record_id,owner_oid,owner_upn,employee_name,kind,action,status,record_date,submitted_at,updated_at,payload_json) VALUES (?,?,?,?,?,?,?,?,?,?,?)`);
+for (let i = 0; i < 52; i++) insert.run('req-' + i, 'employee-oid', 'employee@example.test', 'Employee', i % 2 ? 'tasks' : 'calendar', 'create_request', 'Pending approval', '2099-01-01', '2026-01-01T00:00:00.000Z', `2026-01-01T00:00:${String(i).padStart(2, '0')}.000Z`, JSON.stringify({ title: `Test ${i}`, notes: 'Synthetic' }));
+insert.run('own-request', 'admin-oid', 'admin@example.test', 'Admin', 'calendar', 'create_request', 'Pending approval', '2099-01-01', '2026-02-01T00:00:00.000Z', '2026-02-01T00:00:00.000Z', '{"title":"Own"}');
+
+const tenant = 'approval-test-tenant', audience = 'approval-test-audience';
+const signing = await crypto.subtle.generateKey({ name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['sign', 'verify']);
+const jwk = await crypto.subtle.exportKey('jwk', signing.publicKey); jwk.kid = 'approval-test-key';
+const b64 = value => Buffer.from(value).toString('base64url');
+async function token(upn, oid) {
+  const header = b64(JSON.stringify({ alg: 'RS256', kid: jwk.kid }));
+  const claims = b64(JSON.stringify({ tid: tenant, aud: audience, iss: `https://login.microsoftonline.com/${tenant}/v2.0`, exp: Math.floor(Date.now() / 1000) + 300, oid, preferred_username: upn }));
+  const input = `${header}.${claims}`;
+  return `${input}.${b64(new Uint8Array(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', signing.privateKey, new TextEncoder().encode(input))))}`;
+}
+const tokens = { admin: await token('admin@example.test', 'admin-oid'), accounts: await token('accounts@example.test', 'accounts-oid'), employee: await token('employee@example.test', 'employee-oid') };
+const oldFetch = globalThis.fetch;
+globalThis.fetch = async url => String(url).includes('/discovery/v2.0/keys') ? new Response(JSON.stringify({ keys: [jwk] })) : oldFetch(url);
+const env = { DB: d1, ENTRA_TENANT_ID: tenant, ENTRA_AUDIENCES: audience, ADMIN_UPNS: 'admin@example.test', SUBMISSIONS_ADMIN_UPNS: 'accounts@example.test' };
+async function call(who, path, method = 'GET', body) {
+  const response = await worker.fetch(new Request('https://portal.example.test' + path, { method, headers: { authorization: 'Bearer ' + tokens[who], ...(body ? { 'content-type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) }), env);
+  return { status: response.status, body: await response.json() };
+}
+try {
+  assert.equal((await call('employee', '/api/request-approvals')).status, 403);
+  const first = await call('accounts', '/api/request-approvals');
+  assert.equal(first.status, 200); assert.equal(first.body.requests.length, 50); assert.equal(first.body.nextOffset, 50); assert.equal(first.body.decisionsEnabled, false);
+  assert.equal((await call('admin', '/api/request-approvals?offset=50')).body.requests.length, 3);
+  const id = 'req-0', version = '2026-01-01T00:00:00.000Z';
+  const data = { requestId: 'decision-test-0001', decision: 'approve', updatedAt: version, note: '' };
+  assert.equal((await call('admin', `/api/request-approvals/${id}/decision`, 'POST', data)).status, 503, 'authority must be explicitly enabled');
+  assert.equal(db.prepare('SELECT status FROM records WHERE record_id=?').get(id).status, 'Pending approval');
+  env.REQUEST_APPROVAL_AUTHORITY = 'portal';
+  assert.equal((await call('employee', `/api/request-approvals/${id}/decision`, 'POST', data)).status, 403);
+  assert.equal((await call('admin', '/api/request-approvals/own-request/decision', 'POST', { ...data, requestId:'decision-own-0001', updatedAt:'2026-02-01T00:00:00.000Z' })).status, 403);
+  assert.equal((await call('admin', `/api/request-approvals/${id}/decision`, 'POST', { ...data, updatedAt:'stale' })).status, 409);
+  const approved = await call('admin', `/api/request-approvals/${id}/decision`, 'POST', data);
+  assert.equal(approved.status, 200); assert.equal(approved.body.status, 'Approved'); assert.equal(approved.body.calendarSync, 'not-configured');
+  assert.equal((await call('admin', `/api/request-approvals/${id}/decision`, 'POST', data)).body.idempotent, true);
+  assert.equal((await call('admin', `/api/request-approvals/${id}/decision`, 'POST', { ...data, note:'changed' })).status, 409);
+  assert.equal((await call('accounts', `/api/request-approvals/${id}/decision`, 'POST', { ...data, requestId:'decision-test-0002' })).status, 409);
+  assert.equal(db.prepare('SELECT count(*) n FROM request_decision_audit').get().n, 1);
+  assert.throws(() => db.exec('DELETE FROM request_decision_audit'), /immutable|cannot be deleted/i);
+  const taskVersion = '2026-01-01T00:00:01.000Z';
+  assert.equal((await call('accounts', '/api/request-approvals/req-1/decision', 'POST', { requestId:'decision-test-0003', decision:'reject', updatedAt:taskVersion, note:'' })).status, 400);
+  assert.equal((await call('accounts', '/api/request-approvals/req-1/decision', 'POST', { requestId:'decision-test-0003', decision:'reject', updatedAt:taskVersion, note:'Needs clarification' })).body.status, 'Rejected');
+  assert.equal((await call('accounts', '/api/request-approvals/req-3/decision', 'POST', { requestId:'decision-test-0004', decision:'approve', updatedAt:'2026-01-01T00:00:03.000Z', note:'' })).body.status, 'To-Do');
+  d1.beforeBatch = () => db.prepare('UPDATE records SET updated_at = ? WHERE record_id = ?').run('2026-01-02T00:00:00.000Z', 'req-4');
+  assert.equal((await call('admin', '/api/request-approvals/req-4/decision', 'POST', { requestId:'decision-race-0001', decision:'approve', updatedAt:'2026-01-01T00:00:04.000Z', note:'' })).status, 409, 'a concurrent edit wins over an old decision');
+  assert.equal(db.prepare('SELECT status FROM records WHERE record_id=?').get('req-4').status, 'Pending approval');
+  assert.equal(db.prepare('SELECT count(*) n FROM request_decision_audit WHERE event_id=?').get('decision-race-0001').n, 0);
+  console.log('Protected request approval queue, roles, decisions and audit: PASS');
+} finally { globalThis.fetch = oldFetch; db.close(); }

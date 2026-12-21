@@ -631,6 +631,9 @@
     else loadNotifications();
   });
   if (statisticsMonth) statisticsMonth.addEventListener("change", renderStatisticsForMonth);
+  document.addEventListener("gmt:history-record-updated", function (event) {
+    if (event.detail && event.detail.refreshDashboard === true) { loadTasks(); loadNotifications(); }
+  });
   if (statisticsEmployee) statisticsEmployee.addEventListener("change", renderStatisticsForMonth);
   if (statisticsMonth) populateStatisticsMonths([]);
   if (window.GMTPortalApi && typeof window.GMTPortalApi.access === "function") {

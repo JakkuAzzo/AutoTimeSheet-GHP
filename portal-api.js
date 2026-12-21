@@ -81,6 +81,14 @@
     return request('/api/access', { method: 'GET' });
   }
 
+  function requestApprovals(offset) {
+    return request('/api/request-approvals?offset=' + encodeURIComponent(String(offset || 0)));
+  }
+
+  function decideRequest(recordId, body) {
+    return request('/api/request-approvals/' + encodeURIComponent(recordId) + '/decision', { method: 'POST', body: body || {} });
+  }
+
   function announcement() { return request('/api/admin/announcement'); }
   function saveAnnouncement(body) { return request('/api/admin/announcement', { method: 'POST', body: body }); }
 
@@ -599,6 +607,8 @@
     enabled: enabled,
     request: request,
     access: access,
+    requestApprovals: requestApprovals,
+    decideRequest: decideRequest,
     announcement: announcement,
     saveAnnouncement: saveAnnouncement,
     adminUsers: adminUsers,

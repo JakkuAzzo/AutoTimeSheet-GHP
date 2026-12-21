@@ -1,5 +1,6 @@
 import { currentAnnouncement, manageAnnouncement } from './public-announcements.js';
 import { offsiteAppointmentsEndpoint } from './offsite-appointments.js';
+import { requestApprovalsEndpoint } from './request-approvals.js';
 import { addCellRecord, listCellRecords, removeCellRecord, updateCellRecord, validateCellRecord } from './receivables-cell-records.js';
 import { fiveYearCutoff, refreshFromXero, signPage, verifyPages, publishPointer, validateSnapshotRows, checkBaselineFromXero } from './receivables-shared-cache.js';
 import { listFollowups, saveFollowup } from './receivables-followup.js';
@@ -5604,6 +5605,8 @@ async function handle(request, env, ctx) {
   }
   const appointmentResponse = await offsiteAppointmentsEndpoint(request, env, identity, readJson);
   if (appointmentResponse) return json(appointmentResponse.body, appointmentResponse.status, origin || '');
+  const requestApprovalResponse = await requestApprovalsEndpoint(request, env, identity, readJson);
+  if (requestApprovalResponse) return json(requestApprovalResponse.body, requestApprovalResponse.status, origin || '');
   const offsiteClockResponse = await offsiteClockEndpoint(request, env, identity, readJson);
   if (offsiteClockResponse) return json(offsiteClockResponse.body, offsiteClockResponse.status, origin || '');
   if (url.pathname === '/api/pay-month-starts' && ['GET', 'POST'].includes(request.method)) {
