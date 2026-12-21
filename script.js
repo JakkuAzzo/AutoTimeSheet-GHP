@@ -188,7 +188,7 @@ function updateDayDateLimit(card) {
 function isUntouchedWeekendRow(row) {
   if (typeof timesheetRowPolicy.isUntouchedWeekendRow === 'function') return timesheetRowPolicy.isUntouchedWeekendRow(row);
   if (!row || !isWeekendDate(row.date) || row.weekendEdited === true) return false;
-  return (row.start || '08:00') === '08:00'
+  return ['08:00', '09:00'].includes(row.start || '09:00')
     && (row.finish || '17:00') === '17:00'
     && Number(row.lunchMinutes || 0) === 0
     && (row.absenceStatus || 'NA') === 'NA'
@@ -435,7 +435,7 @@ function addDay(data = {}) {
   const weekendEdited = isWeekendDate(dateValue)
     && (data.weekendEdited === true || (data.weekendEdited !== false && !isUntouchedWeekendRow({ ...data, date: dateValue })));
   const absenceStatus = data.absenceStatus || 'NA';
-  const startValue = data.start ?? '08:00';
+  const startValue = data.start ?? '09:00';
   const finishValue = data.finish ?? '17:00';
   const breakMinutes = normaliseBreakMinutes(data.lunchMinutes);
   const card = document.createElement('article');
