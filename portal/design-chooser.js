@@ -3,11 +3,30 @@
   const buttons=Array.from(document.querySelectorAll('[data-design-page]'));
   const setButton=document.querySelector('[data-design-set]');
   if (!frame || !theme || !status || !buttons.length) return;
+  const frameHost=frame.parentElement;
+  function fitViewport() {
+    const width=document.documentElement.clientWidth, height=document.documentElement.clientHeight;
+    if (!width || !height || !frameHost.clientWidth || !frameHost.clientHeight) return;
+    const scale=Math.min(frameHost.clientWidth/width,frameHost.clientHeight/height);
+    frame.style.width=`${width}px`; frame.style.height=`${height}px`;
+    frame.style.left=`${(frameHost.clientWidth-width*scale)/2}px`;
+    frame.style.top=`${(frameHost.clientHeight-height*scale)/2}px`;
+    frame.style.transform=`scale(${scale})`;
+  }
+  window.addEventListener('resize',fitViewport);
+  if (window.ResizeObserver) new ResizeObserver(fitViewport).observe(frameHost);
+  fitViewport();
   let observer;
   const form=document.querySelector('[data-appearance-form]');
   const dashboardIds=new Set(['record-day','my-work','statistics','shared-calendar']);
+  const legacyPages={'design-preview.html':'index.html','submissions-design-preview.html':'submissions.html','../timesheets/design-preview.html':'../timesheets/','../timesheets/create-design-preview.html':'../timesheets/create.html','../jobs/design-preview.html':'../jobs/','../tasks/design-preview.html':'../tasks/','../tools/design-preview.html':'../tools/','../training/design-preview.html':'../training/'};
+  function selectedPage() { return buttons.find(button=>button.getAttribute('aria-pressed')==='true')?.dataset.designPage; }
+  function showSelectedPage() {
+    const page=selectedPage();
+    frame.src=theme.value==='legacy' && legacyPages[page] ? legacyPages[page] : page;
+  }
   function previewDraft() {
-    if (!form || !frame.contentWindow) return;
+    if (!form || !frame.contentWindow || theme.value==='legacy') return;
     const widgets={}, pages={};
     for (const input of form.elements) {
       const match=/^(.+)\.(heading|style|width|minHeight|position)$/.exec(input.name || '');
@@ -40,10 +59,15 @@
   buttons.forEach(button=>button.addEventListener('click',()=>{
     buttons.forEach(item=>item.setAttribute('aria-pressed',String(item===button)));
     setButton.disabled=button.dataset.designPage !== '../';
+    const legacyOption=theme.querySelector('option[value="legacy"]');
+    legacyOption.disabled=button.dataset.designPage==='../';
+    if (legacyOption.disabled && theme.value==='legacy') theme.value='classic';
+    previousTheme=theme.value;
     status.textContent=setButton.disabled ? 'Staff designs are preview only. Audience-based layout rollout is not connected yet.' : 'Set a draft public design, then save the shared appearance to apply it.';
-    frame.src=button.dataset.designPage;
+    showSelectedPage();
   }));
-  theme.addEventListener('change',()=>{applyTheme(); previewDraft();});
+  let previousTheme=theme.value;
+  theme.addEventListener('change',()=>{if ((previousTheme==='legacy') !== (theme.value==='legacy')) showSelectedPage(); else {applyTheme(); previewDraft();} previousTheme=theme.value;});
   setButton.addEventListener('click',()=>{
     const choice=document.querySelector('[data-appearance-form] select[name="theme"]');
     if (!choice || choice.disabled) { status.textContent='Appearance settings are unavailable.'; return; }
