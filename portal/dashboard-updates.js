@@ -443,7 +443,18 @@
     var title = notificationTitle(record, payload);
     var details = notificationDetails(record, payload);
     var full = Object.keys(payload).map(function (key) { return '<dt>' + safe(key.replace(/([A-Z])/g, " $1")) + '</dt><dd>' + safe(typeof payload[key] === "object" ? JSON.stringify(payload[key]) : payload[key]) + '</dd>'; }).join("");
-    if (body) body.innerHTML = '<p class="portal-card-kicker">' + safe(kind) + '</p><h3>' + safe(title) + '</h3><p class="small-text">' + safe(details) + '</p><dl class="portal-notification-details"><dt>Status</dt><dd>' + safe(record.status || payload.status || "Submitted") + '</dd><dt>Submitted</dt><dd>' + safe(record.submitted_at || payload.submittedAt || "Not recorded") + '</dd><dt>Updated</dt><dd>' + safe(record.updated_at || payload.updatedAt || "Not recorded") + '</dd>' + full + '</dl><p><a class="portal-text-link" href="/portal/submissions.html?record=' + encodeURIComponent(record.source_record_id || record.record_id || "") + '">Open in Submitted documents →</a></p>';
+    var recordId = String(record.source_record_id || record.record_id || "");
+    if (body) {
+      body.dataset.notificationRecordId = recordId;
+      body.innerHTML = '<p class="portal-card-kicker">' + safe(kind) + '</p><h3>' + safe(title) + '</h3><p class="small-text">' + safe(details) + '</p><dl class="portal-notification-details"><dt>Status</dt><dd>' + safe(record.status || payload.status || "Submitted") + '</dd><dt>Submitted</dt><dd>' + safe(record.submitted_at || payload.submittedAt || "Not recorded") + '</dd><dt>Updated</dt><dd>' + safe(record.updated_at || payload.updatedAt || "Not recorded") + '</dd>' + full + '</dl><div data-notification-outcome></div><p><a class="portal-text-link" href="/portal/submissions.html?record=' + encodeURIComponent(recordId) + '">Open in Submitted documents →</a></p>';
+      if (recordId && (kind === "Calendar" || kind === "Task") && /^(approved|rejected|to-do)$/i.test(String(record.status || "").trim()) && typeof window.GMTPortalApi.requestOutcome === "function") {
+        window.GMTPortalApi.requestOutcome(recordId).then(function (result) {
+          if (body.dataset.notificationRecordId !== recordId || !result || !result.outcome) return;
+          var target = body.querySelector("[data-notification-outcome]");
+          if (target) target.innerHTML = '<p><strong>Decision:</strong> ' + safe(result.outcome.decision === "approve" ? "Approved" : "Rejected") + (result.outcome.note ? ' · ' + safe(result.outcome.note) : '') + '</p>';
+        }).catch(function () {});
+      }
+    }
     if (typeof dialog.showModal === "function") dialog.showModal(); else dialog.setAttribute("open", "");
   }
 

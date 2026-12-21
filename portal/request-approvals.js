@@ -6,17 +6,23 @@
   var list = section.querySelector('[data-request-approval-list]');
   var more = section.querySelector('[data-request-approval-more]');
   var refresh = section.querySelector('[data-request-approval-refresh]');
-  var requests = [], nextOffset = null, decisionsEnabled = false, busy = false;
+  var requests = [], nextCursor = null, decisionsEnabled = false, busy = false;
   var decisionIds = Object.create(null);
+  var noteDrafts = Object.create(null);
   function safe(value) { return String(value == null ? '' : value).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]; }); }
   function draw() {
     list.innerHTML = requests.map(function (item, index) {
-      var detail = [item.employeeName, item.date, item.type, item.assignee].filter(Boolean).map(safe).join(' · ');
+      var detail = [item.employeeName, item.date, item.type, item.assignee, item.priority, item.jobReference].filter(Boolean).map(safe).join(' · ');
       return '<article class="portal-task-card" data-request-card="' + index + '"><h4>' + safe(item.title) + '</h4><p class="small-text">' + safe(item.kind === 'calendar' ? 'Calendar request' : 'Task request') + ' · ' + detail + '</p>' +
         (item.notes ? '<p>' + safe(item.notes) + '</p>' : '') +
-        (decisionsEnabled ? '<label>Decision note <textarea rows="2" maxlength="1000" data-request-note></textarea></label><div class="pay-month-edit-actions"><button type="button" data-request-decision="approve" data-request-index="' + index + '">Approve</button><button type="button" class="secondary" data-request-decision="reject" data-request-index="' + index + '">Reject</button></div><p class="small-text" data-request-result role="status"></p>' : '') + '</article>';
+        (item.incomplete ? '<p class="small-text">Some details cannot be fully displayed here. Ask an administrator to review the complete request.</p>' :
+          (decisionsEnabled ? '<label>Decision note <textarea rows="2" maxlength="1000" data-request-note></textarea></label><div class="pay-month-edit-actions"><button type="button" data-request-decision="approve" data-request-index="' + index + '">Approve</button><button type="button" class="secondary" data-request-decision="reject" data-request-index="' + index + '">Reject</button></div><p class="small-text" data-request-result role="status"></p>' : '')) + '</article>';
     }).join('');
-    more.hidden = nextOffset === null;
+    list.querySelectorAll('[data-request-card]').forEach(function (card) {
+      var item = requests[Number(card.dataset.requestCard)], note = card.querySelector('[data-request-note]');
+      if (item && note) note.value = noteDrafts[item.recordId] || '';
+    });
+    more.hidden = nextCursor === null;
     more.disabled = busy;
   }
   async function load(reset) {
@@ -24,21 +30,33 @@
     busy = true; more.disabled = true; refresh.disabled = true;
     status.textContent = 'Loading requests…';
     try {
-      var result = await window.GMTPortalApi.requestApprovals(reset ? 0 : nextOffset);
+      var result = await window.GMTPortalApi.requestApprovals(reset ? null : nextCursor);
       if (!result || !Array.isArray(result.requests)) throw new Error('Request queue returned an invalid response.');
-      requests = reset ? result.requests : requests.concat(result.requests.filter(function (item) { return !requests.some(function (old) { return old.recordId === item.recordId; }); }));
+      if (reset) requests = result.requests;
+      else result.requests.forEach(function (item) {
+        var index = requests.findIndex(function (old) { return old.recordId === item.recordId; });
+        if (index < 0) requests.push(item); else requests[index] = item;
+      });
       decisionsEnabled = result.decisionsEnabled === true;
-      nextOffset = result.nextOffset == null ? null : result.nextOffset;
+      nextCursor = result.nextCursor == null ? null : result.nextCursor;
       status.textContent = !decisionsEnabled ? 'Requests are shown for review. Dashboard decisions are not connected yet.' :
         (requests.length ? 'Decisions are recorded in the portal. Outlook calendar publication is not connected.' : 'No requests are awaiting review.');
       draw();
+      return true;
     } catch (error) {
       status.textContent = error && error.message ? error.message : 'The request queue could not be loaded.';
-      if (reset) { requests = []; nextOffset = null; draw(); }
+      if (reset) { requests = []; nextCursor = null; draw(); }
+      return false;
     } finally { busy = false; more.disabled = false; refresh.disabled = false; }
   }
-  more.addEventListener('click', function () { if (nextOffset !== null) load(false); });
+  more.addEventListener('click', function () { if (nextCursor !== null) load(false); });
   refresh.addEventListener('click', function () { load(true); });
+  list.addEventListener('input', function (event) {
+    if (!event.target.matches('[data-request-note]')) return;
+    var card = event.target.closest('[data-request-card]');
+    var item = card && requests[Number(card.dataset.requestCard)];
+    if (item) noteDrafts[item.recordId] = event.target.value;
+  });
   list.addEventListener('click', async function (event) {
     var button = event.target.closest('[data-request-decision]');
     if (!button || busy || !decisionsEnabled) return;
@@ -56,9 +74,10 @@
     try {
       var response = await window.GMTPortalApi.decideRequest(item.recordId, { requestId: decisionIds[key], decision: decision, updatedAt: item.updatedAt, version: item.version, note: note });
       if (!response || response.ok !== true) throw new Error('The decision was not confirmed.');
+      delete noteDrafts[item.recordId];
       busy = false;
-      await load(true);
-      status.textContent = 'Decision recorded in the portal. Outlook calendar publication is not connected.';
+      var refreshed = await load(true);
+      status.textContent = refreshed ? 'Decision recorded in the portal. Outlook calendar publication is not connected.' : 'Decision recorded, but the request queue could not be refreshed. Use Refresh requests.';
       document.dispatchEvent(new CustomEvent('gmt:history-record-updated', { detail: { recordId: item.recordId, refreshDashboard: true } }));
     } catch (error) {
       result.textContent = error && error.message ? error.message : 'The decision could not be confirmed. Refresh the queue before trying again.';

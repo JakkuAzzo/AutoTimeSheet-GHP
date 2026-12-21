@@ -15,12 +15,14 @@ try {
       const ordinary = Array.from({ length: 10 }, (_, i) => ({ kind: 'enquiries', customer_name: 'Recent ' + i, status: 'Submitted', updated_at: '2026-12-' + String(i + 1).padStart(2, '0') }));
       const requests = [
         { kind: 'calendar', source_record_id: 'leave-1', event_title: 'Leave request', employee_name: 'Holiday Tester', status: 'Pending approval', updated_at: '2025-01-01' },
-        { kind: 'tasks', source_record_id: 'task-1', task_title: 'Task review', employee_name: 'Task Tester', status: 'Pending approval', updated_at: '2025-01-02' }
+        { kind: 'tasks', source_record_id: 'task-1', task_title: 'Task review', employee_name: 'Task Tester', status: 'Pending approval', updated_at: '2025-01-02' },
+        { kind: 'calendar', source_record_id: 'leave-2', event_title: 'Approved leave', employee_name: 'Holiday Tester', status: 'Approved', updated_at: '2026-12-31' }
       ];
       window.GMTPortalApi = {
         enabled: () => true,
         access: async () => ({ isAdmin: role === 'admin', canManageSubmissions: role === 'accounts', canReviewRequests: role === 'reviewer' }),
-        history: async () => ({ records: ordinary.concat(requests) })
+        history: async () => ({ records: ordinary.concat(requests) }),
+        requestOutcome: async () => ({ outcome: { decision:'approve', note:'<reviewed>', occurredAt:'2026-12-31T10:00:00Z' } })
       };
     }, role);
     await page.addScriptTag({ path: fileURLToPath(new URL('../portal/dashboard-updates.js', import.meta.url)) });
@@ -35,7 +37,11 @@ try {
       assert.match(await page.locator('#portal-notification-status').innerText(), /pending requests first/);
       await page.locator('[data-notification-index="0"]').click();
       assert.equal(await page.locator('.portal-notification-dialog[open]').count(), 1);
+      await page.locator('[data-notification-close]').click();
     }
+    await page.locator('.portal-notification-bubble').filter({ hasText:'Approved leave' }).click();
+    await page.locator('[data-notification-outcome]').getByText(/Approved · <reviewed>/).waitFor();
+    assert.equal(await page.locator('[data-notification-outcome] script').count(), 0);
     await page.close();
   }
   console.log('Dashboard pending request notification priority: PASS');

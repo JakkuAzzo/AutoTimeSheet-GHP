@@ -6,7 +6,9 @@ submission managers and the specifically configured Accounts reviewers. This
 queue does not grant those reviewers access to other submission categories. A
 protected decision endpoint records decisions and an
 immutable audit, checks the current version, prevents self-decisions, and
-supports idempotent retries. It changes only protected portal records.
+supports idempotent retries. Review notes survive paging and queue refresh. The
+requester can view the recorded decision and note in the dashboard, but this
+does not send an email. Decisions change only protected portal records.
 
 The decision endpoint is disabled unless `REQUEST_APPROVAL_AUTHORITY=portal`
 is explicitly configured. That variable is intentionally absent from the

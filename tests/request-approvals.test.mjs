@@ -36,7 +36,7 @@ async function token(upn, oid) {
   const input = `${header}.${claims}`;
   return `${input}.${b64(new Uint8Array(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', signing.privateKey, new TextEncoder().encode(input))))}`;
 }
-const tokens = { admin: await token('admin@example.test', 'admin-oid'), accounts: await token('accounts@example.test', 'accounts-oid'), reviewer: await token('reviewer@example.test', 'reviewer-oid'), employee: await token('employee@example.test', 'employee-oid') };
+const tokens = { admin: await token('admin@example.test', 'admin-oid'), accounts: await token('accounts@example.test', 'accounts-oid'), reviewer: await token('reviewer@example.test', 'reviewer-oid'), employee: await token('employee@example.test', 'employee-oid'), other: await token('other@example.test', 'other-oid') };
 const oldFetch = globalThis.fetch;
 globalThis.fetch = async url => String(url).includes('/discovery/v2.0/keys') ? new Response(JSON.stringify({ keys: [jwk] })) : oldFetch(url);
 const env = { DB: d1, ENTRA_TENANT_ID: tenant, ENTRA_AUDIENCES: audience, ADMIN_UPNS: 'admin@example.test', SUBMISSIONS_ADMIN_UPNS: 'accounts@example.test', REQUEST_APPROVER_UPNS: 'reviewer@example.test' };
@@ -51,9 +51,14 @@ try {
   assert.equal((await call('reviewer', '/api/request-approvals')).status, 200);
   assert.equal((await call('reviewer', '/api/records/req-0')).status, 403, 'queue access does not grant full submission access');
   const first = await call('accounts', '/api/request-approvals');
-  assert.equal(first.status, 200); assert.equal(first.body.requests.length, 50); assert.equal(first.body.nextOffset, 50); assert.equal(first.body.decisionsEnabled, false);
-  const second = await call('admin', '/api/request-approvals?offset=50');
+  assert.equal(first.status, 200); assert.equal(first.body.requests.length, 50); assert.ok(first.body.nextCursor); assert.equal(first.body.decisionsEnabled, false);
+  const cursor = new URLSearchParams({ after: first.body.nextCursor.updatedAt, afterId: first.body.nextCursor.recordId });
+  db.prepare('UPDATE records SET status = ? WHERE record_id = ?').run('Approved', 'req-0');
+  const second = await call('admin', '/api/request-approvals?' + cursor);
+  db.prepare('UPDATE records SET status = ? WHERE record_id = ?').run('Pending approval', 'req-0');
   assert.equal(second.body.requests.length, 3);
+  assert.equal(second.body.nextCursor, null);
+  assert.equal((await call('admin', '/api/request-approvals?after=2026-01-01')).status, 400);
   const byId = new Map(first.body.requests.concat(second.body.requests).map(item => [item.recordId, item]));
   const id = 'req-0', version = '2026-01-01T00:00:00.000Z';
   const data = { requestId: 'decision-test-0001', decision: 'approve', updatedAt: version, version: byId.get(id).version, note: '' };
@@ -73,6 +78,12 @@ try {
   const taskVersion = '2026-01-01T00:00:01.000Z';
   assert.equal((await call('accounts', '/api/request-approvals/req-1/decision', 'POST', { requestId:'decision-test-0003', decision:'reject', updatedAt:taskVersion, version:byId.get('req-1').version, note:'' })).status, 400);
   assert.equal((await call('accounts', '/api/request-approvals/req-1/decision', 'POST', { requestId:'decision-test-0003', decision:'reject', updatedAt:taskVersion, version:byId.get('req-1').version, note:'Needs clarification' })).body.status, 'Rejected');
+  const outcome = await call('employee', '/api/request-approvals/req-1/outcome');
+  assert.equal(outcome.status, 200);
+  assert.equal(outcome.body.outcome.decision, 'reject');
+  assert.equal(outcome.body.outcome.note, 'Needs clarification');
+  assert.equal((await call('reviewer', '/api/request-approvals/req-1/outcome')).status, 200);
+  assert.equal((await call('other', '/api/request-approvals/req-1/outcome')).status, 404, 'unrelated staff cannot read another employee decision');
   assert.equal((await call('accounts', '/api/request-approvals/req-3/decision', 'POST', { requestId:'decision-test-0004', decision:'approve', updatedAt:'2026-01-01T00:00:03.000Z', version:byId.get('req-3').version, note:'' })).body.status, 'To-Do');
   d1.beforeBatch = () => db.prepare('UPDATE records SET updated_at = ? WHERE record_id = ?').run('2026-01-02T00:00:00.000Z', 'req-4');
   assert.equal((await call('admin', '/api/request-approvals/req-4/decision', 'POST', { requestId:'decision-race-0001', decision:'approve', updatedAt:'2026-01-01T00:00:04.000Z', version:byId.get('req-4').version, note:'' })).status, 409, 'a concurrent edit wins over an old decision');
@@ -83,5 +94,18 @@ try {
   d1.beforeBatch = () => db.prepare('UPDATE records SET payload_json = ? WHERE record_id = ?').run('{"title":"Concurrent change"}', 'req-6');
   assert.equal((await call('admin', '/api/request-approvals/req-6/decision', 'POST', { requestId:'decision-race-0002', decision:'approve', updatedAt:'2026-01-01T00:00:06.000Z', version:byId.get('req-6').version, note:'' })).status, 409, 'an in-flight content edit wins even when the timestamp is unchanged');
   assert.equal(db.prepare('SELECT status FROM records WHERE record_id=?').get('req-6').status, 'Pending approval');
+  const timestamp = '2025-01-01T00:00:00.000Z';
+  insert.run('full-details', 'employee-oid', 'employee@example.test', 'Employee', 'tasks', 'create_request', 'Pending approval', '2099-01-01', timestamp, timestamp, JSON.stringify({ title:'Full task', notes:'x'.repeat(3000), priority:'High', jobReference:'GMT-42' }));
+  insert.run('incomplete-details', 'employee-oid', 'employee@example.test', 'Employee', 'calendar', 'create_request', 'Pending approval', '2099-01-01', timestamp, timestamp, JSON.stringify({ title:'x'.repeat(241), date:'2099-01-01' }));
+  insert.run('invalid-details', 'employee-oid', 'employee@example.test', 'Employee', 'calendar', 'create_request', 'Pending approval', '2099-01-01', timestamp, timestamp, '{invalid');
+  const queue = (await call('admin', '/api/request-approvals')).body.requests;
+  const full = queue.find(item => item.recordId === 'full-details');
+  assert.equal(full.notes.length, 3000); assert.equal(full.priority, 'High'); assert.equal(full.jobReference, 'GMT-42'); assert.equal(full.incomplete, false);
+  for (const id of ['incomplete-details', 'invalid-details']) {
+    const item = queue.find(entry => entry.recordId === id);
+    assert.equal(item.incomplete, true);
+    const result = await call('admin', `/api/request-approvals/${id}/decision`, 'POST', { requestId:`blocked-${id}-0001`, decision:'approve', updatedAt:timestamp, version:item.version, note:'' });
+    assert.equal(result.status, 409, 'a request with incomplete displayed details cannot be decided');
+  }
   console.log('Protected request approval queue, roles, decisions and audit: PASS');
 } finally { globalThis.fetch = oldFetch; db.close(); }
