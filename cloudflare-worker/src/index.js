@@ -967,6 +967,19 @@ function validatePortalRequestMutation(body, existing = null, identity = null) {
 
   const hasRequestedStatus = Object.hasOwn(request, 'status') || Object.hasOwn(payload, 'status');
   const requestedStatus = text(request.status ?? payload.status ?? '', '', 100).toLowerCase();
+  if (kind === 'tasks') {
+    // Cached clients still submit the former initial status. New tasks are
+    // normalised to Active below; updates cannot change operational status.
+    const currentStatus = text(existing?.status, '', 100).toLowerCase();
+    const acceptedStatus = existing ? currentStatus : 'active';
+    if (hasRequestedStatus && requestedStatus !== acceptedStatus && !(!existing && requestedStatus === 'pending approval')) {
+      throw Object.assign(new Error('Task status changes are not supported here'), { status: 403 });
+    }
+    if (existing && !['active', 'pending approval', 'submitted', 'saved'].includes(currentStatus)) {
+      throw Object.assign(new Error('This task cannot be edited here'), { status: 409 });
+    }
+    return;
+  }
   if (hasRequestedStatus) {
     const cancellationAllowed = Boolean(existing)
       && kind === 'calendar'
@@ -1122,7 +1135,8 @@ function normaliseInput(body, identity, existing = null, env = null, payPeriods 
     : syntheticTestName
     ? requestedEmployeeName
     : (target?.name || identity.name || requestedEmployeeName || identity.upn);
-  const status = text(body.status || payload.status || existing?.status || (kind === 'calendar' || kind === 'tasks' ? 'Pending approval' : 'Submitted'), 'Submitted', 100);
+  if (kind === 'tasks' && !existing && Object.hasOwn(payload, 'status')) payload.status = 'Active';
+  const status = kind === 'tasks' && !existing ? 'Active' : text(body.status || payload.status || existing?.status || (kind === 'calendar' ? 'Pending approval' : 'Submitted'), 'Submitted', 100);
   const startDate = isoOrBlank(body.startDate || body.start_date || payload.weekStart || body.weekStart);
   const endDate = isoOrBlank(body.endDate || body.end_date || payload.weekEnd || body.weekEnd);
   const recordDate = isoOrBlank(body.recordDate || body.record_date || payload.recordDate || payload.date || body.date);
