@@ -6,7 +6,7 @@
   'use strict';
 
   var DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
-  var DEFAULT_START = '08:00';
+  var DEFAULT_START = '09:00';
   var DEFAULT_FINISH = '17:00';
 
   function validDate(value) {
@@ -61,7 +61,7 @@
   function isUntouchedWeekendRow(row) {
     if (!row || !isWeekendDate(row.date)) return false;
     if (row.weekendEdited === true) return false;
-    return String(row.start || DEFAULT_START) === DEFAULT_START
+    return [DEFAULT_START, '08:00'].indexOf(String(row.start || DEFAULT_START)) !== -1
       && String(row.finish || DEFAULT_FINISH) === DEFAULT_FINISH
       && Number(row.lunchMinutes || 0) === 0
       && String(row.absenceStatus || 'NA') === 'NA'

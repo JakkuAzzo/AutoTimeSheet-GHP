@@ -103,7 +103,7 @@ try {
     start: document.querySelector('[data-field="start"]')?.value,
     finish: document.querySelector('[data-field="finish"]')?.value
   }));
-  assert.deepEqual(initialDefaults, { start: '08:00', finish: '17:00' });
+  assert.deepEqual(initialDefaults, { start: '09:00', finish: '17:00' });
 
   // A plausible-looking zero-length shift must be rejected so it cannot be
   // selected as a valid calendar version or contribute hours.
@@ -158,11 +158,11 @@ try {
     finish: card.querySelector('[data-field="finish"]')?.value
   })));
   assert.deepEqual(generatedDefaults, [
-    { date: '2026-10-12', start: '08:00', finish: '17:00' },
-    { date: '2026-10-13', start: '08:00', finish: '17:00' },
-    { date: '2026-10-14', start: '08:00', finish: '17:00' },
-    { date: '2026-10-15', start: '08:00', finish: '17:00' },
-    { date: '2026-10-16', start: '08:00', finish: '17:00' }
+    { date: '2026-10-12', start: '09:00', finish: '17:00' },
+    { date: '2026-10-13', start: '09:00', finish: '17:00' },
+    { date: '2026-10-14', start: '09:00', finish: '17:00' },
+    { date: '2026-10-15', start: '09:00', finish: '17:00' },
+    { date: '2026-10-16', start: '09:00', finish: '17:00' }
   ]);
 
   await page.evaluate(() => {
@@ -209,6 +209,8 @@ try {
   await page.waitForTimeout(250);
 
   await page.evaluate(() => {
+    const starts = [...document.querySelectorAll('[data-field="start"]')];
+    starts.forEach((input) => { input.value = '08:00'; input.dispatchEvent(new Event('input', { bubbles: true })); });
     const breaks = [...document.querySelectorAll('[data-field="lunchHad"]')];
     breaks[0].value = '0';
     breaks[1].value = '60';
@@ -308,6 +310,12 @@ try {
   await page.locator('#week-end').fill('2026-10-09');
   await page.locator('#generate-days-btn').click();
   await page.waitForFunction(() => document.querySelectorAll('.day-card').length === 5, null, { timeout: 5000 });
+  await page.evaluate(() => {
+    document.querySelectorAll('[data-field="start"]').forEach((input) => {
+      input.value = '08:00';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  });
   await page.waitForTimeout(250);
 
   const thresholdResult = await page.evaluate(() => ({
