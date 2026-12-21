@@ -192,7 +192,7 @@
     add('_url', window.location.href);
     const cc = isJobCard
       ? GMT_JOB_CARD_CC
-      : recipientList(window.GMT_APP_CONFIG?.formSubmitCc);
+      : recipientList(window.GMT_APP_CONFIG?.formSubmitCc, kind.startsWith('Calendar') ? window.GMT_APP_CONFIG?.calendarFormSubmitCc : '');
     if (cc) add('_cc', cc);
     add('submission_type', kind);
     if (isJobCard) {

@@ -82,6 +82,7 @@ try {
   assert.equal(task.action, 'https://formsubmit.co/7aa066a9c2d177d1c0702281ab88d0fe');
   assert.equal(task.subject, '[GMT][TASK][REQUEST] Inspect workshop pump');
   assert.equal(task.fields.gmt_type, 'task');
+  assert.equal(task.fields._cc, 'acc.gmtelect@outlook.com', 'calendar recipients are not added to task requests');
   assert.equal(task.fields.gmt_action, 'create_request');
   assert.equal(task.fields.gmt_status, 'Pending approval');
   assert.equal(task.fields.gmt_employee, 'Unlicensed Engineer');
@@ -127,6 +128,7 @@ try {
   await page.locator('#calendar-title').fill('Legacy calendar request revised');
   const legacyEdit = await submittedForm(page, '#calendar-form button[type="submit"]');
   assert.equal(legacyEdit.fields.gmt_action, 'update_request');
+  assert.equal(legacyEdit.fields._cc, 'acc.gmtelect@outlook.com,accounts@gmt-services.co.uk,fpbathome@aol.com');
   assert.equal(legacyEdit.fields.gmt_record_id, 'calendar-legacy-001');
   assert.equal(legacyEdit.fields.gmt_submitted_at, '2026-09-01T08:00:00.000Z', 'calendar edits preserve the original request submission timestamp');
   assert.match(legacyEdit.fields.gmt_updated_at || '', /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/, 'calendar edit carries a concrete update timestamp');
@@ -146,6 +148,7 @@ try {
   assert.equal(calendar.action, 'https://formsubmit.co/7aa066a9c2d177d1c0702281ab88d0fe');
   assert.equal(calendar.subject, '[GMT][CALENDAR][REQUEST] 2026-07-21 | Site survey');
   assert.equal(calendar.fields.gmt_type, 'calendar');
+  assert.equal(calendar.fields._cc, 'acc.gmtelect@outlook.com,accounts@gmt-services.co.uk,fpbathome@aol.com');
   assert.equal(calendar.fields.gmt_action, 'create_request');
   assert.equal(calendar.fields.gmt_status, 'Pending approval');
   assert.equal(calendar.fields.gmt_employee, 'Unlicensed Engineer');
@@ -166,6 +169,7 @@ try {
   await page.waitForFunction(() => window.__submittedForms.some((form) => form.subject === '[GMT][CALENDAR][UPDATE] 2026-07-21 | Site survey'), null, { timeout: 5000 });
   const cancellation = await page.evaluate(() => window.__submittedForms.at(-1));
   assert.equal(cancellation.fields.gmt_action, 'update_request');
+  assert.equal(cancellation.fields._cc, calendar.fields._cc);
   assert.equal(cancellation.fields.gmt_status, 'Cancelled');
   assert.equal(cancellation.fields.gmt_requester_upn, 'unlicensed.engineer@gmt-services.co.uk');
   assert.equal(cancellation.fields.gmt_record_id, calendar.fields.gmt_record_id, 'calendar cancellation retains the same stable request ID');
