@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" type="image/svg+xml" href="../favicon.svg?v=timesheets-favicon-20260818">
+<title>GMT Timesheets</title>
+<link rel="stylesheet" href="../styles.css?v=portal-responsive-layout-20261016-v4">
+<link rel="stylesheet" href="../portal.css?v=portal-responsive-layout-20261016-v6">
+<script src="../config.js?v=umami-gmt-20261028"></script>
+<script defer src="../analytics.js?v=umami-20260819"></script>
+<script defer src="../viewport-effects.js?v=viewport-shell-20261016-v1"></script>
+<script defer src="../auth.js?v=portal-responsive-motion-20261015-v1"></script>
+<link rel="stylesheet" href="../responsive-tables.css?v=portal-responsive-motion-20261015-v1">
+<script defer src="../responsive-tables.js?v=portal-responsive-motion-20261015-v1"></script>
+<link rel="stylesheet" href="/portal/widgets/page-widgets.css?v=20261221">
+<script defer src="/portal/widgets/page-widgets.js?v=preview-20261221"></script>
+<script defer src="/portal/widgets/page-footer.js?v=20261221"></script>
+</head>
+<body>
+<header class="app-header gmt-page-header"><a class="gmt-page-brand" href="/"><img src="/image.webp" alt="GMT Electrical Services Ltd" class="site-logo" width="180" height="55"></a><strong>Staff Portal</strong><nav class="gmt-page-nav" aria-label="Main navigation"><a href="/portal/">Dashboard</a><a href="/portal/submissions.html">My Submissions</a><a href="/timesheets/" aria-current="page">Timesheets</a><a href="/jobs/">Job Cards</a><a href="/tasks/">Tasks</a><a href="/portal/#portal-calendar-title">Calendar</a></nav><nav class="gmt-page-account" aria-label="Account"><span data-portal-identity-name hidden></span><a href="/portal/account.html">My account</a><button type="button" id="portal-sign-out" hidden>Sign out</button></nav></header>
+<main class="app-main" hidden>
+<div class="gmt-page-heading"><p class="eyebrow">GMT Staff Portal</p><h1>Timesheets</h1><p>Enter weekly hours and review completed records. Daily clock-in is on the dashboard.</p></div>
+<section class="portal-card-grid" data-scroll-reveal>
+<a data-gmt-widget="timesheets-entry" class="portal-feature-card" href="create.html"><span>Weekly Timesheet Entry</span><small>Enter weekly hours and route them to the right pay month.</small></a>
+<a data-gmt-widget="timesheets-submissions" class="portal-feature-card portal-action-gold" href="/portal/submissions"><span>View submitted documents</span><small>Open timesheets, job cards and other records available to your GMT account.</small></a>
+
+</section>
+</main>
+<script src="../portal-api.js?v=pay-month-start-20261016"></script>
+<script src="../pay-periods.js?v=weekly-timesheet-cycle-labels-20261017"></script>
+<script src="../timesheet-coverage.js?v=pay-month-start-20261016"></script>
+</body>
+</html>
