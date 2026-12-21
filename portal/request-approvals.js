@@ -49,12 +49,12 @@
     var note = card.querySelector('[data-request-note]').value.trim();
     var decision = button.dataset.requestDecision;
     if (decision === 'reject' && !note) { result.textContent = 'Add a reason before rejecting.'; return; }
-    var key = JSON.stringify([item.recordId, item.updatedAt, decision, note]);
+    var key = JSON.stringify([item.recordId, item.updatedAt, item.version, decision, note]);
     if (!decisionIds[key]) decisionIds[key] = 'request-' + (window.crypto && window.crypto.randomUUID ? window.crypto.randomUUID() : Date.now().toString(36) + '-' + Math.random().toString(36).slice(2));
     busy = true; card.querySelectorAll('button').forEach(function (control) { control.disabled = true; });
     result.textContent = 'Saving decision…';
     try {
-      var response = await window.GMTPortalApi.decideRequest(item.recordId, { requestId: decisionIds[key], decision: decision, updatedAt: item.updatedAt, note: note });
+      var response = await window.GMTPortalApi.decideRequest(item.recordId, { requestId: decisionIds[key], decision: decision, updatedAt: item.updatedAt, version: item.version, note: note });
       if (!response || response.ok !== true) throw new Error('The decision was not confirmed.');
       busy = false;
       await load(true);

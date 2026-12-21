@@ -19,7 +19,7 @@ try {
         requestApprovals: async offset => {
           window.__loads.push(offset);
           return { decisionsEnabled: scenario === 'enabled', nextOffset: offset ? null : 50,
-            requests: [{ recordId: offset ? 'task-2' : 'calendar-1', kind: offset ? 'tasks' : 'calendar', title: offset ? 'Task' : '<Leave>', employeeName: 'Test person', date: '2099-01-01', notes: '<script>bad()</script>', updatedAt: '2026-01-01T00:00:00.000Z' }] };
+            requests: [{ recordId: offset ? 'task-2' : 'calendar-1', kind: offset ? 'tasks' : 'calendar', title: offset ? 'Task' : '<Leave>', employeeName: 'Test person', date: '2099-01-01', notes: '<script>bad()</script>', updatedAt: '2026-01-01T00:00:00.000Z', version: 'a'.repeat(64) }] };
         },
         decideRequest: async (id, body) => { window.__decisions.push({ id, body }); if (window.__decisions.length === 1) throw new Error('Response unavailable'); return { ok:true, status:'Approved', calendarSync:'not-configured' }; }
       };
@@ -49,6 +49,7 @@ try {
         assert.equal(decisions.length, 2);
         assert.equal(decisions[0].body.requestId, decisions[1].body.requestId, 'an uncertain retry reuses its request ID');
         assert.equal(decisions[0].body.updatedAt, '2026-01-01T00:00:00.000Z');
+        assert.equal(decisions[0].body.version, 'a'.repeat(64));
         await page.locator('[data-request-approval-more]').click();
         assert.match(await page.locator('[data-request-approval-list]').innerText(), /Task/);
         assert.deepEqual(await page.evaluate(() => window.__loads), [0, 0, 50]);

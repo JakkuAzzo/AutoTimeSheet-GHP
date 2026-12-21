@@ -7,6 +7,7 @@ CREATE TABLE request_decision_audit (
   previous_status TEXT NOT NULL,
   resulting_status TEXT NOT NULL,
   expected_updated_at TEXT NOT NULL,
+  expected_version TEXT NOT NULL,
   note TEXT NOT NULL,
   snapshot_json TEXT NOT NULL,
   occurred_at TEXT NOT NULL
