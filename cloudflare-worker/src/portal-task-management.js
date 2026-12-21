@@ -18,7 +18,7 @@ async function project(row, identity) {
   try { const parsed = JSON.parse(row.payload_json || '{}'); if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) payload = parsed; } catch (_) {}
   return {
     kind: 'tasks', source_record_id: row.record_id, task_title: String(payload.title || 'Untitled task').slice(0, 500),
-    job_reference: String(payload.jobReference || '').slice(0, 180), assignee: String(row.assignee_name || payload.assignee || '').slice(0, 240),
+    job_reference: String(payload.jobReference || '').slice(0, 180), assignee: String(row.assignee_upn ? (row.assignee_name || row.assignee_upn) : (payload.assignee || '')).slice(0, 240),
     assignee_upn: row.assignee_upn, due_date: String(payload.due || row.record_date || '').slice(0, 80),
     priority: String(payload.priority || 'Normal').slice(0, 40), status: row.status, employee_name: row.employee_name,
     submitted_at: row.submitted_at, updated_at: row.task_updated_at || row.updated_at,
@@ -115,7 +115,7 @@ export async function portalTaskManagementEndpoint(request, env, identity, readJ
   }
   let assignee = row.assignee_upn, progress = row.progress;
   assignee = normalized(input.assigneeUpn);
-  if (assignee && !directory.some(person => normalized(person.upn) === assignee)) throw error('Choose an assignee from the staff directory', 400);
+  if (!assignee || !directory.some(person => normalized(person.upn) === assignee)) throw error('Choose an assignee from the staff directory', 400);
   const changedAt = new Date().toISOString();
   const result = await env.DB.prepare(`UPDATE portal_task_management SET assignee_upn = ?, progress = ?, version = version + 1,
     updated_at = ?, updated_by_oid = ?, updated_by_upn = ? WHERE record_id = ? AND version = ?
