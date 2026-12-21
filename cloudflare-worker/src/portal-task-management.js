@@ -3,7 +3,7 @@ const normalized = value => String(value || '').trim().toLowerCase();
 const error = (message, status) => Object.assign(new Error(message), { status });
 
 function manager(identity, row) {
-  return Boolean(identity?.oid && (identity.isAdmin || identity.isSubmissionAdmin || identity.oid === row.owner_oid ||
+  return Boolean(identity?.oid && (identity.isAdmin || identity.oid === row.owner_oid ||
     (row.assignee_upn && normalized(identity.upn) === normalized(row.assignee_upn))));
 }
 

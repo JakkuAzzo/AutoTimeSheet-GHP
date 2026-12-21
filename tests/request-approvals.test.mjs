@@ -151,6 +151,9 @@ try {
   insert.run('task-assigned-test', 'employee-oid', 'employee@example.test', 'Employee', 'tasks', 'create_request', 'Active', '2099-01-01', timestamp, timestamp, JSON.stringify({title:'Assigned task',assigneeUpn:'other@example.test',assignee:'Other'}));
   const mine = await call('other', '/api/portal-tasks');
   const task = mine.body.tasks.find(item => item.source_record_id === 'task-assigned-test');
+  const accountsTask = (await call('accounts', '/api/portal-tasks')).body.tasks.find(item => item.source_record_id === 'task-assigned-test');
+  assert.equal(accountsTask.can_manage_task, false, 'submission review alone does not grant task editing');
+  assert.equal((await call('accounts', '/api/portal-tasks/task-assigned-test/progress', 'POST', {version:task.task_version,progress:'completed'})).status,404);
   assert.equal(task.assigned_to_me, true); assert.equal(task.can_manage_task, true);
   assert.equal((await call('reviewer', '/api/portal-tasks')).body.tasks.some(item => item.source_record_id === 'task-assigned-test'), false, 'unrelated staff cannot see an assigned task');
   assert.equal((await call('reviewer', '/api/portal-tasks/task-assigned-test/progress', 'POST', { version:task.task_version, progress:'completed' })).status, 404);
