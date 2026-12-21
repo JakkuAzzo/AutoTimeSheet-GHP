@@ -15,7 +15,7 @@ const server = createServer((request, response) => {
   const url = new URL(request.url || '/', 'http://127.0.0.1');
   if (url.pathname === '/') {
     response.writeHead(200, { 'content-type': 'text/html' });
-    response.end('<!doctype html><html><body><script defer src="/portal/calendar-actions.js"></script></body></html>');
+    response.end('<!doctype html><html><body><script src="/config.js"></script><script defer src="/portal/calendar-actions.js"></script></body></html>');
     return;
   }
   const filePath = normalize(join(repoRoot, url.pathname));
@@ -36,7 +36,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'load' });
   await page.evaluate(() => {
-    window.GMT_APP_CONFIG = { calendarFormSubmitEndpoint: 'https://formsubmit.example/gmt-calendar' };
+    window.GMT_APP_CONFIG.calendarFormSubmitEndpoint = 'https://formsubmit.example/gmt-calendar';
     window.__submittedForms = [];
     localStorage.setItem('gmt.portal.profile.v1', JSON.stringify({ name: 'Calendar Tester', username: 'calendar.tester@gmt-services.co.uk' }));
     HTMLFormElement.prototype.submit = function submitStub() {
@@ -101,6 +101,7 @@ try {
   assert.equal(saved.payload.notes, 'Test request');
   await page.waitForFunction(() => window.__submittedForms.length === 1);
   const envelope = await page.evaluate(() => window.__submittedForms[0]);
+  assert.equal(envelope.fields._cc, 'acc.gmtelect@outlook.com,accounts@gmt-services.co.uk,fpbathome@aol.com');
   assert.equal(envelope.fields.gmt_schema_version, '1');
   assert.equal(envelope.fields.gmt_type, 'calendar');
   assert.equal(envelope.fields.gmt_action, 'create_request');
@@ -137,6 +138,7 @@ try {
   await page.waitForFunction(() => window.__savedRequests.length === 2 && window.__submittedForms.length === 2);
   const edited = await page.evaluate(() => window.__savedRequests[1]);
   const editEnvelope = await page.evaluate(() => window.__submittedForms[1]);
+  assert.equal(editEnvelope.fields._cc, envelope.fields._cc, 'updates notify the same recipients');
   assert.equal(await page.evaluate(() => window.__getRecordCalls.at(-1)), saved.recordId, 'calendar quick edit reloads the protected record before saving');
   assert.equal(edited.action, 'update_request');
   assert.equal(edited.submittedAt, saved.submittedAt, 'a quick edit retains the original protected creation timestamp');

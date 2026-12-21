@@ -14,6 +14,8 @@ window.GMT_APP_CONFIG = {
   jobCardFormSubmitEndpoint: "",
   taskFormSubmitEndpoint: "",
   calendarFormSubmitEndpoint: "",
+  // Copies for calendar bookings and time-off requests, including updates.
+  calendarFormSubmitCc: "accounts@gmt-services.co.uk,fpbathome@aol.com",
   // Estimate email delivery is never sent directly from the browser. The
   // authenticated Worker calls the approved Power Automate flow from a secret.
   estimateHistoryEndpoint: "",

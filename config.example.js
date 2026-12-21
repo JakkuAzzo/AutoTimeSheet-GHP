@@ -9,6 +9,8 @@ window.GMT_APP_CONFIG = {
   jobCardFormSubmitEndpoint: "",
   taskFormSubmitEndpoint: "",
   calendarFormSubmitEndpoint: "",
+  // Additional calendar request recipients, separated by commas.
+  calendarFormSubmitCc: "",
   estimateFormSubmitEndpoint: "",
   // Delegated Power Automate Flow Service scope used by the protected estimate-send route.
   estimateSendScopes: ["https://service.flow.microsoft.com//.default"],

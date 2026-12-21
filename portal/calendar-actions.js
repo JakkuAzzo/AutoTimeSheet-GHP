@@ -399,7 +399,14 @@
     add("_captcha", "false");
     add("_url", window.location.href);
     add("submission_type", updated ? "Calendar Update" : "Calendar Request");
-    if (config.formSubmitCc) add("_cc", config.formSubmitCc);
+    var seenRecipients = new Set();
+    var cc = [config.formSubmitCc, config.calendarFormSubmitCc].join(",").split(",").map(function (value) { return value.trim(); }).filter(function (value) {
+      var key = value.toLowerCase();
+      if (!key || seenRecipients.has(key)) return false;
+      seenRecipients.add(key);
+      return true;
+    }).join(",");
+    if (cc) add("_cc", cc);
     var date = String(payload.date || "");
     var match = date.match(/^(\d{4})-(\d{2})-/);
     var action = updated ? "update_request" : "create_request";
