@@ -376,24 +376,40 @@ function profileNotificationEmail(value) {
   return candidate;
 }
 
+const PROFILE_PREFERENCE_KEYS = ['timesheetCopies', 'tasks', 'calendar', 'jobCards', 'estimates', 'enquiries', 'invoices', 'timesheetChanges'];
+function profilePreferences(value) {
+  let parsed = value;
+  if (typeof value === 'string') { try { parsed = JSON.parse(value); } catch (_) { parsed = {}; } }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) parsed = {};
+  return Object.fromEntries(PROFILE_PREFERENCE_KEYS.map(key => [key, parsed[key] !== false]));
+}
+function validateProfilePreferences(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !PROFILE_PREFERENCE_KEYS.includes(key) || typeof value[key] !== 'boolean')) {
+    throw Object.assign(new Error('Invalid notification preferences.'), { status: 400 });
+  }
+  return value;
+}
+
 function profileView(identity, row = null) {
   return {
     name: row ? text(row.display_name, '', MAX_PROFILE_NAME) : profileDisplayName(identity.name),
     username: identity.upn,
     notificationEmail: row ? text(row.notification_email, '', MAX_PROFILE_EMAIL) : '',
+    phone: row ? text(row.phone, '', 40) : '',
+    notificationPreferences: profilePreferences(row?.notification_preferences),
     updatedAt: row ? text(row.updated_at, '', 80) : '',
     source: row ? 'portal-d1' : 'identity-default'
   };
 }
 
 async function getProfileSettings(env, identity) {
-  const row = await env.DB.prepare(`SELECT display_name, notification_email, updated_at
+  const row = await env.DB.prepare(`SELECT display_name, notification_email, phone, notification_preferences, updated_at
     FROM profile_settings WHERE owner_oid = ?`).bind(identity.oid).first();
   return profileView(identity, row || null);
 }
 
 async function saveProfileSettings(env, identity, body) {
-  const existing = await env.DB.prepare(`SELECT display_name, notification_email
+  const existing = await env.DB.prepare(`SELECT display_name, notification_email, phone, notification_preferences
     FROM profile_settings WHERE owner_oid = ?`).bind(identity.oid).first();
   const hasName = Object.prototype.hasOwnProperty.call(body || {}, 'name') || Object.prototype.hasOwnProperty.call(body || {}, 'displayName');
   const hasNotificationEmail = Object.prototype.hasOwnProperty.call(body || {}, 'notificationEmail') || Object.prototype.hasOwnProperty.call(body || {}, 'notification_email');
@@ -403,24 +419,38 @@ async function saveProfileSettings(env, identity, body) {
   const notificationEmail = hasNotificationEmail
     ? profileNotificationEmail(body.notificationEmail ?? body.notification_email)
     : text(existing?.notification_email, '', MAX_PROFILE_EMAIL);
+  const hasPhone = Object.prototype.hasOwnProperty.call(body || {}, 'phone');
+  const hasPreferences = Object.prototype.hasOwnProperty.call(body || {}, 'notificationPreferences');
+  const phone = hasPhone
+    ? text(body.phone, '', 40) : text(existing?.phone, '', 40);
+  if (phone && !/^[+0-9 ()-]{3,40}$/.test(phone)) throw Object.assign(new Error('Enter a valid phone number.'), { status: 400 });
+  const existingPreferences = profilePreferences(existing?.notification_preferences);
+  const notificationPreferences = hasPreferences
+    ? { ...existingPreferences, ...validateProfilePreferences(body.notificationPreferences) }
+    : existingPreferences;
   const updatedAt = now();
   await env.DB.prepare(`INSERT INTO profile_settings
-      (owner_oid, owner_upn, display_name, notification_email, updated_at)
-    VALUES (?, ?, ?, ?, ?)
+      (owner_oid, owner_upn, display_name, notification_email, updated_at, phone, notification_preferences)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(owner_oid) DO UPDATE SET owner_upn = excluded.owner_upn,
-      display_name = excluded.display_name, notification_email = excluded.notification_email,
+      display_name = CASE WHEN ? THEN excluded.display_name ELSE profile_settings.display_name END,
+      notification_email = CASE WHEN ? THEN excluded.notification_email ELSE profile_settings.notification_email END,
+      phone = CASE WHEN ? THEN excluded.phone ELSE profile_settings.phone END,
+      notification_preferences = CASE WHEN ? THEN excluded.notification_preferences ELSE profile_settings.notification_preferences END,
       updated_at = excluded.updated_at`).bind(
     identity.oid,
     identity.upn,
     displayName,
     notificationEmail,
-    updatedAt
+    updatedAt,
+    phone,
+    JSON.stringify(notificationPreferences),
+    hasName ? 1 : 0,
+    hasNotificationEmail ? 1 : 0,
+    hasPhone ? 1 : 0,
+    hasPreferences ? 1 : 0
   ).run();
-  return profileView(identity, {
-    display_name: displayName,
-    notification_email: notificationEmail,
-    updated_at: updatedAt
-  });
+  return getProfileSettings(env, identity);
 }
 
 const XERO_DEFAULT_AUTH_URL = 'https://login.xero.com/identity/connect/authorize';
