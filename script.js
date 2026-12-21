@@ -1640,8 +1640,8 @@ async function submitTimesheet(event) {
     field('subject').value = `[GMT][TIMESHEET][SUBMISSION] ${employeeName.value.trim()} | Week ${calendarSync.weekStart || 'unspecified'}`;
     field('url').value = window.location.href;
     field('replyto').value = userEmail;
-    const profile = localPortalProfile();
-    field('cc').value = [CONFIG.formSubmitCc, userEmail, profile.notificationEmail].filter(Boolean).filter((value, index, values) => values.indexOf(value) === index).join(',');
+    const personalCopy = window.GMTNotificationPreferences ? await window.GMTNotificationPreferences.personalCopyEmail(window.GMTPortalApi) : "";
+    field('cc').value = [CONFIG.formSubmitCc, userEmail, personalCopy].filter(Boolean).filter((value, index, values) => values.indexOf(value) === index).join(',');
     field('employeeName').value = employeeName.value.trim();
     field('employeeEmail').value = userEmail;
     field('gmtType').value = 'timesheet';

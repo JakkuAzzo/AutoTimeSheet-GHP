@@ -529,7 +529,7 @@
     return {
       employeeName: card.elements.employee_name.value.trim(),
       employeeEmail: String(card.elements.employee_email?.value || profile.username || profile.notificationEmail || '').trim(),
-      notificationEmail: String(profile.notificationEmail || '').trim(),
+      notificationEmail: profile.notificationPreferences && profile.notificationPreferences.timesheetCopies === false ? '' : String(profile.notificationEmail || '').trim(),
       action,
       actionLabel: actionLabel(action),
       date: card.elements.clock_date.value || localDate(),
@@ -619,6 +619,7 @@
       showStatus(card, 'ok', 'Preparing timesheet files...');
       if (typeof window.ensureXlsxLoaded !== 'function') throw new Error('Excel generator is not available.');
       await window.ensureXlsxLoaded();
+      payload.notificationEmail = window.GMTNotificationPreferences ? await window.GMTNotificationPreferences.personalCopyEmail(window.GMTPortalApi) : '';
       const files = buildClockFiles(payload);
       if (window.GMTPortalApi && typeof window.GMTPortalApi.enabled === 'function' && window.GMTPortalApi.enabled()) {
         protectedRecord = protectedClockRecord(payload, files);

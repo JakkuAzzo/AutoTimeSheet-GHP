@@ -7,6 +7,7 @@
   var loginEmailInput = document.getElementById("portal-profile-login-email");
   var emailInput = document.getElementById("portal-profile-email");
   var status = document.getElementById("portal-profile-status");
+  var phoneInput = document.getElementById("portal-profile-phone");
 
   if (!form || !nameInput || !loginEmailInput || !emailInput) return;
 
@@ -72,6 +73,7 @@
     if (Object.prototype.hasOwnProperty.call(value, "notificationEmail")) {
       profile.notificationEmail = String(value.notificationEmail || "").trim();
     }
+    if (value.notificationPreferences && typeof value.notificationPreferences === "object") profile.notificationPreferences = value.notificationPreferences;
     if (!profile.username && value.username) profile.username = String(value.username).trim();
     writeLocalProfile(profile);
     render(profile);
@@ -89,6 +91,17 @@
     window.GMT_PORTAL_PROFILE_READY.then(applyRemoteProfile).catch(function () {});
   }
 
+  if (phoneInput) {
+    phoneInput.disabled = true;
+    Promise.resolve(window.GMT_PORTAL_PROFILE_READY).then(async function () {
+      if (!window.GMTPortalApi || !window.GMTPortalApi.enabled()) throw new Error();
+      var result = await window.GMTPortalApi.getProfile();
+      if (!result || !result.profile || !Object.prototype.hasOwnProperty.call(result.profile, "phone")) throw new Error();
+      phoneInput.value = result.profile.phone || "";
+      phoneInput.disabled = false;
+    }).catch(function () { status.textContent = "Phone number could not be loaded. Other settings can still be saved."; });
+  }
+
   form.addEventListener("submit", async function (event) {
     event.preventDefault();
     var name = nameInput.value.trim();
@@ -103,7 +116,9 @@
     }
     status.textContent = "Saving account settings…";
     try {
-      var result = await window.GMTPortalApi.saveProfile({ name: name, notificationEmail: notificationEmail });
+      var updates = { name: name, notificationEmail: notificationEmail };
+      if (phoneInput && !phoneInput.disabled) updates.phone = phoneInput.value.trim();
+      var result = await window.GMTPortalApi.saveProfile(updates);
       var saved = result && result.profile && typeof result.profile === "object" ? result.profile : { name: name, notificationEmail: notificationEmail };
       applyRemoteProfile(saved);
       status.textContent = "Account settings saved to your GMT app profile.";

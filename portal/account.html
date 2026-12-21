@@ -21,7 +21,7 @@
 <script src="../config.js?v=umami-gmt-20261028"></script>
 <script defer src="../analytics.js?v=umami-20260819"></script>
 <script defer src="../viewport-effects.js?v=viewport-shell-20261016-v1"></script>
-<script defer src="auth.js?v=portal-responsive-motion-20261015-v1"></script>
+<script defer src="auth.js?v=account-identity-20261221"></script>
 <link rel="stylesheet" href="../responsive-tables.css?v=portal-responsive-motion-20261015-v1">
 <script defer src="../responsive-tables.js?v=portal-responsive-motion-20261015-v1"></script>
 </head>
@@ -52,15 +52,29 @@
       <label>Full name<input id="portal-profile-name" name="profile_name" type="text" autocomplete="name" placeholder="Enter your full name"></label>
       <label>GMT login email<input id="portal-profile-login-email" name="profile_login_email" type="email" autocomplete="username" readonly></label>
       <label>Personal email for copies <span class="small-text">optional</span><input id="portal-profile-email" name="profile_email" type="email" autocomplete="email" placeholder="personal@example.com"></label>
-      <p class="small-text">This is saved to your GMT app profile and follows your sign-in on other devices. It can be used for submission copies and does not change Microsoft 365 mailbox forwarding.</p>
+      <label>Contact phone number <span class="small-text">optional</span><input id="portal-profile-phone" name="profile_phone" type="tel" autocomplete="tel" maxlength="40" placeholder="Phone number"></label>
+      <p class="small-text">Your name, personal email and phone number are saved to your GMT app profile. The personal email can be used for submission copies; it does not change Microsoft 365 mailbox forwarding.</p>
       <button type="submit" class="secondary">Save account settings</button>
       <p id="portal-profile-status" class="small-text" aria-live="polite"></p>
     </form>
   </section>
+<section class="card" aria-labelledby="account-notification-preferences"><h2 id="account-notification-preferences">Notification preferences</h2><p>Choose which updates appear in the dashboard and My Account. Your records and required Accounts emails are unaffected.</p><form id="account-preferences"><fieldset disabled id="account-preferences-fields"><legend>Updates shown in the portal</legend><label><input type="checkbox" name="tasks"> Tasks</label><label><input type="checkbox" name="calendar"> Calendar and leave requests</label><label><input type="checkbox" name="jobCards"> Job cards</label><label><input type="checkbox" name="estimates"> Estimates</label><label><input type="checkbox" name="enquiries"> Enquiries</label><label><input type="checkbox" name="invoices"> Invoices</label><label><input type="checkbox" name="timesheetChanges"> Timesheet changes</label><p><label><input type="checkbox" name="timesheetCopies"> Send copies of supported timesheet submissions to my personal email</label></p><button type="submit">Save notification preferences</button></fieldset><p id="account-preferences-status" role="status">Loading preferences…</p></form><p>The copy setting applies to new submissions from the weekly timesheet and dashboard clock. Other email notifications are managed by their existing services.</p></section>
+<section class="card" aria-labelledby="account-stats-title"><h2 id="account-stats-title">My statistics</h2><p>Recorded activity for the current GMT pay month. Source gaps can make totals incomplete.</p><p id="account-stats-status" role="status">Loading statistics…</p><div id="account-stats" class="portal-statistics-grid"></div><a href="../tools/stats.html">View detailed statistics →</a></section>
+<section class="card" aria-labelledby="account-tasks-title"><h2 id="account-tasks-title">My tasks</h2><p id="account-tasks-status" role="status">Loading assigned tasks…</p><ul id="account-tasks"></ul><a href="../tasks/">Open task tools →</a></section>
+<section class="card" aria-labelledby="account-updates-title"><h2 id="account-updates-title">Recent updates</h2><p>Recent personal submission updates; this is not an unread inbox.</p><p id="account-updates-status" role="status">Loading updates…</p><ul id="account-updates"></ul></section>
+<section class="card" aria-labelledby="account-activity-title"><h2 id="account-activity-title">Account activity and sign-ins</h2><p>Recent personal portal submissions and updates are shown below. This is not a complete security audit.</p><p id="account-activity-status" role="status">Loading activity…</p><ul id="account-activity"></ul><p><a href="submissions.html">View submitted documents →</a></p><h3>Microsoft sign-in history</h3><p id="account-signins-status" role="status">Loading sign-in history…</p><ul id="account-signins"></ul><p>Microsoft retains sign-in history for a limited period. If it cannot be loaded here, use Microsoft My Sign-Ins.</p><p><a href="https://mysignins.microsoft.com/" target="_blank" rel="noopener noreferrer">View Microsoft sign-in history ↗</a> · <a href="https://mysignins.microsoft.com/security-info" target="_blank" rel="noopener noreferrer">Manage security info ↗</a></p></section>
 <section class="card" aria-labelledby="personal-design-title"><h2 id="personal-design-title">My portal design</h2><p>Personal design selection is temporarily unavailable while the previous portal layout is restored. Your saved preference is retained.</p><form data-personal-design-form><label>Design <select name="theme" disabled><option value="default">Use my group’s design</option><option value="classic">Classic green and gold</option><option value="heritage">Heritage</option><option value="modern">Modern</option></select></label><button type="submit" disabled>Save my design</button><p data-personal-design-status role="status">Personal design selection is temporarily unavailable.</p></form></section>
 </main>
-<script defer src="../portal-api.js?v=personal-design-20261221"></script>
+<script defer src="../portal-api.js?v=account-hub-20261221"></script>
+<script defer src="../pay-periods.js?v=weekly-timesheet-cycle-labels-20261017"></script>
+<script defer src="calendar-data.js?v=secure-history-probe-20261028"></script>
+<script defer src="pay-month-workbook.js?v=holiday-total-20261120"></script>
+<script defer src="statistics-data.js?v=statistics-20261028"></script>
+<script defer src="../notification-preferences.js?v=account-preferences-20261221"></script>
+<script defer src="account-preferences.js?v=account-preferences-20261221"></script>
+<script defer src="account-signins.js?v=account-signins-20261221"></script>
+<script defer src="account-hub.js?v=account-hub-20261221"></script>
 
-<script defer src="profile.js?v=portal-account-settings-app-profile-20260914"></script>
+<script defer src="profile.js?v=account-contact-20261221"></script>
 </body>
 </html>

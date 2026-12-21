@@ -136,6 +136,7 @@
       // profile is loaded from the Worker immediately after authentication;
       // retaining the cache here avoids a flash back to Microsoft's name.
       var sameAccount = profile.subject && profile.subject === accountSubject;
+      if (!sameAccount) { delete profile.notificationEmail; delete profile.contactEmail; delete profile.notificationPreferences; }
       var cachedName = String(profile.name || "").trim();
       if (sameAccount && cachedName && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cachedName)) {
         // The saved GMT app setting is authoritative for the display name.
@@ -222,6 +223,7 @@
         if (Object.prototype.hasOwnProperty.call(remote, "notificationEmail")) {
           profile.notificationEmail = String(remote.notificationEmail || "").trim();
         }
+        if (remote.notificationPreferences && typeof remote.notificationPreferences === "object") profile.notificationPreferences = remote.notificationPreferences;
         if (!profile.username && remote.username) profile.username = String(remote.username).trim();
         saveCachedProfile(profile);
         dispatchRemoteProfile(profile);

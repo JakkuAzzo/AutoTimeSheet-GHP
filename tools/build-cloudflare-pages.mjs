@@ -40,7 +40,7 @@ fs.rmSync(path.join(output, 'tools', 'build-cloudflare-pages.mjs'), { force: tru
 for (const file of [
   'styles.css', 'portal.css', 'responsive-tables.css', 'responsive-tables.js', 'analytics.js', 'add-logo.js', 'favicon.svg',
   'image.png', 'image.webp', 'lazy-xlsx.js', 'portal-api.js', 'portal.js',
-  'script.js', 'pay-periods.js', 'timesheet-coverage.js', 'timesheets.js', 'timesheet-clock.js',
+  'script.js', 'notification-preferences.js', 'pay-periods.js', 'timesheet-coverage.js', 'timesheets.js', 'timesheet-clock.js',
   'timesheet-clock-transport.js', 'timesheet-row-policy.js', 'timesheet-input-fix.js',
   'timesheet-mobile-fixes.js', 'timesheet-preflight.js', 'timesheet-status-labels.js',
   // The custom domain serves the public company site at /. Keep its scripts
@@ -54,6 +54,7 @@ copy('sitemap.xml');
 copy('e7d606f354bb4e84a5319087cc42e829.txt');
 copy('robots.txt');
 copy('portal/profile.js', 'profile.js');
+for (const file of ['account-hub.js', 'account-preferences.js', 'account-signins.js', 'statistics-data.js', 'pay-month-workbook.js']) copy('portal/' + file, file);
 copy('assets');
 // Preserve the original media in source control while keeping removed photos
 // out of the published bundle, including their old direct URLs.
@@ -98,7 +99,7 @@ const rootTransform = (contents) => contents
 copy('index.html', 'index.html');
 copy('404.html');
 copy('404.css');
-copyText('portal/account.html', 'account.html', rootTransform);
+copyText('portal/account.html', 'account.html', (contents) => rootTransform(contents).replaceAll('href="submissions.html"', 'href="portal/submissions.html"'));
 copyText('portal/history-frame.html', 'history-frame.html', rootTransform);
 
 // These scripts are loaded by the flat history page and need the same root

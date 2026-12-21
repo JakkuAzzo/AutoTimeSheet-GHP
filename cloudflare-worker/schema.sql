@@ -122,6 +122,8 @@ CREATE TABLE IF NOT EXISTS profile_settings (
   owner_upn TEXT NOT NULL,
   display_name TEXT NOT NULL DEFAULT '',
   notification_email TEXT NOT NULL DEFAULT '',
+  phone TEXT NOT NULL DEFAULT '',
+  notification_preferences TEXT NOT NULL DEFAULT '{}',
   updated_at TEXT NOT NULL
 );
 
