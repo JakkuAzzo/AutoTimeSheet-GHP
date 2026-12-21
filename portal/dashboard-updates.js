@@ -526,7 +526,7 @@
     var taskStatus = String(record.status || payload.status || "Submitted").trim();
     if (/complete|done/i.test(taskStatus)) return { value: 100, label: "100% · Completed" };
     if (/in[ -]?progress|working/i.test(taskStatus)) return { value: 50, label: "50% · In progress" };
-    if (/assigned|to[ -]?do|pending|submitted|saved|received/i.test(taskStatus)) return { value: 0, label: "0% · " + taskStatus };
+    if (/active|assigned|to[ -]?do|pending|submitted|saved|received/i.test(taskStatus)) return { value: 0, label: "0% · " + taskStatus };
     return { value: null, label: taskStatus || "Not started" };
   }
 
