@@ -523,10 +523,10 @@
       var bounded = Math.max(0, Math.min(100, numeric));
       return { value: bounded, label: bounded + "%" };
     }
-    var taskStatus = String(record.status || payload.status || "Submitted").trim();
+    var taskStatus = String(raw || record.status || payload.status || "Submitted").trim();
     if (/complete|done/i.test(taskStatus)) return { value: 100, label: "100% · Completed" };
-    if (/in[ -]?progress|working/i.test(taskStatus)) return { value: 50, label: "50% · In progress" };
-    if (/active|assigned|to[ -]?do|pending|submitted|saved|received/i.test(taskStatus)) return { value: 0, label: "0% · " + taskStatus };
+    if (/in[ _-]?progress|working/i.test(taskStatus)) return { value: 50, label: "50% · In progress" };
+    if (/active|assigned|to[ _-]?do|pending|submitted|saved|received/i.test(taskStatus)) return { value: 0, label: "0% · " + (taskStatus === "to_do" ? "To do" : taskStatus) };
     return { value: null, label: taskStatus || "Not started" };
   }
 
@@ -581,8 +581,8 @@
       return;
     }
     try {
-      var body = await window.GMTPortalApi.history("tasks");
-      var records = taskRecords(body);
+      var body = await window.GMTPortalApi.portalTasks();
+      var records = taskRecords({ records: body.tasks });
       status.textContent = records.length ? records.length + " submitted task" + (records.length === 1 ? "" : "s") + "." : "No submitted tasks yet.";
       renderTasks(records);
     } catch (error) {

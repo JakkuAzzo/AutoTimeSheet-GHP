@@ -56,7 +56,7 @@
     var isOperationsAdmin = isAdmin || access.isOperationsAdmin === true;
     var isJobCardAdmin = isAdmin || access.isJobCardAdmin === true;
     var canSeeJobCards = !isHrAdmin || isAdmin || isOperationsAdmin || isJobCardAdmin;
-    var canSeeTasks = !isHrAdmin || isAdmin || isOperationsAdmin;
+    var canSeeTasks = true;
 
     setCardVisible("website-announcements", isAdmin);
     setCardVisible("estimates", isAdmin);
