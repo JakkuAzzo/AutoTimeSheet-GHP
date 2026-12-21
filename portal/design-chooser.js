@@ -21,6 +21,7 @@
   }
   form?.addEventListener('input',previewDraft);
   form?.addEventListener('change',previewDraft);
+  document.addEventListener('gmt-appearance-draft-loaded',previewDraft);
   function applyTheme() {
     try {
       const root=frame.contentDocument.documentElement, value=theme.value;

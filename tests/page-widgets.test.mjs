@@ -14,7 +14,9 @@ test('widget settings defer reordering while focused, preserve other content and
   const between=element('other-content'); parent.children=[nodes[ids[0]],between,...ids.slice(1).map(id=>nodes[id])];
   const pages=Object.fromEntries(ids.map((id,index)=>[id,{heading:index===1?'<test>':'',style:'outlined',width:80,minHeight:250,position:3-index}]));
   const document={readyState:'complete',activeElement:nodes['public-services'],documentElement:{dataset:{}},querySelector(selector){if(selector==='.site-header')return {};const match=selector.match(/^\[data-gmt-widget="([^"]+)"\]$/);return match?nodes[match[1]]||null:null;},createComment(){return element('slot');}};
-  runInNewContext(source,{document,window:{GMT_APP_CONFIG:{portalApiEndpoint:'https://fixture.test'},setTimeout(fn){fn();}},fetch:async()=>({ok:true,json:async()=>({theme:'heritage',pages})}),Number,Math});
+  const listeners={}; let fetches=0;
+  const window={parent:{},GMT_APP_CONFIG:{portalApiEndpoint:'https://fixture.test'},setTimeout(fn){fn();},addEventListener(name,fn){listeners[name]=fn;},dispatchEvent(){}};
+  runInNewContext(source,{document,window,Event:class Event {constructor(type){this.type=type;}},fetch:async()=>{fetches++;return {ok:true,json:async()=>({theme:'heritage',pages})};},Number,Math});
   await new Promise(resolve=>setImmediate(resolve));
   assert.deepEqual(parent.children.map(node=>node.id),['public-reviews','other-content','public-services','public-gallery','public-contact']);
   assert.equal(typeof parent.onFocusOut,'function'); document.activeElement=null; parent.onFocusOut();
@@ -23,4 +25,11 @@ test('widget settings defer reordering while focused, preserve other content and
   assert.equal(nodes['public-services'].style.values['--gmt-widget-width'],'80%');
   assert.equal(nodes['public-services'].dataset.gmtWidgetStyle,'outlined');
   assert.equal(document.documentElement.dataset.gmtTheme,'heritage');
+  const draft=structuredClone(pages); draft['public-services'].heading='Unsaved';
+  listeners['gmt-preview-appearance']({detail:{theme:'modern',pages:draft}});
+  assert.equal(nodes['public-services'].heading.textContent,'Unsaved');
+  draft['public-services'].heading='';
+  listeners['gmt-preview-appearance']({detail:{theme:'modern',pages:draft}});
+  assert.equal(nodes['public-services'].heading.textContent,'');
+  assert.equal(fetches,1, 'draft preview does not save or fetch');
 });

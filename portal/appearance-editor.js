@@ -76,6 +76,7 @@
     host.replaceChildren(navigation,content); if(groups.length) selectGroup(groups[0]);
     dirty=false; if (inheritButton) { inheritButton.hidden = activeAudience === 'all' || !!result.inherited; inheritButton.disabled = false; }
     status.textContent = result.inherited ? 'No audience override yet; showing the shared design.' : 'Appearance loaded.';
+    document.dispatchEvent(new Event('gmt-appearance-draft-loaded'));
   }
   document.addEventListener('gmt-edit-widgets', event => { const button=Array.from(host.querySelectorAll('.widget-group-list button')).find(item=>item.textContent===event.detail); if(button) button.click(); });
   window.GMTPortalApi.access().then(access => { if (!access?.isAdmin) throw new Error('Only portal administrators can change appearance.'); const option=audience.querySelector('option[value=engineers]'); if (option && access.engineerAppearanceAvailable) { option.disabled=false; option.textContent='Engineers only (staff portal)'; } return load(); }).catch(error => {status.textContent=error.message; form.hidden=true;});
