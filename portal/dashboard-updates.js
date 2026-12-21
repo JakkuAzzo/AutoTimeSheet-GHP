@@ -12,6 +12,7 @@
   var statisticsEmployee = document.getElementById("portal-statistics-employee");
   var statisticsEmployeeLabel = document.getElementById("portal-statistics-employee-label");
   var statisticsAdmin = false;
+  var canReviewRequests = false;
   var statisticsRetry = document.querySelector('[data-dashboard-retry="statistics"]');
   var notificationRecords = [];
   var notificationDialog = null;
@@ -401,6 +402,7 @@
     if (kind === "Task") parts.push(payload.jobReference || record.job_reference || "Task");
     if (kind === "Enquiry") parts.push(payload.requestType || record.request_type || "General enquiry", payload.message || record.message || "");
     if (kind === "Calendar") parts.push(payload.type || record.event_type || "Calendar request", payload.date || record.event_date || record.record_date || "");
+    if (canReviewRequests && kind === "Calendar") parts.push(record.employee_name || payload.owner || "");
     if (kind === "Job card") parts.push(payload.client || record.client || "Job card");
     if (kind === "Estimate") parts.push(payload.company || record.client_company || "Estimate");
     if (kind === "Timesheet" || kind === "Clock / break") parts.push(record.record_date || record.start_date || "Timesheet");
@@ -441,7 +443,18 @@
     var title = notificationTitle(record, payload);
     var details = notificationDetails(record, payload);
     var full = Object.keys(payload).map(function (key) { return '<dt>' + safe(key.replace(/([A-Z])/g, " $1")) + '</dt><dd>' + safe(typeof payload[key] === "object" ? JSON.stringify(payload[key]) : payload[key]) + '</dd>'; }).join("");
-    if (body) body.innerHTML = '<p class="portal-card-kicker">' + safe(kind) + '</p><h3>' + safe(title) + '</h3><p class="small-text">' + safe(details) + '</p><dl class="portal-notification-details"><dt>Status</dt><dd>' + safe(record.status || payload.status || "Submitted") + '</dd><dt>Submitted</dt><dd>' + safe(record.submitted_at || payload.submittedAt || "Not recorded") + '</dd><dt>Updated</dt><dd>' + safe(record.updated_at || payload.updatedAt || "Not recorded") + '</dd>' + full + '</dl><p><a class="portal-text-link" href="/portal/submissions.html?record=' + encodeURIComponent(record.source_record_id || record.record_id || "") + '">Open in Submitted documents →</a></p>';
+    var recordId = String(record.source_record_id || record.record_id || "");
+    if (body) {
+      body.dataset.notificationRecordId = recordId;
+      body.innerHTML = '<p class="portal-card-kicker">' + safe(kind) + '</p><h3>' + safe(title) + '</h3><p class="small-text">' + safe(details) + '</p><dl class="portal-notification-details"><dt>Status</dt><dd>' + safe(record.status || payload.status || "Submitted") + '</dd><dt>Submitted</dt><dd>' + safe(record.submitted_at || payload.submittedAt || "Not recorded") + '</dd><dt>Updated</dt><dd>' + safe(record.updated_at || payload.updatedAt || "Not recorded") + '</dd>' + full + '</dl><div data-notification-outcome></div><p><a class="portal-text-link" href="/portal/submissions.html?record=' + encodeURIComponent(recordId) + '">Open in Submitted documents →</a></p>';
+      if (recordId && kind === "Calendar" && /^(approved|rejected)$/i.test(String(record.status || "").trim()) && typeof window.GMTPortalApi.requestOutcome === "function") {
+        window.GMTPortalApi.requestOutcome(recordId).then(function (result) {
+          if (body.dataset.notificationRecordId !== recordId || !result || !result.outcome) return;
+          var target = body.querySelector("[data-notification-outcome]");
+          if (target) target.innerHTML = '<p><strong>Decision:</strong> ' + safe(result.outcome.decision === "approve" ? "Approved" : "Rejected") + (result.outcome.note ? ' · ' + safe(result.outcome.note) : '') + '</p>';
+        }).catch(function () {});
+      }
+    }
     if (typeof dialog.showModal === "function") dialog.showModal(); else dialog.setAttribute("open", "");
   }
 
@@ -455,14 +468,22 @@
       var kind = notificationKind(record, payload);
       return kind !== "Timesheet" && kind !== "Clock / break";
     }).slice().sort(function (left, right) {
-      return String(right.updated_at || right.submitted_at || "").localeCompare(String(left.updated_at || left.submitted_at || ""));
+      function pendingRequest(record) {
+        var kind = notificationKind(record, payloadFor(record));
+        var category = String(record.request_category || payloadFor(record).requestCategory || "").trim();
+        return canReviewRequests && kind === "Calendar" && (!category || category === "time_off") && /^pending approval$/i.test(String(record.status || "").trim());
+      }
+      var priority = Number(pendingRequest(right)) - Number(pendingRequest(left));
+      return priority || String(right.updated_at || right.submitted_at || "").localeCompare(String(left.updated_at || left.submitted_at || ""));
     });
     notificationRecords = availableNotifications.slice(0, 8);
     if (notificationStatus) {
       if (!availableNotifications.length) {
         notificationStatus.textContent = "No new notifications.";
       } else if (availableNotifications.length > notificationRecords.length) {
-        notificationStatus.textContent = "Showing the 8 most recent of " + availableNotifications.length + " updates.";
+        notificationStatus.textContent = canReviewRequests
+          ? "Showing 8 of " + availableNotifications.length + " updates, with pending requests first."
+          : "Showing the 8 most recent of " + availableNotifications.length + " updates.";
       } else {
         notificationStatus.textContent = "Showing " + availableNotifications.length + " recent update" + (availableNotifications.length === 1 ? "." : "s.");
       }
@@ -596,6 +617,7 @@
     try {
       var access = typeof window.GMTPortalApi.access === 'function' ? await window.GMTPortalApi.access().catch(function () { return null; }) : null;
       statisticsAdmin = Boolean(access && (access.isAdmin || access.canManageSubmissions));
+      canReviewRequests = Boolean(access && (access.canReviewRequests || access.isAdmin || access.canManageSubmissions));
       var body = await window.GMTPortalApi.history("all", { limit: 500 });
       if (!body || typeof body !== "object" || !Array.isArray(body.records)) throw new Error("History response was not valid");
       renderNotifications(body.records);
@@ -621,6 +643,9 @@
     else loadNotifications();
   });
   if (statisticsMonth) statisticsMonth.addEventListener("change", renderStatisticsForMonth);
+  document.addEventListener("gmt:history-record-updated", function (event) {
+    if (event.detail && event.detail.refreshDashboard === true) { loadTasks(); loadNotifications(); }
+  });
   if (statisticsEmployee) statisticsEmployee.addEventListener("change", renderStatisticsForMonth);
   if (statisticsMonth) populateStatisticsMonths([]);
   if (window.GMTPortalApi && typeof window.GMTPortalApi.access === "function") {

@@ -1,5 +1,19 @@
 # Portal Request Approval Flow
 
+> Current decision, 21 December 2026: time-off decisions made by Accounts
+> reviewers or portal administrators are final in the portal. Outlook
+> publication and requester email are not connected. Tasks do not require
+> approval; the separate task-management release will reconcile the legacy
+> lifecycle. The Microsoft 365 approval flow described below is a historical
+> proposal and must not be treated as the current decision authority.
+
+New requests from **Request time off** carry `requestCategory=time_off`. Older
+calendar requests without a category require explicit reviewer confirmation
+that they are for time off. Explicit other calendar events and all tasks are
+excluded from the time-off approval queue. Decisions are audited and visible
+to the requester in the portal; the email to Accounts remains a separate,
+unconfirmed delivery attempt.
+
 ## Purpose
 
 The GMT GitHub Pages portal lets every authenticated staff account submit task
