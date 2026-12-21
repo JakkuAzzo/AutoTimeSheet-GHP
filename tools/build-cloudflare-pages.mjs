@@ -1,9 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const output = path.resolve(process.argv[2] || '/tmp/gmt-pages-final-20260910');
+execFileSync(process.execPath, [path.join(repo, 'tools/render-dashboard-widgets.mjs'), '--check']);
 const workerUrl = String(process.env.GMT_WORKER_URL || '').trim().replace(/\/$/, '');
 
 fs.rmSync(output, { recursive: true, force: true });
@@ -43,7 +45,7 @@ for (const file of [
   'timesheet-mobile-fixes.js', 'timesheet-preflight.js', 'timesheet-status-labels.js',
   // The custom domain serves the public company site at /. Keep its scripts
   // and media in the same Pages bundle as the protected portal.
-  'public-announcement-202612.css', 'public-announcement-202612.js', 'public-site.css', 'headline-lines-20261119.css', 'headline-name-larger-20261119.css', 'headline-one-line-20261119.css', 'headline-centred-established-20261119.css', 'headline-centred-gold-20261119.css', 'public-site-mapfix-20260928.js', 'viewport-effects.js'
+  'public-announcement-202612.css', 'public-announcement-202612.js', 'public-site.css', 'public-themes.css', 'headline-lines-20261119.css', 'headline-name-larger-20261119.css', 'headline-one-line-20261119.css', 'headline-centred-established-20261119.css', 'headline-centred-gold-20261119.css', 'public-site-mapfix-20260928.js', 'viewport-effects.js'
 ]) copy(file);
 // The dashboard uses a distinct URL to avoid stale edge-cached clock scripts.
 copy('timesheet-clock.js', 'timesheet-clock-progressive-20261214.js');

@@ -1,0 +1,2 @@
+CREATE TABLE website_appearance_audiences (audience TEXT PRIMARY KEY CHECK(audience IN ('admins')), settings TEXT NOT NULL, version INTEGER NOT NULL, updated_at TEXT NOT NULL, updated_by TEXT NOT NULL);
+CREATE TABLE website_appearance_audience_audit (id TEXT PRIMARY KEY, audience TEXT NOT NULL, settings TEXT NOT NULL, version INTEGER NOT NULL, updated_at TEXT NOT NULL, actor_oid TEXT NOT NULL, actor_upn TEXT NOT NULL);

@@ -8,17 +8,10 @@
 <link rel="alternate icon" type="image/png" href="../assets/brand/gmt-icon-256.png?v=gmt-logo-favicon-20260901">
 <meta name="theme-color" content="#123d1d">
 <title>GMT Dashboard</title>
-<style>
-  /* Keep the authenticated shell readable while the shared stylesheets arrive. */
-  :root, body { background: #f3f7ef !important; }
-  .app-header.portal-header { background: linear-gradient(135deg, #123d1d, #1f5a31) !important; color: #fff !important; border-bottom: 4px solid #d5b64a !important; }
-  .portal-header h1, .portal-header p, .portal-header .eyebrow { color: #fff !important; }
-  .portal-header .eyebrow { color: #fff3b8 !important; }
-  .portal-header .header-actions a { color: #fff !important; }
-  .app-main[hidden] { display: none; }
-</style>
+
 <link rel="stylesheet" href="../styles.css?v=portal-responsive-layout-20261016-v4">
 <link rel="stylesheet" href="../portal.css?v=dashboard-loading-workshop-20261028-v1">
+<link rel="stylesheet" href="widgets/dashboard-widgets.css?v=20261221">
 <script src="../config.js?v=portal-api-live-20260915"></script>
 <script defer src="../analytics.js?v=umami-20260819"></script>
 <script defer src="../viewport-effects.js?v=visible-reveals-20261028"></script>
@@ -27,24 +20,18 @@
 <script defer src="../responsive-tables.js?v=portal-responsive-motion-20261015-v1"></script>
 </head>
 <body>
-<header class="app-header portal-header">
-  <div class="brand-block">
-    <img src="../image.webp" alt="GMT Electrical Services Ltd logo" class="site-logo" width="1536" height="1024">
-    <div>
-      <p class="eyebrow">93-95 Gloucester Rd, Croydon CR0 2DN</p>
-      <h1>Dashboard</h1>
-      <p class="portal-header-subtitle">Your secure GMT work hub</p>
-    </div>
-  </div>
-  <nav class="header-actions">
-    <a href="../">Public site</a>
-    <a href="account.html" class="portal-account-link">My account</a>
-    <button type="button" id="portal-sign-out" hidden>Sign out</button>
-  </nav>
-</header>
+<header class="gmt-widget-header"><a href="../" class="gmt-widget-brand"><img src="../image.webp" alt="GMT Electrical Services Ltd" width="180" height="55"></a><strong>Staff Portal</strong><nav class="gmt-widget-nav" aria-label="Main navigation"><a href="./" aria-current="page">Dashboard</a><a href="submissions.html">My Submissions</a><a href="../timesheets/">Timesheets</a><a href="../jobs/">Job Cards</a><a href="../tasks/">Tasks</a><a href="#portal-calendar-title">Calendar</a></nav><nav class="header-actions" aria-label="Account"><a href="account.html" class="portal-account-link">My account</a><button type="button" id="portal-sign-out" hidden>Sign out</button></nav></header>
 <main class="app-main portal-dashboard-main" hidden>
-  <div class="portal-dashboard-carousel" aria-label="Dashboard slides">
-  <section class="portal-updates portal-today-section" aria-label="Today" aria-labelledby="portal-updates-title">
+  <div class="gmt-dashboard-heading"><p class="eyebrow">GMT Staff Portal</p><h1>Dashboard</h1><p>Your everyday tools and information at GMT Electrical Services.</p></div>
+  <div class="gmt-dashboard-widgets">
+  <div class="portal-dashboard-carousel gmt-dashboard-tab-widget" aria-label="Dashboard sections">
+    <div class="gmt-widget-tabs" role="tablist" aria-label="Dashboard views">
+      <button type="button" role="tab" id="dashboard-tab-today" aria-controls="dashboard-panel-today" aria-selected="true">Record your day</button>
+      <button type="button" role="tab" id="dashboard-tab-work" aria-controls="dashboard-panel-work" aria-selected="false" tabindex="-1">My work</button>
+      <button type="button" role="tab" id="dashboard-tab-statistics" aria-controls="dashboard-panel-statistics" aria-selected="false" tabindex="-1">My statistics</button>
+    </div>
+  <!-- widget:record-day:start -->
+<section class="portal-updates portal-today-section" id="dashboard-panel-today" role="tabpanel" aria-labelledby="dashboard-tab-today">
     <div class="portal-today-layout">
 <div class="portal-updates-clock-heading"><p class="eyebrow">Daily clock-in</p><h2 id="portal-updates-title">Record your day</h2><p>Submit clock events, breaks, absence or a full day from the dashboard.</p><a class="portal-updates-task-link" href="../timesheets/">Open weekly timesheets →</a></div>
         <form class="portal-feature-card clock-card" data-clock-form data-default-action="clock_in">
@@ -63,8 +50,10 @@
         </form>
     </div>
   </section>
+<!-- widget:record-day:end -->
 
-  <section class="portal-work-section" aria-label="My work" aria-labelledby="portal-work-title">
+  <!-- widget:my-work:start -->
+<section class="portal-work-section" id="dashboard-panel-work" role="tabpanel" aria-labelledby="dashboard-tab-work" hidden>
     <div class="portal-section-heading">
       <div><p class="eyebrow">My work</p><h2 id="portal-work-title">My work</h2></div>
     </div>
@@ -94,8 +83,10 @@
         </section>
     </div>
   </section>
+<!-- widget:my-work:end -->
 
-  <section class="portal-statistics-section" aria-label="My statistics" aria-labelledby="portal-statistics-title">
+  <!-- widget:statistics:start -->
+<section class="portal-statistics-section" id="dashboard-panel-statistics" role="tabpanel" aria-labelledby="dashboard-tab-statistics" hidden>
 <section class="portal-statistics-panel" aria-labelledby="portal-statistics-title">
           <div class="portal-statistics-heading">
             <div><p class="eyebrow">Your activity</p><h2 id="portal-statistics-title">My statistics</h2><p id="portal-statistics-description">Review your recorded activity for a GMT pay month.</p></div>
@@ -115,15 +106,11 @@
           <button type="button" class="secondary" data-dashboard-retry="statistics" hidden>Retry statistics</button>
         </section>
   </section>
+<!-- widget:statistics:end -->
 
-    <nav class="dashboard-slide-controls" aria-label="Dashboard slides" hidden>
-      <button type="button" data-dashboard-previous aria-label="Previous dashboard slide">←</button>
-      <span data-dashboard-slide-status aria-live="polite"></span>
-      <button type="button" data-dashboard-next aria-label="Next dashboard slide">→</button>
-    </nav>
   </div>
 
-  <section class="portal-quick-actions" data-scroll-reveal aria-labelledby="portal-actions-title">
+  <details class="portal-quick-actions gmt-widget-tools" aria-labelledby="portal-actions-title"><summary>Tools and quick actions</summary>
     <div class="portal-section-heading">
       <div>
         <p class="eyebrow">Quick actions</p>
@@ -157,12 +144,13 @@
         <span><strong>Training videos</strong><small>Short guided walkthroughs</small></span>
         <span class="portal-arrow" aria-hidden="true">→</span>
       </a>
-      <a class="portal-action-card" href="announcements.html" data-admin-announcements-link hidden aria-hidden="true"><span class="portal-action-icon" aria-hidden="true">◉</span><span><strong>Website announcements</strong><small>Manage the public website banner</small></span><span class="portal-arrow" aria-hidden="true">→</span></a>
+      <a class="portal-action-card" href="announcements.html" data-admin-announcements-link hidden aria-hidden="true"><span class="portal-action-icon" aria-hidden="true">◉</span><span><strong>Website and portal manager</strong><small>Manage announcements and appearance</small></span><span class="portal-arrow" aria-hidden="true">→</span></a>
       <a class="portal-action-card" href="users.html" data-admin-users-link hidden aria-hidden="true"><span class="portal-action-icon" aria-hidden="true">⚿</span><span><strong>User management</strong><small>Review and change staff portal roles</small></span><span class="portal-arrow" aria-hidden="true">→</span></a>
     </div>
-  </section>
+  </details>
 
-  <section class="portal-dashboard-grid" data-scroll-reveal aria-label="Shared information">
+  <!-- widget:shared-calendar:start -->
+<section class="portal-dashboard-grid" data-scroll-reveal aria-label="Shared information">
     <section class="portal-calendar-preview" aria-labelledby="portal-calendar-title">
       <div class="portal-calendar-preview-heading">
         <div><span class="portal-card-kicker">Shared information</span><h2 id="portal-calendar-title">Calendar</h2></div>
@@ -171,12 +159,17 @@
       <p id="portal-calendar-status" class="small-text" role="status">Loading published shared calendar…</p>
       <button type="button" class="secondary" data-portal-calendar-retry>Reload calendar</button>
       <div class="portal-calendar-toolbar"><button type="button" class="icon-button" data-portal-calendar-prev aria-label="Previous month">&lt;</button><button type="button" class="portal-calendar-month-picker" data-portal-calendar-picker aria-haspopup="dialog" aria-controls="portal-calendar-month-input"><span data-portal-calendar-title></span></button><input id="portal-calendar-month-input" class="sr-only" data-portal-calendar-input type="month" tabindex="-1" aria-label="Choose calendar month"><button type="button" class="icon-button" data-portal-calendar-next aria-label="Next month">&gt;</button></div>
-      <fieldset class="calendar-filters" data-calendar-filters><legend>Show</legend><label><input type="checkbox" data-calendar-filter="timesheets" checked> Timesheets</label><label><input type="checkbox" data-calendar-filter="jobcards" checked> Job cards</label><label><input type="checkbox" data-calendar-filter="estimates" checked> Estimates</label><label><input type="checkbox" data-calendar-filter="tasks" checked> Tasks</label><label><input type="checkbox" data-calendar-filter="enquiries" checked> Enquiries</label><label><input type="checkbox" data-calendar-filter="invoices" checked> Invoices</label><label><input type="checkbox" data-calendar-filter="calendar" checked> Calendar events</label><label><input type="checkbox" data-calendar-filter="other" checked> Other</label></fieldset>
+      <details class="gmt-calendar-filter-disclosure"><summary>Calendar filters</summary><fieldset class="calendar-filters" data-calendar-filters><legend>Show</legend><label><input type="checkbox" data-calendar-filter="timesheets" checked> Timesheets</label><label><input type="checkbox" data-calendar-filter="jobcards" checked> Job cards</label><label><input type="checkbox" data-calendar-filter="estimates" checked> Estimates</label><label><input type="checkbox" data-calendar-filter="tasks" checked> Tasks</label><label><input type="checkbox" data-calendar-filter="enquiries" checked> Enquiries</label><label><input type="checkbox" data-calendar-filter="invoices" checked> Invoices</label><label><input type="checkbox" data-calendar-filter="calendar" checked> Calendar events</label><label><input type="checkbox" data-calendar-filter="other" checked> Other</label></fieldset></details>
       <div class="portal-calendar-month" data-portal-calendar aria-label="Current month calendar"></div>
     </section>
   </section>
+<!-- widget:shared-calendar:end -->
+  </div>
+  <footer class="gmt-widget-footer"><a href="../tools/">Tools</a><div class="gmt-widget-footer-info"><time data-widget-date></time><time data-widget-time></time><span data-widget-location>Work setting: In office</span><span data-widget-account>Signed in: GMT staff</span></div><a href="../training/">Training videos</a></footer>
 </main>
-<script defer src="../portal-api.js?v=offsite-appointments-20261203"></script>
+<script defer src="widgets/dashboard-footer.js?v=20261221"></script>
+<script defer src="../portal-api.js?v=widget-appearance-20261221"></script>
+<script defer src="widgets/dashboard-appearance.js?v=20261221"></script>
 <script defer src="../lazy-xlsx.js"></script>
 <script defer src="../timesheet-clock-transport.js?v=clock-delivery-confirmation-20261027"></script>
 <script defer src="../pay-periods.js?v=weekly-timesheet-cycle-labels-20261017"></script>
@@ -185,7 +178,7 @@
 <script defer src="calendar-data.js?v=secure-history-probe-20261028"></script>
 <script defer src="calendar-actions.js?v=calendar-submissions-route-20261028"></script>
 <script defer src="offsite-calendar.js?v=20261203"></script><script defer src="calendar-preview.js?v=offsite-appointments-20261203"></script>
-<script defer src="dashboard-carousel.js?v=dashboard-carousel-20261028"></script>
+<script defer src="widgets/dashboard-tabs.js?v=20261221"></script>
 <script defer src="pay-month-workbook.js?v=holiday-total-20261120"></script>
 <script defer src="statistics-data.js?v=statistics-20261028"></script>
 <script defer src="dashboard-updates.js?v=announcements-20261218"></script>

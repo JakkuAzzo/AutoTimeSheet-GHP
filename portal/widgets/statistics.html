@@ -1,0 +1,20 @@
+<section class="portal-statistics-section" id="dashboard-panel-statistics" role="tabpanel" aria-labelledby="dashboard-tab-statistics" hidden>
+<section class="portal-statistics-panel" aria-labelledby="portal-statistics-title">
+          <div class="portal-statistics-heading">
+            <div><p class="eyebrow">Your activity</p><h2 id="portal-statistics-title">My statistics</h2><p id="portal-statistics-description">Review your recorded activity for a GMT pay month.</p></div>
+            <label for="portal-statistics-pay-month">Pay month<select id="portal-statistics-pay-month" name="statistics_pay_month" aria-describedby="portal-statistics-source-note"><option value="">Loading pay months…</option></select></label>
+            <label for="portal-statistics-employee" id="portal-statistics-employee-label" hidden>Employee<select id="portal-statistics-employee"><option value="">All employees</option></select></label>
+          </div>
+          <p id="portal-statistics-status" class="portal-statistics-status" role="status" aria-live="polite">Loading personal statistics…</p>
+          <div class="portal-statistics-grid" aria-label="Personal activity totals">
+            <a class="portal-statistics-card" data-statistics-link="worked-days" href="../tools/stats?topic=worked-days"><span>Worked days</span><strong data-statistics-value="worked-days">—</strong></a>
+            <a class="portal-statistics-card" data-statistics-link="worked-hours" href="../tools/stats?topic=worked-hours"><span>Worked hours</span><strong data-statistics-value="worked-hours">—</strong></a>
+            <a class="portal-statistics-card" data-statistics-link="holiday-days" href="../tools/stats?topic=holiday-days"><span>Holiday days recorded</span><strong data-statistics-value="holiday-days">—</strong></a>
+            <a class="portal-statistics-card" data-statistics-link="estimates-written" href="../tools/stats?topic=estimates-written"><span>Estimates written</span><strong data-statistics-value="estimates-written">—</strong></a>
+            <a class="portal-statistics-card" data-statistics-link="job-cards-raised" href="../tools/stats?topic=job-cards-raised"><span>Job cards raised</span><strong data-statistics-value="job-cards-raised">—</strong></a>
+            <a class="portal-statistics-card" data-statistics-link="tasks-completed" href="../tools/stats?topic=tasks-completed"><span>Tasks completed</span><strong data-statistics-value="tasks-completed">—</strong></a>
+          </div>
+          <p id="portal-statistics-source-note" class="portal-statistics-source-note">Loads all records for the selected pay month. Previously viewed months are cached while you browse.</p>
+          <button type="button" class="secondary" data-dashboard-retry="statistics" hidden>Retry statistics</button>
+        </section>
+  </section>

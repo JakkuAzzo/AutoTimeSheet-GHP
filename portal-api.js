@@ -84,6 +84,13 @@
   function announcement() { return request('/api/admin/announcement'); }
   function saveAnnouncement(body) { return request('/api/admin/announcement', { method: 'POST', body: body }); }
 
+  function appearance() { return request('/api/appearance'); }
+  function personalPortalDesign() { return request('/api/personal-portal-design'); }
+  function savePersonalPortalDesign(body) { return request('/api/personal-portal-design', {method:'POST',body:body}); }
+  function adminAppearance(audience) { return request('/api/admin/appearance?audience=' + encodeURIComponent(audience || 'all')); }
+  function saveAppearance(body, audience) { return request('/api/admin/appearance?audience=' + encodeURIComponent(audience || 'all'), {method:'POST', body:body}); }
+  function inheritAppearance(version, audience) { return request('/api/admin/appearance?audience=' + encodeURIComponent(audience), {method:'POST', body:{version:version,inherit:true}}); }
+
   function adminUsers() {
     return request('/api/admin/users', { method: 'GET' });
   }
@@ -601,6 +608,12 @@
     access: access,
     announcement: announcement,
     saveAnnouncement: saveAnnouncement,
+    appearance: appearance,
+    personalPortalDesign: personalPortalDesign,
+    savePersonalPortalDesign: savePersonalPortalDesign,
+    adminAppearance: adminAppearance,
+    saveAppearance: saveAppearance,
+    inheritAppearance: inheritAppearance,
     adminUsers: adminUsers,
     updateUserAccess: updateUserAccess,
     payMonthStarts: payMonthStarts,

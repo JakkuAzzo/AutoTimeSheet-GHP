@@ -34,6 +34,9 @@ jobs:
       - name: Verify Pages bundle contract
         run: npm run test:pages:public-root
 
+      - name: Verify dashboard widget composition
+        run: node --test tests/dashboard-widgets.test.mjs tests/page-widgets.test.mjs
+
       - name: Build Cloudflare Pages bundle
         run: node tools/build-cloudflare-pages.mjs ./dist/gmt-pages
 

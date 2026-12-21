@@ -14,19 +14,20 @@
 <script defer src="../auth.js?v=portal-responsive-motion-20261015-v1"></script>
 <link rel="stylesheet" href="../responsive-tables.css?v=portal-responsive-motion-20261015-v1">
 <script defer src="../responsive-tables.js?v=portal-responsive-motion-20261015-v1"></script>
+<link rel="stylesheet" href="/portal/widgets/page-widgets.css?v=20261221">
+<script defer src="/portal/widgets/page-widgets.js?v=20261221"></script>
+<script defer src="/portal/widgets/page-footer.js?v=20261221"></script>
 </head>
 <body>
-<header class="app-header">
-<div class="brand-block"><img src="../image.png" alt="GMT Electrical Services Ltd logo" class="site-logo"><div><p class="eyebrow">93-95 Gloucester Rd, Croydon CR0 2DN</p><h1>Tools</h1><p>Your role-specific GMT work hub.</p></div></div>
-<nav class="header-actions"><a href="../portal/">Dashboard</a><a href="../timesheets/">Timesheets</a></nav>
-</header>
+<header class="app-header gmt-page-header"><a class="gmt-page-brand" href="/"><img src="/image.webp" alt="GMT Electrical Services Ltd" class="site-logo" width="180" height="55"></a><strong>Staff Portal</strong><nav class="gmt-page-nav" aria-label="Main navigation"><a href="/portal/">Dashboard</a><a href="/portal/submissions.html">My Submissions</a><a href="/timesheets/">Timesheets</a><a href="/jobs/">Job Cards</a><a href="/tasks/">Tasks</a><a href="/portal/#portal-calendar-title">Calendar</a></nav><nav class="gmt-page-account" aria-label="Account"><span data-portal-identity-name hidden></span><a href="/portal/account.html">My account</a><button type="button" id="portal-sign-out" hidden>Sign out</button></nav></header>
 <main class="app-main" hidden>
+<div class="gmt-page-heading"><p class="eyebrow">GMT Staff Portal</p><h1>Tools</h1><p>Your role-specific GMT work hub.</p></div>
 <p class="small-text" data-tools-access-status role="status" aria-live="polite">Checking which tools are available…</p>
 <button type="button" class="secondary" data-tools-access-retry hidden>Retry access check</button>
 <div class="tools-layout">
 <div class="tools-list" aria-label="Available tools">
 <div class="tools-list-heading"><p class="tools-kicker">YOUR WORKSPACE</p><h2>Available tools</h2><p>Choose an app to learn more.</p></div>
-<section class="portal-tool-group" data-tool-group aria-labelledby="tools-time-title">
+<section data-gmt-widget="tools-time" class="portal-tool-group" data-tool-group aria-labelledby="tools-time-title">
 <h2 id="tools-time-title">Time and attendance</h2>
 <div class="portal-card-grid">
 <a class="portal-feature-card" href="../portal/#portal-calendar-title" data-tool-card="calendar"><span>Calendar</span><small data-tool-description="calendar">Review your calendar requests and request time off from a day.</small></a>
@@ -37,14 +38,14 @@
 <a class="portal-feature-card" href="../portal/offsite-clock.html" data-tool-card="offsite"><span>Make an Off-Site Appointment</span><small>Book off-site appointments and assign an engineer through the shared calendar.</small></a>
 </div>
 </section>
-<section class="portal-tool-group" data-tool-group aria-labelledby="tools-workshop-title">
+<section data-gmt-widget="tools-workshop" class="portal-tool-group" data-tool-group aria-labelledby="tools-workshop-title">
 <h2 id="tools-workshop-title">Workshop work</h2>
 <div class="portal-card-grid">
 <a class="portal-feature-card portal-action-gold" href="../jobs/" data-tool-card="job-cards" data-hide-for-hr hidden aria-hidden="true"><span>Job Cards</span><small data-tool-description="job-cards">Create EC or MTA cards, preview their layout, and review submitted job history.</small></a>
 <a class="portal-feature-card" href="../tasks/" data-tool-card="tasks" data-hide-for-hr hidden aria-hidden="true"><span>Tasks</span><small data-tool-description="tasks">Submit task requests and manage your assigned work.</small></a>
 </div>
 </section>
-<section class="portal-tool-group" data-tool-group aria-labelledby="tools-accounts-title">
+<section data-gmt-widget="tools-accounts" class="portal-tool-group" data-tool-group aria-labelledby="tools-accounts-title">
 <h2 id="tools-accounts-title">Accounts</h2>
 <div class="portal-card-grid">
 <a class="portal-feature-card portal-estimate-card" href="estimates.html" data-tool-card="estimates" hidden aria-hidden="true"><span>Estimates</span><small>Create a branded estimate, preview it, and send it through the protected client workflow.</small></a>
@@ -52,6 +53,8 @@
 <a class="portal-feature-card portal-action-gold" id="xero-invoices-card" href="invoices.html" data-tool-card="invoices" hidden aria-hidden="true"><span>Invoices</span><small>Review invoices in the connected Xero organisation.</small></a>
 </div>
 </section>
+<section class="portal-tool-group" data-tool-group aria-labelledby="tools-personal-title"><h2 id="tools-personal-title">Personal settings</h2><div class="portal-card-grid"><a class="portal-feature-card" href="../portal/account.html#personal-design-title" data-tool-card="personal-design"><span>My portal design</span><small>Choose a light design for your own portal.</small></a></div></section>
+<section class="portal-tool-group" data-tool-group aria-labelledby="tools-website-title" hidden><h2 id="tools-website-title">Website administration</h2><div class="portal-card-grid"><a class="portal-feature-card" href="../portal/announcements.html" data-tool-card="website-announcements" hidden aria-hidden="true"><span>Website and portal manager</span><small>Manage public announcements and shared portal appearance.</small></a></div></section>
 </div>
 <aside class="tool-preview" id="tool-preview" aria-labelledby="preview-title" data-preview>
 <div class="preview-topline"><span>APP PREVIEW</span><span data-preview-category></span></div>
@@ -62,7 +65,7 @@
 </div>
 </main>
 <script defer src="../portal-api.js?v=portal-api-receivables-20261202"></script>
-<script defer src="access-ui.js?v=tools-preview-1"></script>
+<script defer src="access-ui.js?v=website-announcements-20261221"></script>
 <script defer src="preview.js?v=5"></script>
 <script defer src="invoices.js?v=portal-responsive-motion-20261015-v1"></script>
 </body>

@@ -1,0 +1,31 @@
+/* Presentation only; protected controls and their existing visibility rules remain authoritative. */
+html[data-gmt-theme="heritage"] { --green:#244832; --green-2:#3c6349; --gold:#9f7125; }
+html[data-gmt-theme="modern"] { --green:#123c36; --green-2:#276154; --gold:#aa7b17; }
+[data-gmt-widget] { width:clamp(min(100%,30rem),var(--gmt-widget-width,100%),100%); max-width:100%; min-height:var(--gmt-widget-height,0); }
+[data-gmt-widget][data-gmt-widget-style="soft"] { box-shadow:0 8px 22px rgba(18,61,29,.12); }
+[data-gmt-widget][data-gmt-widget-style="outlined"] { outline:2px solid #547c5e; outline-offset:-2px; }
+body { background:#f8faf7; }
+.app-header { border-bottom:3px solid var(--gold,#c49a2f); }
+.app-header.gmt-page-header { display:flex; flex-direction:row; align-items:center; justify-content:space-between; gap:1.2rem; padding:.7rem max(1rem,calc((100% - 1500px)/2)); background:#fff; }
+.gmt-page-header .gmt-page-brand { flex:0 0 130px; display:block; }
+.gmt-page-header .gmt-page-brand img { display:block; width:100%; height:auto; max-height:none; }
+.gmt-page-header > strong { color:var(--green,#123d1d); font-size:1.1rem; white-space:nowrap; border-left:2px solid var(--gold,#c49a2f); padding-left:1rem; }
+.gmt-page-nav { display:flex; flex:1; justify-content:center; flex-wrap:wrap; gap:.25rem; }
+.gmt-page-nav a, .gmt-page-account a { display:inline-block; color:var(--green,#123d1d); padding:.6rem .7rem; text-decoration:none; border-radius:.4rem; font-weight:700; }
+.gmt-page-nav a[aria-current="page"], .gmt-page-nav a:hover { background:#e7f0e5; }
+.gmt-page-account { display:flex; align-items:center; gap:.3rem; }
+.gmt-page-account [data-portal-identity-name] { color:var(--green,#123d1d); }
+.gmt-page-header a:focus-visible { outline:3px solid #bc8b12; outline-offset:3px; }
+.gmt-page-heading { margin:0 0 1.2rem; }
+.gmt-page-heading h1 { margin:.2rem 0; color:var(--green,#123d1d); font-size:clamp(2.2rem,4vw,3.5rem); line-height:1.1; }
+.gmt-page-heading p { margin:.3rem 0; }
+.gmt-page-heading .eyebrow { color:#305c3c; }
+.weekly-day-navigation { display:flex; flex-wrap:wrap; gap:.5rem; margin:.8rem 0; }
+.weekly-day-navigation .weekly-day-link { flex:1 1 8rem; background:#edf4ec; color:#123d1d; border:1px solid #b7cbbb; border-radius:.4rem; }
+.weekly-day-navigation .weekly-day-link:focus-visible { outline:3px solid #bc8b12; outline-offset:3px; }
+.gmt-page-footer { display:flex; gap:1rem; align-items:center; justify-content:space-between; margin-top:1.2rem; padding:.75rem; background:#fff; border:1px solid #b7cbbb; border-radius:.6rem; }
+.gmt-page-footer > a { background:var(--green,#123d1d); color:#fff; padding:.65rem .9rem; border-radius:.4rem; text-decoration:none; font-weight:700; white-space:nowrap; }
+.gmt-page-footer-info { display:flex; flex-wrap:wrap; justify-content:center; gap:.5rem 1rem; font-size:.9rem; }
+.app-main > .card, .app-main > [data-gmt-widget], .portal-tool-group { border-radius:.75rem; }
+@media(max-width:1000px) { .app-header.gmt-page-header { flex-wrap:wrap; } .gmt-page-nav { order:3; flex-basis:100%; justify-content:flex-start; } .gmt-page-account { margin-left:auto; } }
+@media(max-width:760px) { .app-header.gmt-page-header { gap:.35rem; padding:.4rem .6rem; } .gmt-page-header .gmt-page-brand { flex:0 0 6rem; } .gmt-page-header > strong { font-size:.9rem; padding-left:.4rem; } .gmt-page-account a, .gmt-page-nav a { padding:.55rem .45rem; } [data-gmt-widget] { width:100%; min-height:0; } .gmt-page-footer { flex-wrap:wrap; } .gmt-page-footer-info { order:3; flex-basis:100%; justify-content:flex-start; } .gmt-page-footer > a:last-child { margin-left:auto; } }

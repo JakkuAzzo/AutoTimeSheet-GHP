@@ -1,0 +1,73 @@
+/* Dashboard composition; widget content and data providers remain separate. */
+html.portal-dashboard-document { scroll-padding-top: 5rem; }
+body { background: #f8faf7; }
+.gmt-widget-header { display:flex; align-items:center; gap:1.2rem; padding:.7rem max(1rem,calc((100% - 1500px)/2)); background:#fff; border-bottom:3px solid #c49a2f; }
+.gmt-widget-brand { flex:0 0 auto; display:block; width:130px; }
+.gmt-widget-brand img { width:100%; height:auto; display:block; }
+.gmt-widget-header > strong { color:#123d1d; font-size:1.1rem; white-space:nowrap; border-left:2px solid #c49a2f; padding-left:1rem; }
+.gmt-widget-nav { display:flex; flex:1; justify-content:center; flex-wrap:wrap; gap:.25rem; }
+.gmt-widget-nav a, .gmt-widget-header .header-actions a { display:inline-block; color:#163d24; padding:.6rem .7rem; text-decoration:none; border-radius:.4rem; font-weight:700; }
+.gmt-widget-nav a[aria-current="page"], .gmt-widget-nav a:hover { background:#e7f0e5; }
+.gmt-widget-header .header-actions { display:flex; gap:.3rem; align-items:center; }
+.portal-dashboard-main { max-width:1500px; margin:auto; padding:1.5rem 1rem 2rem; }
+.gmt-dashboard-heading { margin:0 0 1.2rem; }
+.gmt-dashboard-heading h1 { margin:.2rem 0; color:#103b20; font-size:clamp(2.2rem,4vw,3.5rem); line-height:1.1; }
+.gmt-dashboard-heading p { margin:.3rem 0; }
+.gmt-dashboard-widgets { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:1rem; align-items:start; }
+.gmt-dashboard-tab-widget, .portal-dashboard-grid .portal-calendar-preview { padding:1rem; border:1px solid #d4ddd3; border-radius:.75rem; background:#fff; }
+.gmt-widget-tabs { display:flex; gap:.3rem; flex-wrap:wrap; border-bottom:1px solid #d4ddd3; margin-bottom:1rem; }
+.gmt-widget-tabs [role="tab"] { flex:1 1 8rem; min-height:44px; padding:.65rem; border:1px solid #d4ddd3; background:#f0f5ef; color:#143d21; border-radius:.4rem .4rem 0 0; font-weight:700; }
+.gmt-widget-tabs [aria-selected="true"] { background:#123d1d; color:white; border-bottom:3px solid #c49a2f; }
+.gmt-dashboard-tab-widget [role="tabpanel"][hidden] { display:none !important; }
+.gmt-dashboard-tab-widget .portal-today-layout { display:block; }
+.gmt-dashboard-tab-widget .portal-updates-clock-heading { margin-bottom:.7rem; }
+.gmt-dashboard-tab-widget .portal-feature-card, .gmt-dashboard-tab-widget .portal-statistics-panel { box-shadow:none; }
+.gmt-dashboard-widgets .portal-dashboard-grid { margin:0; display:block; }
+.gmt-widget-tools { grid-column:1/-1; order:3; margin:0; padding:.8rem; background:#fff; border:1px solid #d4ddd3; border-radius:.65rem; }
+.gmt-widget-tools summary { cursor:pointer; font-weight:700; color:#123d1d; }
+.gmt-widget-footer { display:flex; gap:1rem; align-items:center; justify-content:space-between; margin-top:1.2rem; padding:.75rem; background:#fff; border:1px solid #b7cbbb; border-radius:.6rem; }
+.gmt-widget-footer > a { background:#123d1d; color:#fff; padding:.65rem .9rem; border-radius:.4rem; text-decoration:none; font-weight:700; white-space:nowrap; }
+.gmt-widget-footer-info { display:flex; flex-wrap:wrap; justify-content:center; gap:.5rem 1rem; font-size:.9rem; }
+.gmt-widget-header a:focus-visible, .gmt-widget-tabs button:focus-visible, .gmt-widget-footer a:focus-visible, .gmt-widget-tools summary:focus-visible { outline:3px solid #bc8b12; outline-offset:3px; }
+@media(max-width:1000px) { .gmt-widget-header { flex-wrap:wrap; } .gmt-widget-nav { order:3; flex-basis:100%; justify-content:flex-start; } .gmt-widget-header .header-actions { margin-left:auto; } }
+@media(max-width:760px) { .gmt-dashboard-widgets { grid-template-columns:minmax(0,1fr); } .gmt-widget-tools { grid-column:auto; } .gmt-widget-footer { flex-wrap:wrap; } .gmt-widget-footer-info { order:3; flex-basis:100%; justify-content:flex-start; } .gmt-widget-footer > a:last-child { margin-left:auto; } }
+/* Keep helper text readable on the light card, regardless of the old carousel palette. */
+.gmt-dashboard-heading .eyebrow { color:#305c3c; }
+.gmt-dashboard-tab-widget .portal-updates { background:#fff; color:#17251b; border:0; box-shadow:none; padding:.2rem; }
+.gmt-dashboard-tab-widget .portal-updates h2 { color:#123d1d; }
+.gmt-dashboard-tab-widget .portal-updates p:not(.eyebrow) { color:#3e5143; }
+.gmt-dashboard-tab-widget .portal-updates .eyebrow { color:#315f3e; }
+.gmt-dashboard-tab-widget .portal-updates-task-link { color:#174d29; }
+.gmt-dashboard-tab-widget .clock-card { border:0; padding:.2rem; }
+.gmt-dashboard-tab-widget [role="tabpanel"], .portal-calendar-preview { width:clamp(min(100%,30rem),var(--widget-width,100%),100%); min-height:var(--widget-min-height, 200px); max-width:100%; }
+[data-gmt-widget-style="soft"] { box-shadow:0 8px 22px rgba(18,61,29,.12); }
+[data-gmt-widget-style="outlined"] { outline:2px solid #547c5e; outline-offset:-2px; }
+html[data-gmt-theme="heritage"] { --green:#244832; --green-2:#3c6349; --gold:#9f7125; }
+html[data-gmt-theme="modern"] { --green:#123c36; --green-2:#276154; --gold:#aa7b17; }
+html[data-gmt-theme="heritage"] .gmt-widget-tabs [aria-selected="true"], html[data-gmt-theme="heritage"] .gmt-widget-footer > a { background:#244832; }
+html[data-gmt-theme="modern"] .gmt-widget-tabs [aria-selected="true"], html[data-gmt-theme="modern"] .gmt-widget-footer > a { background:#123c36; }
+@media(max-width:760px) { .gmt-dashboard-tab-widget [role="tabpanel"], .portal-calendar-preview { width:100%; min-height:0; } }
+/* Use the available desktop height efficiently without clipping controls or events. */
+@media (min-width:1001px) {
+  .gmt-widget-header { padding-block:.35rem; }
+  .gmt-widget-brand { width:105px; }
+  .portal-dashboard-main { padding-block:.65rem 1rem; }
+  .gmt-dashboard-heading { margin-bottom:.55rem; }
+  .gmt-dashboard-heading h1 { font-size:2rem; }
+  .gmt-dashboard-heading p { margin:.1rem 0; }
+  .gmt-dashboard-widgets { gap:.65rem; }
+  .gmt-dashboard-tab-widget, .portal-dashboard-grid .portal-calendar-preview { padding:.7rem; }
+  .gmt-widget-tabs { margin-bottom:.5rem; }
+  .gmt-dashboard-tab-widget .portal-updates-clock-heading { margin-bottom:.35rem; }
+  .gmt-dashboard-tab-widget .portal-updates h2 { font-size:1.35rem; margin:.1rem 0; }
+  .gmt-dashboard-tab-widget .portal-updates-task-link { margin-top:.25rem; }
+  .portal-calendar-preview .portal-calendar-toolbar { margin-top:.25rem; }
+  .portal-calendar-preview .portal-calendar-month { margin-top:.35rem; }
+  .portal-calendar-preview .portal-calendar-weekday { min-height:1.5rem; }
+  .portal-calendar-preview .portal-calendar-day { min-height:2.65rem; }
+  .gmt-widget-tools { padding:.45rem .7rem; }
+  .gmt-widget-footer { margin-top:.55rem; padding:.45rem .7rem; }
+}
+.gmt-calendar-filter-disclosure { margin-top:.35rem; }
+.gmt-calendar-filter-disclosure summary { cursor:pointer; color:#174d29; font-weight:700; }
+.gmt-calendar-filter-disclosure summary:focus-visible { outline:3px solid #bc8b12; outline-offset:3px; }
