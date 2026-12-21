@@ -10,7 +10,7 @@ const { chromium } = createRequire(new URL('../package.json', import.meta.url))(
 const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const server = createServer((request, response) => {
   const path = new URL(request.url, 'http://local.test').pathname;
-  const allowed = { '/tasks/':'tasks/index.html', '/portal-api.js':'portal-api.js', '/portal.js':'portal.js', '/styles.css':'styles.css', '/portal.css':'portal.css' };
+  const allowed = { '/tasks/':'tasks/index.html', '/tasks/design-preview.html':'tasks/design-preview.html', '/portal-api.js':'portal-api.js', '/portal.js':'portal.js', '/styles.css':'styles.css', '/portal.css':'portal.css' };
   if (path === '/config.js') { response.writeHead(200, {'content-type':'text/javascript'}); response.end('window.GMT_APP_CONFIG={portalApiEndpoint:"https://synthetic.example.test",portalApiScopes:[]};'); return; }
   if (allowed[path]) { response.writeHead(200, {'content-type':path.endsWith('.js')?'text/javascript':path.endsWith('.css')?'text/css':'text/html'}); response.end(readFileSync(resolve(root, allowed[path]))); return; }
   if (path.endsWith('.js')) { response.writeHead(200, {'content-type':'text/javascript'}); response.end(''); return; }
@@ -80,6 +80,10 @@ try {
   await page.waitForFunction(()=>window.__calls.some(item=>item.path==='/api/records' && item.method==='POST'));
   const create = await page.evaluate(()=>window.__calls.find(item=>item.path==='/api/records' && item.method==='POST'));
   assert.equal(create.body.status,'Active'); assert.equal(create.body.payload.assigneeUpn,'other@example.test');
+  await page.goto(`http://127.0.0.1:${server.address().port}/tasks/design-preview.html`,{waitUntil:'load'});
+  await page.locator('main').evaluate(element=>{element.hidden=false;});
+  await page.waitForFunction(()=>!document.querySelector('#task-assignee').disabled);
+  await page.locator('.task-card').filter({hasText:'Inspect pump'}).getByRole('button',{name:'Save progress'}).waitFor();
   await page.setContent('<div data-tool-group><a data-tool-card="tasks" hidden aria-hidden="true">Tasks</a><a data-tool-card="job-cards" hidden>Jobs</a></div><p data-tools-access-status></p>');
   await page.evaluate(()=>{window.GMTPortalApi={access:async()=>({isHrAdmin:true})};});
   await page.addScriptTag({path:resolve(root,'tools/access-ui.js')});
