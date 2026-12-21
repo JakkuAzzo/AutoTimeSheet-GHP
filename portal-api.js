@@ -506,10 +506,12 @@
 
   function saveProfile(profile) {
     var value = profile && typeof profile === "object" ? profile : {};
-    return request("/api/profile", {
-      method: "PUT",
-      body: { name: value.name || "", notificationEmail: value.notificationEmail || "" }
-    });
+    var body = {};
+    if (Object.prototype.hasOwnProperty.call(value, "name")) body.name = value.name || "";
+    if (Object.prototype.hasOwnProperty.call(value, "notificationEmail")) body.notificationEmail = value.notificationEmail || "";
+    if (Object.prototype.hasOwnProperty.call(value, "phone")) body.phone = value.phone;
+    if (Object.prototype.hasOwnProperty.call(value, "notificationPreferences")) body.notificationPreferences = value.notificationPreferences;
+    return request("/api/profile", { method: "PUT", body: body });
   }
 
   function dispatchCorrections(dryRun) {
