@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
-const file = resolve(root, 'portal/index.html');
+const file = resolve(root, 'portal/design-preview.html');
 let html = readFileSync(file, 'utf8');
 for (const name of ['record-day', 'my-work', 'statistics', 'shared-calendar']) {
   const start = `<!-- widget:${name}:start -->`, end = `<!-- widget:${name}:end -->`;

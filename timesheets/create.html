@@ -13,26 +13,23 @@
 <script defer src="../auth.js?v=portal-responsive-motion-20261015-v1"></script>
 <link rel="stylesheet" href="../responsive-tables.css?v=portal-responsive-motion-20261015-v1">
 <script defer src="../responsive-tables.js?v=portal-responsive-motion-20261015-v1"></script>
-<link rel="stylesheet" href="/portal/widgets/page-widgets.css?v=20261221">
-<script defer src="/portal/widgets/page-widgets.js?v=preview-20261221"></script>
-<script defer src="/portal/widgets/page-footer.js?v=20261221"></script>
-<script defer src="/portal/widgets/weekly-day-navigation.js?v=20261221"></script>
 </head>
 <body>
-<header class="app-header gmt-page-header"><a class="gmt-page-brand" href="/"><img src="/image.webp" alt="GMT Electrical Services Ltd" class="site-logo" width="180" height="55"></a><strong>Staff Portal</strong><nav class="gmt-page-nav" aria-label="Main navigation"><a href="/portal/">Dashboard</a><a href="/portal/submissions.html">My Submissions</a><a href="/timesheets/" aria-current="page">Timesheets</a><a href="/jobs/">Job Cards</a><a href="/tasks/">Tasks</a><a href="/portal/#portal-calendar-title">Calendar</a></nav><nav class="gmt-page-account" aria-label="Account"><span data-portal-identity-name hidden></span><a href="/portal/account.html">My account</a><button type="button" id="portal-sign-out" hidden>Sign out</button></nav></header>
+<header class="app-header">
+<div class="brand-block"><img src="../image.png" alt="GMT Electrical Services Ltd logo" class="site-logo"><div><p class="eyebrow">93-95 Gloucester Rd, Croydon CR0 2DN</p><h1>Daily/Weekly Timesheet Entry</h1><p>Enter daily entries for any week; the app assigns them to the correct GMT pay-month workbook and sends generated XLSX/CSV attachments.</p></div></div>
+<nav class="header-actions"><a href="../portal/">Dashboard</a><a href="./">Timesheets</a><a href="../jobs/">Job Cards</a><a href="../tools/">Tools</a></nav>
+</header>
 <main class="app-main timesheet-create-main" hidden>
-<div class="gmt-page-heading"><p class="eyebrow">GMT Staff Portal</p><h1>Weekly Timesheet Entry</h1><p>Record your work hours for the selected week.</p></div>
-<section data-gmt-widget="weekly-intro" class="card intro-card" data-scroll-reveal><h2>Timesheet guidance</h2><h3 id="timesheet-entry-title">Your timesheet</h3><p id="timesheet-entry-copy">Your GMT sign-in supplies your name and email. Enter any dated week; the app assigns each submission to the correct GMT pay-month workbook automatically.</p><p id="timesheet-edit-status" class="notice" hidden></p><p class="notice"><strong>Overtime rules:</strong> overtime is only applied once Monday-Friday basic hours reach 40h. If the threshold is not met, weekday excess and weekend hours count as basic. Holiday counts as basic.</p><details class="timesheet-analysis-option"><summary>Analyse or upload an existing timesheet</summary><p>Open the spreadsheet checker to upload and review an existing timesheet file before entering the verified daily rows here.</p><a class="secondary button-link" href="../audit/index.html">Open timesheet analysis</a></details></section>
-<form data-gmt-widget="weekly-form" id="timesheet-form" class="card" enctype="multipart/form-data" novalidate>
-<h2>Timesheet entry</h2>
-<section data-gmt-widget="weekly-employee"><h2>1. Employee details</h2>
+<section class="card intro-card" data-scroll-reveal><h2 id="timesheet-entry-title">Your timesheet</h2><p id="timesheet-entry-copy">Your GMT sign-in supplies your name and email. Enter any dated week; the app assigns each submission to the correct GMT pay-month workbook automatically.</p><p id="timesheet-edit-status" class="notice" hidden></p><p class="notice"><strong>Overtime rules:</strong> overtime is only applied once Monday-Friday basic hours reach 40h. If the threshold is not met, weekday excess and weekend hours count as basic. Holiday counts as basic.</p><details class="timesheet-analysis-option"><summary>Analyse or upload an existing timesheet</summary><p>Open the spreadsheet checker to upload and review an existing timesheet file before entering the verified daily rows here.</p><a class="secondary button-link" href="../audit/index.html">Open timesheet analysis</a></details></section>
+<form id="timesheet-form" class="card" enctype="multipart/form-data" novalidate>
+<h2>1. Employee details</h2>
 <div class="form-grid">
 <label>Your full name <span aria-hidden="true">*</span><input id="employee-name" type="text" autocomplete="name" required placeholder="e.g. Nathan Brown-Bennett"></label>
 <label>Your GMT email <span aria-hidden="true">*</span><input id="employee-email" type="email" autocomplete="email" required aria-describedby="employee-email-help"><small id="employee-email-help" class="small-text">Filled from your signed-in GMT account. Check it before submitting.</small></label>
 <div class="timesheet-period-summary" role="status" aria-live="polite"><p class="portal-card-kicker">Pay month for entered dates</p><strong id="timesheet-pay-month-display">Loading…</strong><span id="timesheet-period-display">Cycle dates and payroll Friday are assigned from the dates you enter.</span></div>
 <div class="timesheet-period-legacy" aria-hidden="true"><label>Week starting<input id="week-start" type="date" tabindex="-1"></label><label>Week ending<input id="week-end" type="date" tabindex="-1"></label></div>
-</div></section>
-<section data-gmt-widget="weekly-days"><div class="generate-bar"><button type="button" id="generate-days-btn">Generate weekday cards</button><label class="toggle-control"><input id="include-weekends" type="checkbox"> Include Saturday and Sunday</label></div>
+</div>
+<div class="generate-bar"><button type="button" id="generate-days-btn">Generate weekday cards</button><label class="toggle-control"><input id="include-weekends" type="checkbox"> Include Saturday and Sunday</label></div>
 <details class="planner-panel" id="absence-planner">
 <summary id="absence-planner-title">2. Absence planner <span>optional</span></summary>
 <p class="small-text">Select a date range and reason. Mark absence period also generates or updates the daily cards below.</p>
@@ -45,14 +42,13 @@
 <div id="absence-ranges" class="absence-ranges" aria-live="polite"></div>
 </details>
 <div class="section-heading"><div><h2>3. Daily entries</h2><p>Generated from the dates you enter and routed to the matching pay month.</p><p class="small-text weekend-help">Weekdays are generated by default. Use the checkbox above or add a weekend day when Saturday or Sunday work is needed. Untouched weekend cards are removed when you submit.</p></div></div>
-<nav class="weekly-day-navigation" data-weekly-day-navigation aria-label="Go to a daily entry"></nav>
 <div class="timesheet-grid" role="region" aria-label="Dated timesheet entries" tabindex="0">
 <div class="timesheet-grid-heading" aria-hidden="true">
 <span>Row</span><span>Date</span><span>Start</span><span>Finish</span><span>Break</span><span>Status</span><span>Actions</span>
 </div>
 <div id="days-container" class="days-container" aria-live="polite"></div>
-</div></section>
-<section data-gmt-widget="weekly-totals" class="summary-card" data-scroll-reveal aria-labelledby="summary-title"><h2 id="summary-title">4. Calculated totals</h2><div id="summary-output" class="summary-grid">No days entered yet.</div></section>
+</div>
+<section class="summary-card" data-scroll-reveal aria-labelledby="summary-title"><h2 id="summary-title">4. Calculated totals</h2><div id="summary-output" class="summary-grid">No days entered yet.</div></section>
 <input type="hidden" id="timesheet-payload"><input type="hidden" id="calculated-summary">
 <div id="form-error" class="banner hidden" role="alert"></div>
 <div class="day-entry-actions day-entry-actions-bottom" aria-label="Add timesheet days"><button id="add-day-btn" type="button" class="round-btn" aria-label="Add next weekday">+ Add weekday</button><button id="add-weekend-btn" type="button" class="secondary" aria-label="Add weekend day">Add weekend</button></div>

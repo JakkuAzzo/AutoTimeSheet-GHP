@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { runInNewContext } from 'node:vm';
 import { test } from 'node:test';
 
-const html = readFileSync(new URL('../portal/index.html', import.meta.url), 'utf8');
+const html = readFileSync(new URL('../portal/design-preview.html', import.meta.url), 'utf8');
 test('dashboard composes independently editable widgets and keeps them behind the portal shell', () => {
   execFileSync(process.execPath, ['tools/render-dashboard-widgets.mjs', '--check']);
   assert.match(html, /<main class="app-main portal-dashboard-main" hidden>/);

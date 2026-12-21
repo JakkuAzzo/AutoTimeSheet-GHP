@@ -129,15 +129,16 @@ try {
   };
   const dashboard = await openRoute('/portal/', { access: employeeAccess });
   const dashboardPage = dashboard.page;
-  assert.deepEqual(await dashboardPage.locator('[role="tab"]').allTextContents(), ['Record your day', 'My work', 'My statistics'], 'dashboard tabs expose the main work areas');
+  const slideLabels = await dashboardPage.locator('.portal-dashboard-carousel > section').evaluateAll(items => items.map(item => item.getAttribute('aria-label')));
+  assert.deepEqual(slideLabels, ['Today', 'My work', 'My statistics'], 'dashboard slides expose the main work areas');
   assert.equal(await dashboardPage.locator('[data-updates-slide], [data-updates-next], [data-updates-prev], [data-updates-dot]').count(), 0, 'dashboard tasks and statistics should not require carousel navigation');
   assert.equal(await dashboardPage.locator('[data-clock-form]').count(), 1, 'daily clock-in should remain on the dashboard');
-  await dashboardPage.getByRole('tab', {name:'My work'}).click();
+  await dashboardPage.locator('[data-dashboard-next]').click();
   assert.equal(await dashboardPage.locator('#portal-task-board').isVisible(), true, 'the work tab shows the task board');
   assert.equal(await dashboardPage.locator('#portal-notifications').isVisible(), true, 'the work tab shows notifications');
-  await dashboardPage.getByRole('tab', {name:'My statistics'}).click();
+  await dashboardPage.locator('[data-dashboard-next]').click();
   assert.equal(await dashboardPage.locator('#portal-statistics-title').isVisible(), true, 'the statistics tab shows personal statistics');
-  await dashboardPage.getByRole('tab', {name:'My work'}).click();
+  await dashboardPage.locator('[data-dashboard-previous]').click();
   await dashboardPage.locator('#portal-statistics-pay-month').waitFor({ state: 'attached' });
   assert.match(await dashboardPage.locator('#portal-statistics-pay-month').inputValue(), /^\d{4}-\d{2}$/);
   assert.ok(dashboard.historyRequests().some((request) => request.kind === 'all' && request.limit === '500'), 'the dashboard should request the supported 500-record history bound');
@@ -150,7 +151,7 @@ try {
   assert.ok(await dashboardPage.locator('a[href="submissions.html?tab=calendar"]').count() >= 1, 'the calendar should use its local route');
   await assertInternalLinksResolve(dashboardPage);
 
-  await dashboardPage.locator('footer a[href="../tools/"]').click();
+  await dashboardPage.locator('a[href="../tools/"]').click();
   await dashboardPage.waitForURL('**/tools/');
   const toolsPage = dashboardPage;
   await toolsPage.locator('[data-tools-access-status]').waitFor({ state: 'hidden' });
@@ -179,7 +180,6 @@ try {
   assert.match(await admin.page.locator('[data-tool-card="calendar"]').textContent(), /shared schedule/i, 'privileged calendar viewers should see shared-schedule guidance');
   assert.match(await admin.page.locator('[data-tool-card="job-cards"]').textContent(), /archive/i, 'job-card administrators should see archive guidance');
   await admin.page.goto(`${origin}/portal/`, { waitUntil: 'load' });
-  await admin.page.locator('details.portal-quick-actions summary').click();
   await admin.page.locator('[data-admin-users-link]').waitFor({ state: 'visible' });
   assert.equal(await admin.page.locator('[data-admin-users-link]').isVisible(), true, 'the dashboard should expose User management to a full administrator');
 
@@ -227,7 +227,7 @@ try {
     access: employeeAccess,
     historyRecords: [syntheticNotification]
   });
-  await notificationPage.page.getByRole('tab', {name:'My work'}).click();
+  await notificationPage.page.locator('[data-dashboard-next]').click();
   await notificationPage.page.locator('[data-notification-index="0"]').click();
   const submittedDocumentLink = notificationPage.page.locator('.portal-notification-dialog a[href*="/portal/submissions"]');
   const submittedDocumentHref = await submittedDocumentLink.getAttribute('href');
@@ -235,13 +235,13 @@ try {
   assert.equal((await notificationPage.page.request.get(`${origin}${submittedDocumentHref}`)).status(), 200, 'the notification destination should resolve locally');
 
   const dashboardError = await openRoute('/portal/', { access: employeeAccess, historyFailure: true });
-  await dashboardError.page.getByRole('tab', {name:'My work'}).click();
+  await dashboardError.page.locator('[data-dashboard-next]').click();
   await dashboardError.page.waitForFunction(() => !document.querySelector('#portal-task-board-status').textContent.startsWith('Loading'));
   assert.equal(await dashboardError.page.locator('#portal-task-board-status').innerText(), 'Synthetic history outage');
   assert.equal(await dashboardError.page.locator('#portal-notification-status').innerText(), 'Notifications could not be loaded.');
 
   const dashboardRetry = await openRoute('/portal/', { access: employeeAccess, historyFailureCount: 1, taskFailureCount: 1 });
-  await dashboardRetry.page.getByRole('tab', {name:'My work'}).click();
+  await dashboardRetry.page.locator('[data-dashboard-next]').click();
   await dashboardRetry.page.waitForFunction(() => !document.querySelector('#portal-task-board-status').textContent.startsWith('Loading')
     && !document.querySelector('#portal-notification-status').textContent.startsWith('Loading'));
   assert.equal(await dashboardRetry.page.getByRole('button', { name: 'Retry task history' }).isVisible(), true, 'the Task Board error should offer a retry');
