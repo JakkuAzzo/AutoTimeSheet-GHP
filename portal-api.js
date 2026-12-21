@@ -95,6 +95,23 @@
     return request('/api/request-approvals/' + encodeURIComponent(recordId) + '/outcome');
   }
 
+  async function portalTasks() {
+    var tasks = [], cursor = '', pages = 0;
+    do {
+      var body = await request('/api/portal-tasks' + (cursor ? '?after=' + encodeURIComponent(cursor) : ''));
+      if (!body || !Array.isArray(body.tasks)) throw new Error('Task list is unavailable');
+      tasks.push.apply(tasks, body.tasks);
+      cursor = body.nextCursor || '';
+      if (++pages > 100) throw new Error('Task list is too large to load');
+    } while (cursor);
+    return { tasks: tasks };
+  }
+  function portalTaskStaff() { return request('/api/portal-tasks/staff'); }
+  function portalTaskProgress(id, version, progress) { return request('/api/portal-tasks/' + encodeURIComponent(id) + '/progress', { method: 'POST', body: { version: version, progress: progress } }); }
+  function portalTaskAssignment(id, version, assigneeUpn) { return request('/api/portal-tasks/' + encodeURIComponent(id) + '/assignment', { method: 'POST', body: { version: version, assigneeUpn: assigneeUpn } }); }
+  function portalTaskDetails(id, body) { return request('/api/portal-tasks/' + encodeURIComponent(id) + '/details', { method: 'POST', body: body }); }
+  function portalTaskDelete(id, version, recordVersion) { return request('/api/portal-tasks/' + encodeURIComponent(id) + '/delete', { method: 'POST', body: { version: version, recordVersion: recordVersion } }); }
+
   function announcement() { return request('/api/admin/announcement'); }
   function saveAnnouncement(body) { return request('/api/admin/announcement', { method: 'POST', body: body }); }
 
@@ -623,6 +640,12 @@
     requestApprovals: requestApprovals,
     decideRequest: decideRequest,
     requestOutcome: requestOutcome,
+    portalTasks: portalTasks,
+    portalTaskStaff: portalTaskStaff,
+    portalTaskProgress: portalTaskProgress,
+    portalTaskAssignment: portalTaskAssignment,
+    portalTaskDetails: portalTaskDetails,
+    portalTaskDelete: portalTaskDelete,
     announcement: announcement,
     saveAnnouncement: saveAnnouncement,
     appearance: appearance,
