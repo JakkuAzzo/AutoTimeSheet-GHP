@@ -54,6 +54,7 @@ try {
   await page.locator('main').evaluate(element=>{element.hidden=false;});
   const card = page.locator('.task-card').filter({hasText:'Inspect pump'});
   await card.waitFor();
+  assert.notEqual(await card.locator('[data-task-assignment] option[value=""]').getAttribute('disabled'), null, 'a task cannot be cleared to a misleading legacy name');
   await page.locator('#task-assignee').waitFor({state:'visible'});
   await page.waitForFunction(()=>!document.querySelector('#task-assignee').disabled);
   assert.equal(await page.locator('.task-card').filter({hasText:'<Other task>'}).locator('button').count(),0);

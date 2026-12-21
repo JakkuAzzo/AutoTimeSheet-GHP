@@ -703,7 +703,7 @@
     const priorities = ['Low', 'Normal', 'High', 'Urgent'].map(value => `<option${value === task.priority ? ' selected' : ''}>${value}</option>`).join('');
     const missingAssignee = task.assigneeUpn && !taskStaff.some(person => person.upn === task.assigneeUpn)
       ? `<option value="${safe(task.assigneeUpn)}" selected disabled>${safe(task.assignee || task.assigneeUpn)} (not in directory)</option>` : '';
-    const people = '<option value="">Unassigned</option>' + missingAssignee + taskStaff.map(person => `<option value="${safe(person.upn)}"${person.upn === task.assigneeUpn ? ' selected' : ''}>${safe(person.name)}</option>`).join('');
+    const people = `<option value="" disabled${task.assigneeUpn ? '' : ' selected'}>Choose a staff member</option>` + missingAssignee + taskStaff.map(person => `<option value="${safe(person.upn)}"${person.upn === task.assigneeUpn ? ' selected' : ''}>${safe(person.name)}</option>`).join('');
     return `<article class="task-card">
       <h4>${safe(task.title)}</h4>
       <p class="portal-item-meta">${safe(task.jobRef || 'No job ref')} · ${safe(task.assignee || 'Unassigned')}</p>
@@ -1448,7 +1448,11 @@
       feedback.textContent = 'Saving…';
       try {
         if (progressAction) await window.GMTPortalApi.portalTaskProgress(task.recordId, task.version, card.querySelector('[data-task-progress]').value);
-        else if (assignmentAction) await window.GMTPortalApi.portalTaskAssignment(task.recordId, task.version, card.querySelector('[data-task-assignment]').value);
+        else if (assignmentAction) {
+          const assignee = card.querySelector('[data-task-assignment]').value;
+          if (!assignee) throw new Error('Choose a staff member.');
+          await window.GMTPortalApi.portalTaskAssignment(task.recordId, task.version, assignee);
+        }
         else if (detailsAction) await window.GMTPortalApi.portalTaskDetails(task.recordId, { version:task.version, recordVersion:task.recordVersion, title:card.querySelector('[data-task-edit-title]').value, jobReference:card.querySelector('[data-task-edit-job]').value, due:card.querySelector('[data-task-edit-due]').value, priority:card.querySelector('[data-task-edit-priority]').value });
         else await window.GMTPortalApi.portalTaskDelete(task.recordId, task.version, task.recordVersion);
         await loadProtectedTasks();
