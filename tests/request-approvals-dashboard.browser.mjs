@@ -11,7 +11,7 @@ const { chromium } = require('playwright');
 const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const server = createServer((request, response) => {
   const path = new URL(request.url, 'http://local.test').pathname;
-  const allowed = { '/portal/': 'portal/index.html', '/portal-api.js': 'portal-api.js', '/portal/request-approvals.js': 'portal/request-approvals.js', '/portal.css': 'portal.css', '/styles.css': 'styles.css' };
+  const allowed = { '/portal/': 'portal/index.html', '/portal-api.js': 'portal-api.js', '/portal/request-approvals.js': 'portal/request-approvals.js', '/portal/widgets/dashboard-tabs.js':'portal/widgets/dashboard-tabs.js', '/portal.css': 'portal.css', '/styles.css': 'styles.css' };
   if (path === '/config.js') { response.writeHead(200, { 'content-type':'text/javascript' }); response.end('window.GMT_APP_CONFIG={portalApiEndpoint:"https://synthetic.example.test",portalApiScopes:[]};'); return; }
   if (allowed[path]) { response.writeHead(200, { 'content-type': path.endsWith('.js') ? 'text/javascript' : path.endsWith('.css') ? 'text/css' : 'text/html' }); response.end(readFileSync(resolve(root, allowed[path]))); return; }
   if (path.endsWith('.js')) { response.writeHead(200, { 'content-type':'text/javascript' }); response.end(''); return; }
@@ -37,6 +37,7 @@ try {
   });
   await page.goto(`http://127.0.0.1:${server.address().port}/portal/`, { waitUntil:'load' });
   await page.locator('main').evaluate(element => { element.hidden = false; });
+  await page.getByRole('tab', {name:'My work'}).click();
   await page.locator('[data-request-card]').waitFor();
   assert.match(await page.locator('[data-request-approval-list]').innerText(), /Synthetic holiday/);
   assert.match(await page.locator('[data-request-approval-status]').innerText(), /Outlook calendar publication is not connected/i);

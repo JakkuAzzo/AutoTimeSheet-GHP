@@ -44,6 +44,7 @@ async function submittedForm(page, selector) {
 try {
   browser = await chromium.launch({ headless: true, ...(existsSync(chromePath) ? { executablePath: chromePath } : {}) });
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  await page.route('**/portal-api.js?*', route => route.fulfill({ contentType:'application/javascript', body:'/* Use the synthetic API installed by the test. */' }));
   await page.addInitScript(() => localStorage.setItem('gmt.portal.profile.v1', JSON.stringify({ name: 'Unlicensed Engineer', username: 'unlicensed.engineer@gmt-services.co.uk' })));
   await page.addInitScript(() => localStorage.setItem('gmt_portal_tasks_v1', JSON.stringify([{ id: 'other-user-task', title: 'Other account private task', status: 'Approved' }])));
   await page.addInitScript(() => {
@@ -52,6 +53,8 @@ try {
     window.__updatedRecords = [];
     window.GMTPortalApi = {
       enabled: () => true,
+      portalTaskStaff: async () => ({ staff:[{ name:'Unlicensed Engineer', upn:'unlicensed.engineer@gmt-services.co.uk' }] }),
+      portalTasks: async () => ({ tasks:[] }),
       saveRecord: async (record) => { window.__savedRecords.push(record); },
       updateRecord: async (recordId, record) => { window.__updatedRecords.push({ recordId, ...record }); }
     };
@@ -66,15 +69,17 @@ try {
 
   await page.goto(`http://127.0.0.1:${port}/tasks/`, { waitUntil: 'load' });
   assert.equal(await page.locator('#task-board').innerText().then((text) => text.includes('Other account private task')), false, 'browser-local task requests are not merged into the signed-in account view');
-  assert.match(await page.locator('#task-board').innerText(), /Protected task history is unavailable/i, 'the task board distinguishes unavailable protected history from an empty list');
+  await page.getByText('No tasks are available for this account.').waitFor();
   await page.evaluate(() => {
     window.GMTPortalApi = {
       enabled: () => true,
+      portalTaskStaff: async () => ({ staff:[{ name:'Unlicensed Engineer', upn:'unlicensed.engineer@gmt-services.co.uk' }] }),
+      portalTasks: async () => ({ tasks:[] }),
       saveRecord: async (record) => { window.__savedRecords.push(record); },
       updateRecord: async (recordId, record) => { window.__updatedRecords.push({ recordId, ...record }); }
     };
   });
-  assert.equal(await page.locator('#task-assignee').inputValue(), 'Unlicensed Engineer');
+  assert.equal(await page.locator('#task-assignee').inputValue(), 'unlicensed.engineer@gmt-services.co.uk');
   await page.locator('#task-title').fill('Inspect workshop pump');
   await page.locator('#task-job-ref').fill('GMT-TASK-001');
   await page.locator('#task-due').fill('2026-07-20');
@@ -95,6 +100,7 @@ try {
   assert.equal(task.fields.task_id, task.fields.gmt_record_id, 'D1 and FormSubmit task requests use the same stable record ID');
   assert.equal(await page.evaluate(() => window.__savedRecords[0].recordId), task.fields.gmt_record_id);
   assert.equal(await page.evaluate(() => window.__savedRecords[0].status), 'Active', 'new tasks are active in protected history');
+  assert.equal(await page.evaluate(() => window.__savedRecords[0].payload.assigneeUpn), 'unlicensed.engineer@gmt-services.co.uk');
   assert.equal(await page.evaluate(() => window.__savedRecords[0].submittedAt), task.fields.gmt_submitted_at);
   assert.equal(await page.evaluate(() => window.__updatedRecords.length), 0, 'request submission does not rewrite D1 status based on a hidden form submit');
   assert.equal(await page.locator('[data-task-move], [data-task-delete]').count(), 0, 'the static portal must not expose local task status controls');

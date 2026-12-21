@@ -82,7 +82,7 @@
   function prefillPortalIdentity() {
     const name = portalProfileName();
     if (!name) return;
-    ['#job-engineer', '#task-assignee', '#calendar-owner'].forEach((selector) => {
+    ['#job-engineer', '#calendar-owner'].forEach((selector) => {
       const input = $(selector);
       if (input && !input.value.trim()) input.value = name;
     });
@@ -685,19 +685,38 @@
     updateJobPreviewToggle(selectedType);
   }
 
+  let managedTasks = [];
+  let taskStaff = [];
   function renderTasks(remoteTasks = []) {
     const tasks = Array.isArray(remoteTasks) ? remoteTasks : [];
+    managedTasks = tasks;
     const board = $('#task-board');
     if (!board) return;
-    board.innerHTML = tasks.length ? tasks.map(renderTask).join('') : '<p class="small-text">No task requests are available.</p>';
+    board.innerHTML = tasks.length ? tasks.map(renderTask).join('') : '<p class="small-text">No tasks are available for this account.</p>';
   }
 
-  function renderTask(task) {
+  function renderTask(task, index) {
+    const values = [['to_do', 'To do'], ['in_progress', 'In progress'], ['completed', 'Completed']];
+    const progress = task.progress || 'to_do';
+    const priority = ['low', 'normal', 'high', 'urgent'].includes(String(task.priority).toLowerCase()) ? String(task.priority).toLowerCase() : 'normal';
+    const options = values.map(([value, label]) => `<option value="${value}"${value === progress ? ' selected' : ''}>${label}</option>`).join('');
+    const priorities = ['Low', 'Normal', 'High', 'Urgent'].map(value => `<option${value === task.priority ? ' selected' : ''}>${value}</option>`).join('');
+    const missingAssignee = task.assigneeUpn && !taskStaff.some(person => person.upn === task.assigneeUpn)
+      ? `<option value="${safe(task.assigneeUpn)}" selected disabled>${safe(task.assignee || task.assigneeUpn)} (not in directory)</option>` : '';
+    const people = '<option value="">Unassigned</option>' + missingAssignee + taskStaff.map(person => `<option value="${safe(person.upn)}"${person.upn === task.assigneeUpn ? ' selected' : ''}>${safe(person.name)}</option>`).join('');
     return `<article class="task-card">
       <h4>${safe(task.title)}</h4>
       <p class="portal-item-meta">${safe(task.jobRef || 'No job ref')} · ${safe(task.assignee || 'Unassigned')}</p>
-      <p class="portal-item-meta">Due: ${safe(task.due || 'No due date')} · Priority: <span class="portal-status ${task.priority.toLowerCase()}">${safe(task.priority)}</span></p>
-      <p class="portal-item-meta"><strong>Status:</strong> ${safe(task.status || 'Active')}</p>
+      <p class="portal-item-meta">Due: ${safe(task.due || 'No due date')} · Priority: <span class="portal-status ${priority}">${safe(task.priority)}</span></p>
+      ${task.canManage ? `<label>Progress <select data-task-progress>${options}</select></label><button type="button" data-task-save-progress="${index}">Save progress</button>
+      <label>Assigned to <select data-task-assignment>${people}</select></label><button type="button" class="secondary" data-task-save-assignment="${index}">Save assignee</button>
+      <details><summary>Edit task</summary><label>Task title <input data-task-edit-title maxlength="500" value="${safe(task.title)}"></label>
+      <label>Job reference <input data-task-edit-job maxlength="180" value="${safe(task.jobRef)}"></label>
+      <label>Due date <input data-task-edit-due type="date" value="${safe(task.due)}"></label>
+      <label>Priority <select data-task-edit-priority>${priorities}</select></label>
+      <button type="button" class="secondary" data-task-save-details="${index}">Save details</button>
+      <button type="button" class="secondary danger" data-task-delete="${index}">Delete task</button></details>` : `<p><strong>Progress:</strong> ${safe((values.find(item => item[0] === progress) || values[0])[1])}</p>`}
+      <p class="small-text" role="status" data-task-feedback></p>
     </article>`;
   }
 
@@ -908,8 +927,8 @@
     }
     board.innerHTML = '<p class="small-text" role="status">Loading protected task requests…</p>';
     try {
-      const body = await window.GMTPortalApi.history('tasks');
-      const remoteTasks = (body && Array.isArray(body.records) ? body.records : []).map((record) => ({
+      const body = await window.GMTPortalApi.portalTasks();
+      const remoteTasks = (body && Array.isArray(body.tasks) ? body.tasks : []).map((record) => ({
         id: record.source_record_id,
         title: record.task_title || 'Untitled task',
         jobRef: record.job_reference || '',
@@ -917,6 +936,8 @@
         due: record.due_date || record.record_date || '',
         priority: record.priority || 'Normal',
         status: record.status || 'Active',
+        progress: record.task_progress || 'to_do', version: record.task_version, recordVersion: record.task_record_version,
+        assigneeUpn: record.assignee_upn || '', canManage: record.can_manage_task === true,
         recordId: record.source_record_id,
         employeeName: record.employee_name || ''
       }));
@@ -1397,12 +1418,53 @@
 
   function bindTasks() {
     prefillTaskDate();
+    const formStatus = $('#task-form-status');
+    const assigneeInput = $('#task-assignee');
+    if (assigneeInput && window.GMTPortalApi && typeof window.GMTPortalApi.portalTaskStaff === 'function') {
+      window.GMTPortalApi.portalTaskStaff().then(body => {
+        if (!body || !Array.isArray(body.staff) || !body.staff.length) throw new Error('Staff directory is unavailable');
+        taskStaff = body.staff;
+        assigneeInput.innerHTML = '<option value="">Choose a staff member</option>';
+        taskStaff.forEach(person => { const option = document.createElement('option'); option.value = person.upn; option.textContent = person.name; assigneeInput.appendChild(option); });
+        const me = String(portalProfile().username || '').toLowerCase();
+        if (taskStaff.some(person => person.upn === me)) assigneeInput.value = me;
+        assigneeInput.disabled = false;
+        $('#task-create').disabled = false;
+        if (formStatus) formStatus.textContent = '';
+        if (managedTasks.length) renderTasks(managedTasks);
+      }).catch(() => { if (formStatus) formStatus.textContent = 'The staff directory could not be loaded. Refresh to try again.'; });
+    }
+    $('#task-board')?.addEventListener('click', async (event) => {
+      const button = event.target.closest('[data-task-save-progress], [data-task-save-assignment], [data-task-save-details], [data-task-delete]');
+      if (!button) return;
+      const progressAction = button.hasAttribute('data-task-save-progress');
+      const assignmentAction = button.hasAttribute('data-task-save-assignment');
+      const detailsAction = button.hasAttribute('data-task-save-details');
+      const task = managedTasks[Number(progressAction ? button.dataset.taskSaveProgress : assignmentAction ? button.dataset.taskSaveAssignment : detailsAction ? button.dataset.taskSaveDetails : button.dataset.taskDelete)];
+      const card = button.closest('.task-card'), feedback = card.querySelector('[data-task-feedback]');
+      if (!task || !task.canManage) return;
+      if (!progressAction && !assignmentAction && !detailsAction && !window.confirm(`Delete “${task.title}”?`)) return;
+      const buttons = card.querySelectorAll('button'); buttons.forEach(item => { item.disabled = true; });
+      feedback.textContent = 'Saving…';
+      try {
+        if (progressAction) await window.GMTPortalApi.portalTaskProgress(task.recordId, task.version, card.querySelector('[data-task-progress]').value);
+        else if (assignmentAction) await window.GMTPortalApi.portalTaskAssignment(task.recordId, task.version, card.querySelector('[data-task-assignment]').value);
+        else if (detailsAction) await window.GMTPortalApi.portalTaskDetails(task.recordId, { version:task.version, recordVersion:task.recordVersion, title:card.querySelector('[data-task-edit-title]').value, jobReference:card.querySelector('[data-task-edit-job]').value, due:card.querySelector('[data-task-edit-due]').value, priority:card.querySelector('[data-task-edit-priority]').value });
+        else await window.GMTPortalApi.portalTaskDelete(task.recordId, task.version, task.recordVersion);
+        await loadProtectedTasks();
+        if (formStatus) formStatus.textContent = 'Task change saved.';
+        document.dispatchEvent(new CustomEvent('gmt:history-record-updated', { detail: { refreshDashboard: true } }));
+      } catch (error) { feedback.textContent = error.message || 'Could not save. Refresh and try again.'; }
+      finally { buttons.forEach(item => { item.disabled = false; }); }
+    });
     $('#task-form')?.addEventListener('submit', async (event) => {
       event.preventDefault();
       const taskId = `task-${id()}`;
       const submittedAt = new Date().toISOString();
-      const task = { id: taskId, recordId: taskId, title: $('#task-title').value.trim(), jobRef: $('#task-job-ref').value.trim(), assignee: $('#task-assignee').value.trim(), due: $('#task-due').value, priority: $('#task-priority').value, status: 'Active', requestedBy: portalProfileName() };
-      if (!task.title) return;
+      const assigneeUpn = $('#task-assignee').value;
+      const selected = taskStaff.find(person => person.upn === assigneeUpn);
+      const task = { id: taskId, recordId: taskId, title: $('#task-title').value.trim(), jobRef: $('#task-job-ref').value.trim(), assignee: selected?.name || '', assigneeUpn, due: $('#task-due').value, priority: $('#task-priority').value, status: 'Active', requestedBy: portalProfileName() };
+      if (!task.title || !selected) return;
       const protectedRecord = {
         recordId: task.recordId,
         kind: 'tasks',
@@ -1412,14 +1474,20 @@
         employeeName: task.requestedBy,
         employeeEmail: portalProfile().username || '',
         recordDate: task.due,
-        payload: { title: task.title, jobReference: task.jobRef, assignee: task.assignee, due: task.due, priority: task.priority }
+        payload: { title: task.title, jobReference: task.jobRef, assignee: task.assignee, assigneeUpn: task.assigneeUpn, due: task.due, priority: task.priority }
       };
       let protectedSaved = false;
+      const createButton = $('#task-create');
+      if (createButton.disabled) return;
+      createButton.disabled = true;
       try { protectedSaved = await saveProtectedRecord(protectedRecord); } catch (error) {
         logNotification('Task', `Task could not be saved to protected history: ${error.message || 'service unavailable'}.`);
-        renderTasks();
+        if (formStatus) formStatus.textContent = `Task could not be saved: ${error.message || 'service unavailable'}.`;
+        createButton.disabled = false;
         return;
       }
+      createButton.disabled = false;
+      if (formStatus) formStatus.textContent = protectedSaved ? 'Task saved.' : 'Task was not saved to protected history.';
       event.target.reset();
       prefillPortalIdentity();
       const sent = sendPortalFormSubmit('Task', {
