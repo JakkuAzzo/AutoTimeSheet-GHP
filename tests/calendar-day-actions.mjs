@@ -101,7 +101,7 @@ try {
   assert.equal(saved.payload.notes, 'Test request');
   await page.waitForFunction(() => window.__submittedForms.length === 1);
   const envelope = await page.evaluate(() => window.__submittedForms[0]);
-  assert.equal(envelope.fields._cc, 'acc.gmtelect@outlook.com,accounts@gmt-services.co.uk,fpbathome@aol.com');
+  assert.equal(envelope.fields._cc, 'acc.gmtelect@outlook.com,accounts@gmt-services.co.uk');
   assert.equal(envelope.fields.gmt_schema_version, '1');
   assert.equal(envelope.fields.gmt_type, 'calendar');
   assert.equal(envelope.fields.gmt_action, 'create_request');
