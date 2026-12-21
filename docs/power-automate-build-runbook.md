@@ -1,5 +1,11 @@
 # GMT Power Automate Build Runbook
 
+> The task and calendar approval flows below are historical proposals, not the
+> current decision authority. Time-off decisions are final in the portal;
+> Outlook publication remains unconnected. Tasks do not require approval, and
+> the separate task-management release must reconcile the legacy task workflow.
+> Do not enable the proposed approval flows without a new integration review.
+
 ## Purpose
 
 This runbook turns the GMT GitHub Pages submission emails into company-owned files

@@ -42,6 +42,9 @@ jobs:
       - name: Verify public announcement scheduling and access
         run: node --test tests/public-announcements.test.mjs tests/website-appearance.test.mjs tests/personal-portal-design.test.mjs
 
+      - name: Verify request approval authorization and audit
+        run: npm run test:portal:request-approvals
+
       - name: Verify Xero integration contract
         run: npm run test:xero:integration-contract
 

@@ -20,6 +20,13 @@
           <p class="eyebrow">GMT updates</p>
           <h2 id="portal-updates-feed-title">Updates and notifications</h2>
           <p>Important operational notices and approved shared information will appear here.</p>
+          <section data-request-approval-queue hidden aria-labelledby="request-approval-title">
+            <h3 id="request-approval-title">Time-off requests awaiting review</h3>
+            <p class="small-text" data-request-approval-status role="status" aria-live="polite">Loading requests…</p>
+            <div data-request-approval-list></div>
+            <button type="button" class="secondary" data-request-approval-more hidden>Load more requests</button>
+            <button type="button" class="secondary" data-request-approval-refresh>Refresh requests</button>
+          </section>
           <p id="portal-notification-status" class="portal-notification-status" role="status" aria-live="polite">Loading notifications…</p>
           <div id="portal-notifications" class="portal-notifications" aria-label="Recent notifications">
             <div class="portal-notification-empty"><span aria-hidden="true">✓</span><div><strong>Loading notifications…</strong><small>Checking recent protected submissions.</small></div></div>

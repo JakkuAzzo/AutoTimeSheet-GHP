@@ -75,6 +75,13 @@
           <p class="eyebrow">GMT updates</p>
           <h2 id="portal-updates-feed-title">Updates and notifications</h2>
           <p>Important operational notices and approved shared information will appear here.</p>
+          <section data-request-approval-queue hidden aria-labelledby="request-approval-title">
+            <h3 id="request-approval-title">Time-off requests awaiting review</h3>
+            <p class="small-text" data-request-approval-status role="status" aria-live="polite">Loading requests…</p>
+            <div data-request-approval-list></div>
+            <button type="button" class="secondary" data-request-approval-more hidden>Load more requests</button>
+            <button type="button" class="secondary" data-request-approval-refresh>Refresh requests</button>
+          </section>
           <p id="portal-notification-status" class="portal-notification-status" role="status" aria-live="polite">Loading notifications…</p>
           <div id="portal-notifications" class="portal-notifications" aria-label="Recent notifications">
             <div class="portal-notification-empty"><span aria-hidden="true">✓</span><div><strong>Loading notifications…</strong><small>Checking recent protected submissions.</small></div></div>
@@ -168,7 +175,7 @@
   <footer class="gmt-widget-footer"><a href="../tools/">Tools</a><div class="gmt-widget-footer-info"><time data-widget-date></time><time data-widget-time></time><span data-widget-location>Work setting: In office</span><span data-widget-account>Signed in: GMT staff</span></div><a href="../training/">Training videos</a></footer>
 </main>
 <script defer src="widgets/dashboard-footer.js?v=20261221"></script>
-<script defer src="../portal-api.js?v=widget-appearance-20261221"></script>
+<script defer src="../portal-api.js?v=manager-requests-20261221"></script>
 <script defer src="widgets/dashboard-appearance.js?v=preview-20261221"></script>
 <script defer src="../lazy-xlsx.js"></script>
 <script defer src="../timesheet-clock-transport.js?v=clock-delivery-confirmation-20261027"></script>
@@ -176,11 +183,12 @@
 <script defer src="../timesheet-coverage.js?v=pay-month-start-20261016"></script>
 <script defer src="offsite-dashboard.js?v=20261203"></script><script defer src="../timesheet-clock-progressive-20261214.js"></script>
 <script defer src="calendar-data.js?v=secure-history-probe-20261028"></script>
-<script defer src="calendar-actions.js?v=calendar-recipients-20261221"></script>
+<script defer src="calendar-actions.js?v=timeoff-approvals-20261221"></script>
 <script defer src="offsite-calendar.js?v=20261203"></script><script defer src="calendar-preview.js?v=offsite-appointments-20261203"></script>
 <script defer src="widgets/dashboard-tabs.js?v=20261221"></script>
 <script defer src="pay-month-workbook.js?v=holiday-total-20261120"></script>
 <script defer src="statistics-data.js?v=statistics-20261028"></script>
-<script defer src="dashboard-updates.js?v=announcements-20261218"></script>
+<script defer src="dashboard-updates.js?v=timeoff-approvals-20261221"></script>
+<script defer src="request-approvals.js?v=timeoff-approvals-20261221"></script>
 </body>
 </html>

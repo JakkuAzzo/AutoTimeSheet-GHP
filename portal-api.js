@@ -81,6 +81,20 @@
     return request('/api/access', { method: 'GET' });
   }
 
+  function requestApprovals(cursor) {
+    var path = '/api/request-approvals';
+    if (cursor && cursor.updatedAt && cursor.recordId) path += '?after=' + encodeURIComponent(cursor.updatedAt) + '&afterId=' + encodeURIComponent(cursor.recordId);
+    return request(path);
+  }
+
+  function decideRequest(recordId, body) {
+    return request('/api/request-approvals/' + encodeURIComponent(recordId) + '/decision', { method: 'POST', body: body || {} });
+  }
+
+  function requestOutcome(recordId) {
+    return request('/api/request-approvals/' + encodeURIComponent(recordId) + '/outcome');
+  }
+
   function announcement() { return request('/api/admin/announcement'); }
   function saveAnnouncement(body) { return request('/api/admin/announcement', { method: 'POST', body: body }); }
 
@@ -606,6 +620,9 @@
     enabled: enabled,
     request: request,
     access: access,
+    requestApprovals: requestApprovals,
+    decideRequest: decideRequest,
+    requestOutcome: requestOutcome,
     announcement: announcement,
     saveAnnouncement: saveAnnouncement,
     appearance: appearance,
