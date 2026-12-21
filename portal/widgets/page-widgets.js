@@ -19,7 +19,7 @@
       if (items.some(function(item){return !Number.isInteger(item.setting.position) || !Number.isInteger(item.setting.width) || !Number.isInteger(item.setting.minHeight);})) return;
       items.forEach(function(item) {
         var setting=item.setting, heading=item.node.querySelector('h2, h3') || item.node.querySelector('span');
-        if (typeof setting.heading==='string' && setting.heading && heading) heading.textContent=setting.heading;
+        if (heading && typeof setting.heading==='string') { if (!Object.prototype.hasOwnProperty.call(heading.dataset, 'gmtDefaultHeading')) heading.dataset.gmtDefaultHeading=heading.textContent; heading.textContent=setting.heading || heading.dataset.gmtDefaultHeading; }
         if (['default','soft','outlined'].indexOf(setting.style)>=0) item.node.dataset.gmtWidgetStyle=setting.style;
         item.node.style.setProperty('--gmt-widget-width', Math.max(50,Math.min(100,setting.width))+'%');
         item.node.style.setProperty('--gmt-widget-height', Math.max(0,Math.min(1200,setting.minHeight))+'px');
@@ -40,6 +40,7 @@
       reorder();
     });
   }
+  if (window.parent && window.parent !== window) window.addEventListener('gmt-preview-appearance', function (event) { apply(event.detail); });
   async function start() {
     try {
       var isPublic=!!document.querySelector('.site-header');
@@ -52,6 +53,7 @@
         var result=await window.GMTPortalApi.appearance(); if(result) apply(result.settings);
       }
     } catch (_) { /* Keep the default layout if settings cannot be loaded. */ }
+    finally { if (typeof window.dispatchEvent === 'function') window.dispatchEvent(new Event('gmt-appearance-ready'));  }
   }
   if (document.readyState==='loading') document.addEventListener('DOMContentLoaded',start,{once:true}); else start();
 }());

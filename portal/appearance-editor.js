@@ -31,7 +31,7 @@
         if (!Number.isInteger(position) || next<1 || next>group.length) {status.textContent='This widget is already at the edge of its group.'; return;}
         const other=group.find(otherId=>otherId!==id && Number(form.elements[`${otherId}.position`].value)===next);
         if (!other) {status.textContent='Give each widget a different position before moving it.'; return;}
-        form.elements[`${other}.position`].value=position; field.value=next; dirty=true;
+        form.elements[`${other}.position`].value=position; field.value=next; field.dispatchEvent(new Event('input', {bubbles:true})); dirty=true;
         status.textContent=`${section.querySelector('legend').textContent} moved to position ${next}. Save appearance to apply.`;
       }); controls.append(button);
     }
@@ -69,16 +69,16 @@
     content.className='widget-group-content';
     const groupButtons=groups.map(group => {
       const button=document.createElement('button'); button.type='button'; button.textContent=group.querySelector('summary').textContent;
-      if (activeAudience==='admins' && button.textContent==='Public homepage') button.hidden=true;
+      if (activeAudience!=='all' && button.textContent==='Public homepage') button.hidden=true;
       button.addEventListener('click',()=>selectGroup(group)); navigation.append(button); group.open=true; content.append(group); return button;
     });
     selectGroup=group=>groups.forEach((item,index)=>{const active=item===group; item.hidden=!active; groupButtons[index].setAttribute('aria-pressed',String(active));});
     host.replaceChildren(navigation,content); if(groups.length) selectGroup(groups[0]);
-    dirty=false; if (inheritButton) { inheritButton.hidden = activeAudience !== 'admins' || !!result.inherited; inheritButton.disabled = false; }
-    status.textContent = result.inherited ? 'No administrator override yet; showing the shared design.' : 'Appearance loaded.';
+    dirty=false; if (inheritButton) { inheritButton.hidden = activeAudience === 'all' || !!result.inherited; inheritButton.disabled = false; }
+    status.textContent = result.inherited ? 'No audience override yet; showing the shared design.' : 'Appearance loaded.';
   }
   document.addEventListener('gmt-edit-widgets', event => { const button=Array.from(host.querySelectorAll('.widget-group-list button')).find(item=>item.textContent===event.detail); if(button) button.click(); });
-  window.GMTPortalApi.access().then(access => { if (!access?.isAdmin) throw new Error('Only portal administrators can change appearance.'); return load(); }).catch(error => {status.textContent=error.message; form.hidden=true;});
+  window.GMTPortalApi.access().then(access => { if (!access?.isAdmin) throw new Error('Only portal administrators can change appearance.'); const option=audience.querySelector('option[value=engineers]'); if (option && access.engineerAppearanceAvailable) { option.disabled=false; option.textContent='Engineers only (staff portal)'; } return load(); }).catch(error => {status.textContent=error.message; form.hidden=true;});
   form.addEventListener('input',()=>{dirty=true;});
   form.addEventListener('change',()=>{dirty=true;});
   audience.addEventListener('change', async () => {
@@ -97,9 +97,9 @@
     } catch(error) {status.textContent=error.message || 'Could not save appearance.';} finally {button.disabled=false; audience.disabled=false;}
   });
   inheritButton?.addEventListener('click', async () => {
-    if (dirty && !window.confirm('Discard unsaved appearance changes and use the shared design for administrators?')) return;
+    if (dirty && !window.confirm('Discard unsaved appearance changes and use the shared design for this audience?')) return;
     inheritButton.disabled = true; audience.disabled = true;
-    try { await window.GMTPortalApi.inheritAppearance(version, activeAudience); await load(); status.textContent='Administrators now use the shared design.'; }
+    try { await window.GMTPortalApi.inheritAppearance(version, activeAudience); await load(); status.textContent='This audience now uses the shared design.'; }
     catch(error) {status.textContent=error.message || 'Could not restore the shared design.';}
     finally {inheritButton.disabled=false; audience.disabled=false;}
   });

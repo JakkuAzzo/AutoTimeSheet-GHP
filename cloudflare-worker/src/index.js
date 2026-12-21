@@ -156,6 +156,7 @@ function tokenIdentity(claims, env) {
   const adminUpns = new Set([...csvSet(env.ADMIN_UPNS), ...csvSet(env.ADDITIONAL_ADMIN_UPNS)]);
   const adminOids = csvSet(env.ADMIN_OIDS);
   const adminGroups = csvSet(env.ADMIN_GROUP_IDS);
+  const engineerGroups = csvSet(env.ENGINEER_GROUP_IDS);
   const timesheetViewerUpns = csvSet(env.TIMESHEET_VIEWER_UPNS);
   const submissionsAdminUpns = csvSet(env.SUBMISSIONS_ADMIN_UPNS);
   const payMonthStartAdminUpns = csvSet(env.PAY_MONTH_START_ADMIN_UPNS);
@@ -175,6 +176,7 @@ function tokenIdentity(claims, env) {
     aud: audienceValue(claims.aud),
     tid: tokenTenant,
     isAdmin,
+    isEngineer: groups.some((group) => engineerGroups.has(group)),
     isHrAdmin,
     isTimesheetViewer: timesheetViewerUpns.has(upn),
     isSubmissionAdmin,
@@ -5608,7 +5610,7 @@ async function handle(request, env, ctx) {
   if (url.pathname === '/api/personal-portal-design' && request.method === 'GET') return json(await readPersonalDesign(env.DB,identity), 200, origin || '');
   if (url.pathname === '/api/personal-portal-design' && request.method === 'POST') return json(await savePersonalDesign(env.DB,identity,await readBoundedJson(request,4096)), 200, origin || '');
   if (url.pathname === '/api/access' && request.method === 'GET') {
-    return json({ cacheOwner: identity.oid, isAdmin: identity.isAdmin, isHrAdmin: identity.isHrAdmin, isXeroAdmin: identity.isXeroAdmin,
+    return json({ cacheOwner: identity.oid, isAdmin: identity.isAdmin, engineerAppearanceAvailable: csvSet(env.ENGINEER_GROUP_IDS).size > 0, isHrAdmin: identity.isHrAdmin, isXeroAdmin: identity.isXeroAdmin,
       isOperationsAdmin: identity.isOperationsAdmin, isJobCardAdmin: identity.isJobCardAdmin,
       canManageSubmissions: identity.isSubmissionAdmin === true,
       canReviewOffsite: identity.canReviewOffsite === true,

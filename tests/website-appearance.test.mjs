@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
-import worker from '../cloudflare-worker/src/index.js';
+import worker, {tokenIdentity} from '../cloudflare-worker/src/index.js';
 import { defaultAppearance, manageAppearance, normalizeAppearance, readAppearance, readAudienceAppearance, effectiveAppearance, effectivePersonalAppearance } from '../cloudflare-worker/src/website-appearance.js';
 
 function database() {
@@ -11,6 +11,7 @@ function database() {
   sql.exec(readFileSync(new URL('../cloudflare-worker/migrations/0027_appearance_audiences.sql', import.meta.url), 'utf8'));
   sql.exec(readFileSync(new URL('../cloudflare-worker/migrations/0029_appearance_inheritance.sql', import.meta.url), 'utf8'));
   sql.exec(readFileSync(new URL('../cloudflare-worker/migrations/0030_personal_portal_design.sql', import.meta.url), 'utf8'));
+  sql.exec(readFileSync(new URL('../cloudflare-worker/migrations/0031_appearance_engineers.sql', import.meta.url), 'utf8'));
   return { sql, prepare(query) { let args=[]; return { bind(...values) { args=values; return this; }, async first() { return sql.prepare(query).get(...args) || null; }, async run() { return {meta:{changes:Number(sql.prepare(query).run(...args).changes)}}; } }; }, async batch(queries) { sql.exec('BEGIN'); try { const result=[]; for (const query of queries) result.push(await query.run()); sql.exec('COMMIT'); return result; } catch (error) { sql.exec('ROLLBACK'); throw error; } } };
 }
 const admin = {isAdmin:true,oid:'example-id',upn:'admin@example.com'};
@@ -98,4 +99,34 @@ test('personal theme overrides only the signed-in staff appearance, never the pu
  assert.equal((await readAppearance(DB)).settings.theme,'heritage');
  const response=await worker.fetch(new Request('https://api.example/api/public/appearance'),env,{});
  assert.equal((await response.json()).theme,'heritage');
+});
+
+
+test('engineer appearance uses verified group claims and does not alter public or other staff', async () => {
+  const DB=database(), env={DB, ENGINEER_GROUP_IDS:'engineer-group', ENTRA_TENANT_ID:'tenant', ENTRA_AUDIENCES:'app'};
+  const claims={tid:'tenant',aud:'app',iss:'https://login.microsoftonline.com/tenant/v2.0',exp:Math.floor(Date.now()/1000)+300,oid:'person',preferred_username:'person@example.com'};
+  const engineer=tokenIdentity({...claims,groups:['engineer-group']},env), staff=tokenIdentity(claims,env);
+  assert.equal(engineer.isEngineer,true); assert.equal(staff.isEngineer,false);
+  assert.equal(tokenIdentity({...claims,groups:['other-group']},env).isEngineer,false);
+  const shared=structuredClone(defaultAppearance); shared.theme='heritage';
+  await manageAppearance(request(),env,admin,async()=>({version:0,settings:shared}));
+  const override=structuredClone(shared); override.theme='modern';
+  const scoped=new Request('https://example.com/api/admin/appearance?audience=engineers',{method:'POST'});
+  await manageAppearance(scoped,env,admin,async()=>({version:0,settings:override}));
+  assert.equal((await effectiveAppearance(DB,engineer)).settings.theme,'modern');
+  assert.equal((await effectiveAppearance(DB,staff)).settings.theme,'heritage');
+  assert.equal((await readAppearance(DB)).settings.theme,'heritage');
+  assert.equal((await effectiveAppearance(DB,{...engineer,isAdmin:true})).settings.theme,'heritage');
+  await manageAppearance(scoped,env,admin,async()=>({version:1,inherit:true}));
+  assert.equal((await effectiveAppearance(DB,engineer)).settings.theme,'heritage');
+  await assert.rejects(manageAppearance(scoped,env,admin,async()=>({version:1,settings:override})),{status:409});
+});
+
+test('engineer migration preserves existing admin settings and versions', () => {
+  const sql=new DatabaseSync(':memory:');
+  for(const file of ['0027_appearance_audiences.sql','0029_appearance_inheritance.sql']) sql.exec(readFileSync(new URL('../cloudflare-worker/migrations/'+file,import.meta.url),'utf8'));
+  sql.prepare('INSERT INTO website_appearance_audiences VALUES (?,?,?,?,?,?)').run('admins','{}',7,'time','admin',0);
+  sql.exec(readFileSync(new URL('../cloudflare-worker/migrations/0031_appearance_engineers.sql',import.meta.url),'utf8'));
+  const row=sql.prepare('SELECT version,enabled FROM website_appearance_audiences WHERE audience=?').get('admins');
+  assert.equal(row.version,7); assert.equal(row.enabled,0);
 });

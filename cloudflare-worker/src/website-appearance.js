@@ -55,13 +55,13 @@ export async function readAppearance(db) {
   return {settings: normalizeAppearance(JSON.parse(row.settings), {allowMissingPages:true}), version:row.version, updated_at:row.updated_at, updated_by:row.updated_by};
 }
 export async function readAudienceAppearance(db, audience) {
-  if (audience !== 'admins') fail('Choose a valid appearance audience');
+  if (!['admins','engineers'].includes(audience)) fail('Choose a valid appearance audience');
   const row=await db.prepare('SELECT settings,version,updated_at,updated_by,enabled FROM website_appearance_audiences WHERE audience=?').bind(audience).first();
   if (!row || !row.enabled) return {settings:(await readAppearance(db)).settings, version:row?.version || 0, inherited:true, updated_at:row?.updated_at, updated_by:row?.updated_by};
   return {settings:normalizeAppearance(JSON.parse(row.settings),{allowMissingPages:true}),version:row.version,updated_at:row.updated_at,updated_by:row.updated_by,inherited:false};
 }
 export async function effectiveAppearance(db, identity) {
-  return identity?.isAdmin ? readAudienceAppearance(db,'admins') : readAppearance(db);
+  return identity?.isAdmin ? readAudienceAppearance(db,'admins') : identity?.isEngineer ? readAudienceAppearance(db,'engineers') : readAppearance(db);
 }
 export async function effectivePersonalAppearance(db, identity) {
   const settings = (await effectiveAppearance(db, identity)).settings;
@@ -71,12 +71,12 @@ export async function effectivePersonalAppearance(db, identity) {
 export async function manageAppearance(request, env, identity, readJson) {
   if (!identity?.isAdmin) throw Object.assign(new Error('Website appearance is restricted to portal administrators'), {status:403});
   const requestedAudience=new URL(request.url).searchParams.get('audience') || 'all';
-  if (!['all','admins'].includes(requestedAudience)) fail('Choose a valid appearance audience');
+  if (!['all','admins','engineers'].includes(requestedAudience) || (requestedAudience === 'engineers' && !String(env.ENGINEER_GROUP_IDS || '').trim())) fail('Choose a configured appearance audience');
   if (request.method === 'GET') return requestedAudience==='all' ? readAppearance(env.DB) : readAudienceAppearance(env.DB,requestedAudience);
   const body = await readJson(request);
   if (!Number.isSafeInteger(body.version) || body.version < 0) fail('Invalid version');
   if (body.inherit === true) {
-    if (requestedAudience !== 'admins') fail('Only an audience override can be reset to the shared design');
+    if (requestedAudience === 'all') fail('Only an audience override can be reset to the shared design');
     const current = await readAudienceAppearance(env.DB, requestedAudience);
     if (current.version !== body.version) throw Object.assign(new Error('Appearance changed. Reload before saving.'), {status:409});
     if (current.inherited) throw Object.assign(new Error('This audience already uses the shared design.'), {status:409});

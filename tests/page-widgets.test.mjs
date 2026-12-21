@@ -8,7 +8,7 @@ test('widget settings defer reordering while focused, preserve other content and
   const ids=['public-reviews','public-services','public-gallery','public-contact'];
   const parent={children:[], addEventListener(name,fn){if(name==='focusout') this.onFocusOut=fn;}};
   function element(id) {
-    return {id,parentNode:parent,dataset:{},style:{values:{},setProperty(k,v){this.values[k]=v;}},heading:{textContent:''},contains(node){return node===this;},querySelector(){return this.heading;},before(node){const current=parent.children.indexOf(node);if(current>=0)parent.children.splice(current,1);parent.children.splice(parent.children.indexOf(this),0,node);},remove(){parent.children.splice(parent.children.indexOf(this),1);}};
+    return {id,parentNode:parent,dataset:{},style:{values:{},setProperty(k,v){this.values[k]=v;}},heading:{textContent:'',dataset:{}},contains(node){return node===this;},querySelector(){return this.heading;},before(node){const current=parent.children.indexOf(node);if(current>=0)parent.children.splice(current,1);parent.children.splice(parent.children.indexOf(this),0,node);},remove(){parent.children.splice(parent.children.indexOf(this),1);}};
   }
   const nodes=Object.fromEntries(ids.map(id=>[id,element(id)]));
   const between=element('other-content'); parent.children=[nodes[ids[0]],between,...ids.slice(1).map(id=>nodes[id])];
