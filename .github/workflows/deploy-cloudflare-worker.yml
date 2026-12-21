@@ -45,6 +45,9 @@ jobs:
       - name: Verify request approval authorization and audit
         run: npm run test:portal:request-approvals
 
+      - name: Verify task activation and lifecycle policy
+        run: node tests/portal-request-lifecycle-policy.mjs && node tests/task-activation-audit.mjs
+
       - name: Verify Xero integration contract
         run: npm run test:xero:integration-contract
 

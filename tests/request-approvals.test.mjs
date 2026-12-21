@@ -131,5 +131,14 @@ try {
   assert.equal(oldClientEdit.status, 200);
   assert.equal(JSON.parse(db.prepare('SELECT payload_json FROM records WHERE record_id=?').get('roundtrip-time-off').payload_json).requestCategory, 'time_off', 'category persists through a real old-client PATCH');
   assert.equal((await call('employee', '/api/records', 'POST', { recordId:'forged-approval', kind:'calendar', action:'create_request', status:'Approved', payload:{ title:'Forged', date:'2099-01-01', requestCategory:'time_off' } })).status, 403);
+  for (const [id, status] of [['task-new-client', 'Active'], ['task-cached-client', 'Pending approval']]) {
+    const task = await call('employee', '/api/records', 'POST', { recordId:id, kind:'tasks', action:'create_request', status, payload:{ title:'Synthetic task', status } });
+    assert.equal(task.status, 201, JSON.stringify(task.body));
+    const row = db.prepare('SELECT status, payload_json FROM records WHERE record_id=?').get(id);
+    assert.equal(row.status, 'Active');
+    assert.equal(JSON.parse(row.payload_json).status, 'Active');
+    assert.equal((await call('other', '/api/records/' + id)).status, 403, 'activation does not broaden task access');
+    assert.equal((await call('employee', '/api/records/' + id, 'PATCH', { kind:'tasks', action:'update_request', status:'Pending approval', payload:{ title:'Synthetic task' } })).status, 403, 'an active task cannot be put back into approval');
+  }
   console.log('Protected request approval queue, roles, decisions and audit: PASS');
 } finally { globalThis.fetch = oldFetch; db.close(); }

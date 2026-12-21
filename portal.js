@@ -230,7 +230,7 @@
       add('gmt_action', kind === 'Task' ? 'create_request' : 'update_request');
       add('gmt_schema_version', '1');
       add('gmt_record_id', fields.task_id || '');
-      add('gmt_status', fields.status || 'Pending approval');
+      add('gmt_status', fields.status || 'Active');
       add('gmt_employee', fields.requested_by || '');
       add('gmt_requester_upn', fields.requested_by_upn || '');
       add('gmt_year', parts.year);
@@ -697,8 +697,7 @@
       <h4>${safe(task.title)}</h4>
       <p class="portal-item-meta">${safe(task.jobRef || 'No job ref')} · ${safe(task.assignee || 'Unassigned')}</p>
       <p class="portal-item-meta">Due: ${safe(task.due || 'No due date')} · Priority: <span class="portal-status ${task.priority.toLowerCase()}">${safe(task.priority)}</span></p>
-      <p class="portal-item-meta"><strong>Status:</strong> ${safe(task.status || 'Pending approval')}</p>
-      <p class="small-text">Approval and task status are managed in Microsoft 365.</p>
+      <p class="portal-item-meta"><strong>Status:</strong> ${safe(task.status || 'Active')}</p>
     </article>`;
   }
 
@@ -917,7 +916,7 @@
         assignee: record.assignee || '',
         due: record.due_date || record.record_date || '',
         priority: record.priority || 'Normal',
-        status: ['Submitted', 'Saved'].includes(record.status) ? 'Pending approval' : (record.status || 'Pending approval'),
+        status: record.status || 'Active',
         recordId: record.source_record_id,
         employeeName: record.employee_name || ''
       }));
@@ -1402,7 +1401,7 @@
       event.preventDefault();
       const taskId = `task-${id()}`;
       const submittedAt = new Date().toISOString();
-      const task = { id: taskId, recordId: taskId, title: $('#task-title').value.trim(), jobRef: $('#task-job-ref').value.trim(), assignee: $('#task-assignee').value.trim(), due: $('#task-due').value, priority: $('#task-priority').value, status: 'Pending approval', requestedBy: portalProfileName() };
+      const task = { id: taskId, recordId: taskId, title: $('#task-title').value.trim(), jobRef: $('#task-job-ref').value.trim(), assignee: $('#task-assignee').value.trim(), due: $('#task-due').value, priority: $('#task-priority').value, status: 'Active', requestedBy: portalProfileName() };
       if (!task.title) return;
       const protectedRecord = {
         recordId: task.recordId,
@@ -1437,8 +1436,8 @@
       });
       logNotification('Task', protectedSaved
         ? (sent
-          ? `Task request saved for Accounts review. Email submission attempted; delivery is not confirmed: ${task.title}.`
-          : `Task request saved for Accounts review. No email route is configured: ${task.title}.`)
+          ? `Task saved as active. Email submission attempted; delivery is not confirmed: ${task.title}.`
+          : `Task saved as active. No email route is configured: ${task.title}.`)
         : (sent
           ? `Task email submission attempted, but protected history was unavailable. Delivery is not confirmed: ${task.title}.`
           : `Task request was not saved or emailed because no protected service or email route is configured: ${task.title}.`));

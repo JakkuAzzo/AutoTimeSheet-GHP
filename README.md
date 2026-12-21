@@ -69,7 +69,7 @@ Current routing behavior:
 - Timesheets prefer `timesheetFormSubmitEndpoint`, then `formSubmitTimesheetEndpoint`, then a `+timesheets` route derived from `formSubmitEndpoint`.
 - Audit prefers `auditFormSubmitEndpoint`, then a `+audit` route derived from `formSubmitEndpoint`.
 - Job Cards prefer `jobCardFormSubmitEndpoint`, then a `+jobcards` route derived from `formSubmitEndpoint`.
-- Tasks prefer `taskFormSubmitEndpoint`, then the approved fallback route. Task requests are submitted as `Pending approval`.
+- Tasks prefer `taskFormSubmitEndpoint`, then the approved fallback route. New protected tasks start as `Active` without approval; email delivery is separate and unconfirmed.
 - Calendar updates prefer `calendarFormSubmitEndpoint`, then the approved fallback route. Calendar requests are submitted as `Pending approval` and are published only by the Microsoft 365 approval flow.
 - `fallbackFormSubmitEndpoint` is only a last-resort approved route when no configured mailbox base is available.
 
