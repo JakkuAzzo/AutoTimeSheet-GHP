@@ -17,7 +17,7 @@
     form.elements.endsLocal.value = row ? london(row.ends_at) : '';
     form.elements.enabled.checked = !!row?.enabled;
     updated.textContent = row ? `Last saved ${new Date(row.updated_at).toLocaleString('en-GB', {timeZone: 'Europe/London'})} by ${row.updated_by}.` : 'No announcement has been saved.';
-    message('Announcement loaded.');
+    message('');
   }
   window.GMTPortalApi.access().then(async access => {
     if (!access?.isAdmin) throw new Error('Website announcements are available only to portal administrators.');
