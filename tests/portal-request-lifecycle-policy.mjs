@@ -19,6 +19,15 @@ assert.doesNotThrow(() => validatePortalRequestMutation({
 assert.doesNotThrow(() => validatePortalRequestMutation({
   kind: 'tasks', action: 'update_request', payload: { title: 'Repair pump' }
 }, { kind: 'tasks', status: 'Pending approval' }));
+assert.doesNotThrow(() => validatePortalRequestMutation({ kind: 'tasks', action: 'create_request', status: 'Active' }));
+assert.doesNotThrow(() => validatePortalRequestMutation({ kind: 'tasks', action: 'create_request', status: 'Pending approval' }), 'old cached clients can still create tasks');
+assert.doesNotThrow(() => validatePortalRequestMutation({ kind: 'tasks', action: 'update_request', status: 'Active' }, { kind: 'tasks', status: 'Active' }));
+assert.throws(() => validatePortalRequestMutation({ kind: 'tasks', action: 'update_request', status: 'Pending approval' }, { kind: 'tasks', status: 'Active' }), (error) => error.status === 403, 'an active task cannot be reset to approval pending');
+for (const status of ['Active', 'Pending approval']) {
+  const created = normaliseInput({ recordId: 'new-task', kind: 'tasks', action: 'create_request', status, payload: { title: 'Repair pump', status } }, employee);
+  assert.equal(created.status, 'Active', 'new and cached clients both create active tasks');
+  assert.equal(JSON.parse(created.payloadJson).status, 'Active', 'nested status agrees with the record status');
+}
 assert.doesNotThrow(() => validatePortalRequestMutation({
   kind: 'calendar', action: 'update_request', status: 'Cancelled'
 }, { kind: 'calendar', status: 'Pending approval', owner_oid: employee.oid }, employee));
