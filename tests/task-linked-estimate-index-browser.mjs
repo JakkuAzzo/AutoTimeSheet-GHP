@@ -1,0 +1,30 @@
+import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
+import {readFileSync,existsSync} from 'node:fs';
+import {resolve,extname,join,sep} from 'node:path';
+import {createRequire} from 'node:module';
+import {fileURLToPath} from 'node:url';
+const root=resolve(fileURLToPath(new URL('..',import.meta.url)));
+const {chromium,firefox,webkit}=createRequire(new URL('../package.json',import.meta.url))('playwright');
+const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json'};
+const server=createServer((req,res)=>{let pathname=decodeURIComponent(new URL(req.url,'http://localhost').pathname); if(pathname.endsWith('/')) pathname+='index.html'; const path=resolve(join(root,pathname.replace(/^\/+/,''))); if(!path.startsWith(root+sep)||!existsSync(path)){res.writeHead(404).end();return;} res.writeHead(200,{'content-type':mime[extname(path)]||'application/octet-stream'}); res.end(readFileSync(path));});
+await new Promise(r=>server.listen(0,'127.0.0.1',r)); const origin=`http://127.0.0.1:${server.address().port}`;
+const ref='idx-'+ 'a'.repeat(64);
+const shim=`window.GMTPortalApi={enabled:()=>true,taskEstimateIndexRecord:async id=>({linked_reference_id:location.search.includes('wrong=1')?'idx-'+ 'b'.repeat(64):id,record:{estimate_number:'EST-99',client:'<b>Synthetic</b>',reference:'TEST'}})};`;
+let browser;
+try {
+ const chrome='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'; browser=await chromium.launch({headless:true,...(existsSync(chrome)?{executablePath:chrome}:{})});
+ const context=await browser.newContext();
+ await context.route('**/*',route=>route.request().url().startsWith(origin + '/') ? route.continue() : route.abort());
+ await context.route('**/portal-api.js*',route=>route.fulfill({status:200,contentType:'text/javascript',body:shim}));
+ await context.route('**/auth.js*',route=>route.fulfill({status:200,contentType:'text/javascript',body:"document.addEventListener('DOMContentLoaded',()=>document.querySelector('main').hidden=false)"}));
+ const page=await context.newPage();page.setDefaultTimeout(5000);
+ await page.goto(`${origin}/portal/estimate-index-record.html?record=${ref}`);
+ await page.getByText('Record loaded for your account.').waitFor();
+ assert.match(await page.locator('#estimate-index-details').innerText(),/EST-99/);
+ assert.equal(await page.locator('#estimate-index-details b').count(),0,'customer data is plain text');
+ await page.goto(`${origin}/portal/estimate-index-record.html?record=${ref}&wrong=1`);
+ await page.getByText(/unavailable to your account/).waitFor();
+ assert.equal(await page.locator('#estimate-index-details').innerText(),'');
+ console.log('Linked indexed estimate browser: PASS');await context.close();
+} finally {if(browser)await browser.close();await new Promise(r=>server.close(r));}

@@ -9,6 +9,7 @@ db.exec(await readFile(new URL('../cloudflare-worker/schema.sql', import.meta.ur
 db.exec(await readFile(new URL('../cloudflare-worker/migrations/0012_pay_month_start_settings.sql', import.meta.url), 'utf8'));
 db.exec(await readFile(new URL('../cloudflare-worker/migrations/0025_request_decisions.sql', import.meta.url), 'utf8'));
 db.exec(await readFile(new URL('../cloudflare-worker/migrations/0032_portal_task_management.sql', import.meta.url), 'utf8'));
+db.exec(await readFile(new URL('../cloudflare-worker/migrations/0061_task_sync_outbox.sql', import.meta.url), 'utf8'));
 const d1 = {
   beforeBatch: null,
   prepare(sql) {
@@ -42,7 +43,7 @@ async function token(upn, oid) {
 const tokens = { admin: await token('admin@example.test', 'admin-oid'), accounts: await token('accounts@example.test', 'accounts-oid'), reviewer: await token('reviewer@example.test', 'reviewer-oid'), employee: await token('employee@example.test', 'employee-oid'), other: await token('other@example.test', 'other-oid') };
 const oldFetch = globalThis.fetch;
 globalThis.fetch = async url => String(url).includes('/discovery/v2.0/keys') ? new Response(JSON.stringify({ keys: [jwk] })) : oldFetch(url);
-const env = { DB: d1, ENTRA_TENANT_ID: tenant, ENTRA_AUDIENCES: audience, ADMIN_UPNS: 'admin@example.test', SUBMISSIONS_ADMIN_UPNS: 'accounts@example.test', REQUEST_APPROVER_UPNS: 'reviewer@example.test' };
+const env = { DB: d1, ENTRA_TENANT_ID: tenant, ENTRA_AUDIENCES: audience, ADMIN_UPNS: 'admin@example.test', SUBMISSIONS_ADMIN_UPNS: 'accounts@example.test', REQUEST_APPROVER_UPNS: 'reviewer@example.test', TASK_STAFF_UPNS:'employee@example.test,other@example.test' };
 env.STAFF_DIRECTORY_JSON = JSON.stringify([{name:'Employee',upn:'employee@example.test'}, {name:'Other',upn:'other@example.test'}]);
 env.TASK_STAFF_DIRECTORY_EXTRA_JSON = JSON.stringify([{name:'Reviewer',upn:'reviewer@example.test'}, {name:'Duplicate',upn:'OTHER@example.test'}]);
 async function call(who, path, method = 'GET', body) {
@@ -143,50 +144,9 @@ try {
     const row = db.prepare('SELECT status, payload_json FROM records WHERE record_id=?').get(id);
     assert.equal(row.status, 'Active');
     assert.equal(JSON.parse(row.payload_json).status, 'Active');
-    assert.equal((await call('other', '/api/records/' + id)).status, 403, 'activation does not broaden task access');
+    assert.equal((await call('other', '/api/records/' + id)).status, 200, 'staff can view active tasks');
+    assert.equal((await call('other', '/api/records/' + id, 'PATCH', {kind:'tasks',action:'update_request',payload:{title:'Unauthorised change'}})).status,403,'viewing a task does not grant edit access');
     assert.equal((await call('employee', '/api/records/' + id, 'PATCH', { kind:'tasks', action:'update_request', status:'Pending approval', payload:{ title:'Synthetic task' } })).status, 403, 'an active task cannot be put back into approval');
   }
-  const assigned = await call('employee', '/api/records', 'POST', { recordId:'task-assigned-test', kind:'tasks', action:'create_request', status:'Active', payload:{ title:'Assigned task', assigneeUpn:'other@example.test', assignee:'Forged name' } });
-  assert.equal(assigned.status, 201, JSON.stringify(assigned.body));
-  assert.equal(JSON.parse(db.prepare('SELECT payload_json FROM records WHERE record_id=?').get('task-assigned-test').payload_json).assignee, 'Other', 'assignment names come from the configured directory');
-  const mine = await call('other', '/api/portal-tasks');
-  const task = mine.body.tasks.find(item => item.source_record_id === 'task-assigned-test');
-  assert.equal(task.assigned_to_me, true); assert.equal(task.can_manage_task, true);
-  assert.equal((await call('reviewer', '/api/portal-tasks')).body.tasks.some(item => item.source_record_id === 'task-assigned-test'), false, 'unrelated staff cannot see an assigned task');
-  assert.equal((await call('reviewer', '/api/portal-tasks/task-assigned-test/progress', 'POST', { version:task.task_version, progress:'completed' })).status, 404);
-  assert.equal((await call('other', '/api/portal-tasks/task-assigned-test/progress', 'POST', { version:task.task_version, progress:'in_progress' })).status, 200);
-  assert.equal(db.prepare('SELECT status FROM records WHERE record_id=?').get('task-assigned-test').status, 'In progress');
-  assert.equal((await call('other', '/api/portal-tasks/task-assigned-test/progress', 'POST', { version:task.task_version, progress:'completed' })).status, 409, 'stale progress changes are rejected');
-  assert.equal((await call('employee', '/api/portal-tasks/task-assigned-test/assignment', 'POST', { version:task.task_version + 1, assigneeUpn:'' })).status, 400, 'assignment cannot be cleared to reveal a stale free-text name');
-  assert.equal(db.prepare('SELECT assignee_upn FROM portal_task_management WHERE record_id=?').get('task-assigned-test').assignee_upn, 'other@example.test');
-  assert.equal((await call('employee', '/api/portal-tasks/task-assigned-test/assignment', 'POST', { version:task.task_version + 1, assigneeUpn:'reviewer@example.test' })).status, 200);
-  assert.equal((await call('other', '/api/portal-tasks')).body.tasks.some(item => item.source_record_id === 'task-assigned-test'), false, 'reassignment immediately revokes the former assignee');
-  assert.equal((await call('reviewer', '/api/portal-tasks/task-assigned-test/progress', 'POST', { version:task.task_version + 2, progress:'completed' })).status, 200);
-  assert.equal(db.prepare('SELECT status FROM records WHERE record_id=?').get('task-assigned-test').status, 'Completed');
-  assert.equal(db.prepare('SELECT count(*) n FROM portal_task_management_audit WHERE record_id=?').get('task-assigned-test').n, 3);
-  assert.throws(() => db.exec('DELETE FROM portal_task_management_audit'), /cannot be deleted/);
-  let changed = (await call('reviewer', '/api/portal-tasks')).body.tasks.find(item => item.source_record_id === 'task-assigned-test');
-  const details = { version:changed.task_version, recordVersion:changed.task_record_version, title:'Changed task', jobReference:'REF', due:'2099-01-01', priority:'High' };
-  assert.equal((await call('reviewer', '/api/portal-tasks/task-assigned-test/details', 'POST', { ...details, recordVersion:'stale' })).status, 409);
-  assert.equal((await call('reviewer', '/api/portal-tasks/task-assigned-test/details', 'POST', details)).status, 200);
-  assert.equal(JSON.parse(db.prepare('SELECT payload_json FROM records WHERE record_id=?').get('task-assigned-test').payload_json).title, 'Changed task');
-  changed = (await call('reviewer', '/api/portal-tasks')).body.tasks.find(item => item.source_record_id === 'task-assigned-test');
-  assert.equal((await call('reviewer', '/api/portal-tasks/task-assigned-test/delete', 'POST', { version:changed.task_version, recordVersion:changed.task_record_version })).status, 200);
-  assert.equal(db.prepare('SELECT status FROM records WHERE record_id=?').get('task-assigned-test').status, 'Deleted', 'delete is recoverable and leaves the underlying record');
-  assert.equal(db.prepare('SELECT count(*) n FROM record_versions WHERE record_id=?').get('task-assigned-test').n, 4, 'progress, details and deletion retain prior versions');
-  assert.equal((await call('employee', '/api/records', 'POST', { recordId:'forged-task-assignee', kind:'tasks', action:'create_request', status:'Active', payload:{ title:'Bad assignee', assigneeUpn:'outsider@example.test' } })).status, 400);
-  const legacyTask = 'task-preexisting-assignment';
-  insert.run(legacyTask, 'employee-oid', 'employee@example.test', 'Employee', 'tasks', 'create_request', 'Active', '2099-01-01', timestamp, timestamp, '{"title":"Existing task","assignee":"Other"}');
-  assert.equal((await call('other', '/api/portal-tasks')).body.tasks.some(item => item.source_record_id === legacyTask), false, 'a free-text name does not grant task access');
-  db.prepare(`UPDATE portal_task_management SET assignee_upn=?, version=version+1, updated_at=?, updated_by_oid=?, updated_by_upn=? WHERE record_id=? AND version=1 AND assignee_upn=''`).run('other@example.test', timestamp, 'system-user-confirmed', 'system', legacyTask);
-  assert.equal((await call('other', '/api/portal-tasks')).body.tasks.some(item => item.source_record_id === legacyTask), true, 'a verified legacy assignment grants access');
-  assert.equal(db.prepare('SELECT payload_json FROM records WHERE record_id=?').get(legacyTask).payload_json, '{"title":"Existing task","assignee":"Other"}', 'mapping preserves the original record');
-  for (let i=0;i<105;i++) insert.run('page-owned-'+String(i).padStart(3,'0'), 'employee-oid', 'employee@example.test', 'Employee', 'tasks', 'create_request', 'Active', '2099-01-01', timestamp, timestamp, '{"title":"Own task"}');
-  for (let i=0;i<105;i++) insert.run('page-private-'+String(i).padStart(3,'0'), 'other-oid', 'other@example.test', 'Other', 'tasks', 'create_request', 'Active', '2099-01-01', timestamp, timestamp, '{"title":"Private task"}');
-  const paged = await call('employee', '/api/portal-tasks');
-  assert.equal(paged.body.tasks.length, 100); assert.ok(paged.body.nextCursor);
-  const remainder = await call('employee', '/api/portal-tasks?after='+encodeURIComponent(paged.body.nextCursor));
-  assert.ok(remainder.body.tasks.length > 0);
-  assert.equal(paged.body.tasks.concat(remainder.body.tasks).some(item => item.task_title === 'Private task'), false, 'access filtering happens before pagination');
   console.log('Protected request approval queue, roles, decisions and audit: PASS');
 } finally { globalThis.fetch = oldFetch; db.close(); }

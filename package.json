@@ -44,6 +44,7 @@
     "test:portal:request-approvals-ui": "node tests/request-approvals-ui.mjs && node tests/dashboard-request-notifications.mjs && node tests/request-approvals-dashboard.browser.mjs",
     "test:portal:request-approvals-workerd": "node tests/request-approvals-workerd.mjs",
     "test:portal:navigation": "node tests/dashboard-tools-navigation.browser.mjs",
+    "test:portal:tasks-tools-access": "node tests/tasks-tools-access.browser.mjs",
     "record:training": "node tools/record-staff-walkthrough.mjs all",
     "test:training": "node tests/training-assets-contract.mjs && node --test tests/training-audit-sample.mjs && node tests/training-playback-smoke.mjs",
     "test:timesheets:clock-routing": "node tests/timesheet-clock-routing.mjs",

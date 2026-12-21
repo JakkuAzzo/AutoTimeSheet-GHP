@@ -1,0 +1,47 @@
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { readFileSync, existsSync } from 'node:fs';
+import { resolve, extname } from 'node:path';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+const require=createRequire(import.meta.url); const {chromium}=require('playwright');
+const root=resolve(fileURLToPath(new URL('..',import.meta.url)));
+const server=createServer((req,res)=>{let path=new URL(req.url,'http://localhost').pathname;if(path.endsWith('/'))path+='index.html';const file=resolve(root,'.'+path);if(!file.startsWith(root+'/')||!existsSync(file))return res.writeHead(404).end();res.setHeader('Content-Type',({'.html':'text/html','.js':'application/javascript','.css':'text/css'})[extname(file)]||'application/octet-stream');res.end(readFileSync(file));});
+await new Promise(done=>server.listen(0,'127.0.0.1',done));
+const browser=await chromium.launch({headless:true,executablePath:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'});
+try {
+ const page=await browser.newPage({viewport:{width:1280,height:900}});page.setDefaultTimeout(5000);
+ const origin=`http://127.0.0.1:${server.address().port}`;
+ await page.route('**/*',route=>route.request().url().startsWith(origin+'/')?route.continue():route.abort());
+ await page.route('**/auth.js?*',route=>route.fulfill({contentType:'application/javascript',body:"document.addEventListener('DOMContentLoaded',()=>document.querySelector('main').hidden=false)"}));
+ await page.route('**/portal-api.js?*',route=>route.fulfill({contentType:'application/javascript',body:`
+ window.testTask={recordId:'task-one',revision:'a'.repeat(64),status:'Active',payload:{title:'Inspect motor',taskBody:'Original details',jobReference:'EC123',assigneeUpn:'worker@example.test',taskVisibility:'private',due:'2026-12-30',priority:'Normal'}};
+ window.GMTPortalApi={enabled:()=>true,taskStaff:async()=>({staff:[{upn:'worker@example.test',name:'Worker'}]}),history:async()=>({records:window.testTask?[{source_record_id:window.testTask.recordId,task_title:window.testTask.payload.title,task_body:window.testTask.payload.taskBody,task_visibility:window.testTask.payload.taskVisibility,task_progress:'to_do',can_manage_task:true,can_update_progress:true,can_update_assignment:true,assignee_upn:window.testTask.payload.assigneeUpn,assignee:'Worker',priority:window.testTask.payload.priority,status:'Active'}]:[]}),getRecord:async id=>({record:{source_record_id:id,can_edit_record:true,task_revision:window.testTask.revision,record_date:window.testTask.payload.due},payload:{...window.testTask.payload}}),updateRecord:async(id,body)=>{window.lastEdit=body;if(window.failEdit)throw Object.assign(new Error('stale'),{status:409});if(body.expectedTaskRevision!==window.testTask.revision)throw Object.assign(new Error('stale'),{status:409});Object.assign(window.testTask.payload,body.payload);window.testTask.revision='b'.repeat(64);return {ok:true,record_id:id}},deleteTask:async(id,revision)=>{window.lastDeleteRevision=revision;if(window.failDelete)throw new Error('lost response');window.testTask=null;return {ok:true,record_id:id,deleted:true,sync_status:'pending'}}};`}));
+ await page.goto(origin+'/tasks/');
+ await page.getByRole('heading',{name:'Inspect motor'}).waitFor();
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+ if(process.env.GMT_TASK_SCREENSHOT_DIR) await page.screenshot({path:resolve(process.env.GMT_TASK_SCREENSHOT_DIR,'task-desktop.png'),fullPage:true});
+ await page.getByRole('button',{name:'Edit task',exact:true}).click();
+ await page.locator('.task-edit-form input[name="title"]').fill('Inspect motor and fan');
+ await page.locator('.task-edit-form textarea[name="taskBody"]').fill('Revised details');
+ await page.locator('.task-edit-form button[type="submit"]').click();
+ await page.getByRole('heading',{name:'Inspect motor and fan'}).waitFor();
+ assert.equal(await page.evaluate(()=>window.lastEdit.expectedTaskRevision),'a'.repeat(64));
+ assert.match(await page.locator('#task-board-status').textContent(),/Microsoft 365 sync is not yet confirmed/);
+ await page.evaluate(()=>window.failEdit=true);
+ await page.getByRole('button',{name:'Edit task',exact:true}).click();
+ await page.locator('.task-edit-form input[name="title"]').fill('Stale edit');
+ await page.locator('.task-edit-form button[type="submit"]').click();
+ assert.match(await page.locator('.task-edit-form [role="status"]').textContent(),/changed.*refresh/i);
+ await page.getByRole('button',{name:'Cancel',exact:true}).click();
+ page.once('dialog',dialog=>dialog.accept());
+ await page.getByRole('button',{name:'Delete task',exact:true}).click();
+ await page.getByText('No task requests are available.').waitFor();
+ assert.equal(await page.evaluate(()=>window.lastDeleteRevision),'b'.repeat(64));
+ assert.match(await page.locator('#task-board-status').textContent(),/Microsoft 365 deletion is pending/);
+ await page.setViewportSize({width:390,height:844});
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+ if(process.env.GMT_TASK_SCREENSHOT_DIR) await page.screenshot({path:resolve(process.env.GMT_TASK_SCREENSHOT_DIR,'task-mobile.png'),fullPage:true});
+ await page.close();
+ console.log('Task edit and delete browser flow: PASS');
+} finally {await browser.close();await new Promise(done=>server.close(done));}

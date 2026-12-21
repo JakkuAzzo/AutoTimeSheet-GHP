@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+import {loadTaskDirectory,applyTaskDirectory} from '../cloudflare-worker/src/task-directory.js';
+import {canReadTask,taskVisibilityPredicate} from '../cloudflare-worker/src/task-visibility.js';
+const config=tenant=>({ENTRA_TENANT_ID:tenant,SHAREPOINT_GRAPH_CLIENT_ID:'synthetic-client'});
+const token=async()=> 'synthetic-token';
+let calls=0;
+const fetcher=async(url,options)=>{calls++;assert.equal(options.redirect,'manual');assert.equal(options.headers.authorization,'Bearer synthetic-token');if(calls===1)return Response.json({value:[{id:'MEMBER',userPrincipalName:'member@example.test',displayName:'Member',accountEnabled:true},{id:'off',userPrincipalName:'disabled@example.test',accountEnabled:false}],'@odata.nextLink':'https://graph.microsoft.com/v1.0/users?$skiptoken=abc'});return Response.json({value:[{id:'GUEST',userPrincipalName:'guest_example.test#EXT#@tenant.test',displayName:'Guest',accountEnabled:true}]});};
+const users=await loadTaskDirectory(config('directory-test'),token,fetcher);assert.equal(users.length,2);assert.equal((await loadTaskDirectory(config('directory-test'),token,fetcher)).length,2);assert.equal(calls,2,'verified directory pages are cached briefly');
+const guest=applyTaskDirectory({oid:'GUEST',upn:'guest@example.test'},users);assert.equal(guest.taskUpn,'guest_example.test#ext#@tenant.test');
+const task={owner_oid:'creator',payload:{taskVisibility:'all_staff',assigneeUpn:guest.taskUpn}};
+assert.equal(canReadTask(guest,task,guest.taskStaffUpns),true);
+const impostor=applyTaskDirectory({oid:'unknown',upn:'member@example.test',isAdmin:true},users);assert.equal(canReadTask(impostor,task,impostor.taskStaffUpns),false,'a familiar UPN cannot replace directory object ID');
+assert.equal(taskVisibilityPredicate(impostor,impostor.taskStaffUpns).bindings[0],0,'unverified identities do not receive admin task access');
+await assert.rejects(loadTaskDirectory(config('evil-link'),token,async()=>Response.json({value:[], '@odata.nextLink':'https://untrusted.invalid/v1.0/users'})),/pagination/);
+await assert.rejects(loadTaskDirectory(config('denied'),token,async()=>new Response('',{status:403})),/unavailable/);
+await assert.rejects(loadTaskDirectory(config('duplicate'),token,async()=>Response.json({value:[{id:'a',userPrincipalName:'same@example.test',accountEnabled:true},{id:'b',userPrincipalName:'same@example.test',accountEnabled:true}]})),/invalid/);
+console.log('Verified task directory and guest identity mapping: PASS');

@@ -7,9 +7,10 @@
           <div class="portal-updates-task-heading">
             <p class="eyebrow">GMT work board</p>
             <h2 id="portal-task-board-title">Task Board</h2>
-            <p>Submitted tasks, ownership and progress in one view.</p>
+            <p>Submitted tasks, ownership and progress in one view.</p><button type="button" class="secondary" data-dashboard-refresh>Refresh tasks and notifications</button>
           </div>
           <div class="portal-updates-task-content">
+            <p class="portal-assigned-count" aria-live="polite"><strong id="portal-assigned-task-count">—</strong> open tasks assigned to you</p>
             <p id="portal-task-board-status" class="portal-updates-task-status" role="status" aria-live="polite">Loading submitted tasks…</p>
             <div id="portal-task-board" class="portal-task-board" aria-live="polite"></div>
             <button type="button" class="secondary" data-dashboard-retry="tasks" hidden>Retry task history</button>

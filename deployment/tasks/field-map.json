@@ -1,0 +1,19 @@
+{
+  "taskId": "GMTTaskId",
+  "actionId": "GMTActionId",
+  "title": "GMTTitle",
+  "body": "GMTBody",
+  "body2": "GMTBody2",
+  "body3": "GMTBody3",
+  "body4": "GMTBody4",
+  "visibility": "GMTVisibility",
+  "creatorOid": "GMTCreatorOid",
+  "creatorUpn": "GMTCreatorUpn",
+  "assigneeUpn": "GMTAssigneeUpn",
+  "jobReference": "GMTJobReference",
+  "dueDate": "GMTDueDate",
+  "priority": "GMTPriority",
+  "progress": "GMTProgress",
+  "displayTitle": "Title",
+  "group": "GMTGroup"
+}

@@ -47,6 +47,7 @@ export async function portalTaskManagementEndpoint(request, env, identity, readJ
     if (after.length > 250 || (after && !/^[A-Za-z0-9][A-Za-z0-9._|:/-]*$/.test(after))) throw error('Invalid task cursor', 400);
     const privileged = identity.isAdmin || identity.isSubmissionAdmin || identity.isOperationsAdmin;
     const result = await env.DB.prepare(`${base} WHERE r.kind = 'tasks' AND r.status <> 'Deleted' AND r.record_id > ? AND
+      CASE WHEN json_valid(r.payload_json) THEN json_type(r.payload_json, '$.taskVisibility') IS NULL ELSE 1 END AND
       (? = 1 OR r.owner_oid = ? OR (m.assignee_upn <> '' AND lower(m.assignee_upn) = ?))
       ORDER BY r.record_id ASC LIMIT 101`).bind(after, privileged ? 1 : 0, identity.oid, normalized(identity.upn)).all();
     const rows = result.results || [], page = rows.slice(0, 100);
@@ -60,6 +61,15 @@ export async function portalTaskManagementEndpoint(request, env, identity, readJ
   if (!/^[A-Za-z0-9][A-Za-z0-9._|:/-]{0,249}$/.test(recordId)) throw error('Invalid task ID', 400);
   const row = await env.DB.prepare(`${base} WHERE r.record_id = ? AND r.kind = 'tasks' AND r.status <> 'Deleted'`).bind(recordId).first();
   if (!row || !manager(identity, row)) throw error('Task not found', 404);
+  try {
+    const payload = JSON.parse(row.payload_json || '{}');
+    if (payload && typeof payload === 'object' && Object.hasOwn(payload, 'taskVisibility')) {
+      throw error('Refresh Tasks to manage this task', 409);
+    }
+  } catch (cause) {
+    if (cause?.status === 409) throw cause;
+    throw error('Task details are unavailable', 409);
+  }
   const input = await readJson(request);
   if (!input || typeof input !== 'object' || Array.isArray(input) || !Number.isSafeInteger(input.version) || input.version < 1) throw error('A current task version is required', 400);
   if (match[2] === 'details' || match[2] === 'delete') {
@@ -119,7 +129,8 @@ export async function portalTaskManagementEndpoint(request, env, identity, readJ
   const changedAt = new Date().toISOString();
   const result = await env.DB.prepare(`UPDATE portal_task_management SET assignee_upn = ?, progress = ?, version = version + 1,
     updated_at = ?, updated_by_oid = ?, updated_by_upn = ? WHERE record_id = ? AND version = ?
-    AND EXISTS (SELECT 1 FROM records r WHERE r.record_id = portal_task_management.record_id AND r.kind = 'tasks' AND r.status <> 'Deleted')`)
+    AND EXISTS (SELECT 1 FROM records r WHERE r.record_id = portal_task_management.record_id AND r.kind = 'tasks' AND r.status <> 'Deleted'
+      AND CASE WHEN json_valid(r.payload_json) THEN json_type(r.payload_json, '$.taskVisibility') IS NULL ELSE 0 END)`)
     .bind(assignee, progress, changedAt, identity.oid, normalized(identity.upn), recordId, input.version).run();
   if (Number(result?.meta?.changes || 0) < 1) throw error('This task changed. Refresh and try again.', 409);
   return { status: 200, body: { ok: true, version: input.version + 1, progress, assigneeUpn: assignee } };

@@ -19,6 +19,9 @@
   var deliveryDetails = document.getElementById("submissions-delivery-details");
   var downloadGroupButtons = Array.prototype.slice.call(document.querySelectorAll("[data-download-sheet-group]"));
   var downloadGroupStatus = document.getElementById("download-team-sheets-status");
+  var linkedRecordMode = false;
+  var linkedSharePointMode = false;
+  try { var linkedMode = new URLSearchParams(window.location.search || "").get("linked"); linkedSharePointMode = linkedMode === "sharepoint"; linkedRecordMode = linkedMode === "1" || linkedSharePointMode; } catch (_) {}
   var records = [];
   var realRecordCount = 0;
   var historyMeta = {};
@@ -26,7 +29,7 @@
   var selectedDay = requestedDay();
   if (dayFilter && /^\d{4}-\d{2}-\d{2}$/.test(selectedDay)) dayFilter.value = selectedDay;
   var selectedSheet = null;
-  var currentTab = requestedTab();
+  var currentTab = linkedRecordMode ? "all" : requestedTab();
   var payMonthSheets = [];
   var preferredSheetKey = "";
   var payMonthFilterInitialised = false;
@@ -1194,6 +1197,7 @@
       return sheet.records.some(function (record) { return recordId(record) === requested; });
     });
     populatePayMonths();
+    if (linkedRecordMode && payMonthFilter) { payMonthFilter.value = ""; payMonthFilterInitialised = true; }
     if (requestedSheet && payMonthFilter) {
       payMonthFilter.value = requestedSheet.payMonth;
       preferredSheetKey = requestedSheet.key;
@@ -1351,7 +1355,14 @@
     }
     if (status) status.textContent = "Loading your authorised submissions…";
     try {
-      var body = await window.GMTPortalApi.history("all");
+      var body;
+      if (linkedRecordMode) {
+        var linkedId = requestedRecordId();
+        if (!linkedId || typeof window.GMTPortalApi[linkedSharePointMode ? "taskSharePointTimesheet" : "getRecord"] !== "function") throw new Error("The linked record is unavailable to this account.");
+        var detail = linkedSharePointMode ? await window.GMTPortalApi.taskSharePointTimesheet(linkedId) : await window.GMTPortalApi.getRecord(linkedId);
+        if (!detail || !detail.record || String(linkedSharePointMode ? detail.linked_reference_id || '' : detail.record.source_record_id || detail.record.record_id || '') !== linkedId) throw new Error("The linked record could not be verified.");
+        body = { records: [detail.record], meta: {} };
+      } else body = await window.GMTPortalApi.history("all");
       var realRecords = body && Array.isArray(body.records) ? body.records.filter(function (record) { return !emptyHistoricalDemo(record); }) : [];
       realRecordCount = realRecords.length;
       records = realRecords;
@@ -1365,17 +1376,26 @@
       updateDeliveryIndicator();
       populateEmployees(realRecords);
       var scope = body && body.meta && body.meta.visible_scope ? " Access: " + body.meta.visible_scope + "." : "";
-      if (status) status.textContent = realRecordCount
+      if (status) status.textContent = linkedRecordMode && realRecordCount ? "Linked record loaded for this account." : realRecordCount
         ? realRecordCount + " authorised record" + (realRecordCount === 1 ? "" : "s") + " loaded." + scope
         : "No submitted documents are currently available for this account." + scope;
       var adminNotice = document.getElementById("submissions-admin-timesheet-notice");
       if (adminNotice) {
         var hasTimesheet = realRecords.some(function (record) { return actionKey(record) === "timesheets" || actionKey(record) === "clock"; });
-        if (historyMeta.is_admin === true && !hasTimesheet) {
-          var upstream = String(historyMeta.upstream || "not-configured");
-          var sourceText = upstream === "ok" ? "Microsoft 365 returned no employee timesheet rows for this account." : "The protected Microsoft 365 history source is currently " + upstream + ".";
+        var upstream = String(historyMeta.upstream || "not-configured");
+        if ((historyMeta.is_admin === true || historyMeta.is_submission_admin === true) && (!hasTimesheet || upstream === "flow-permission-not-configured")) {
+          var sourceText = upstream === "ok" ? "Microsoft 365 returned no employee timesheet rows for this account." : upstream === "flow-permission-not-configured" ? "Microsoft 365 history needs permission to connect." : "The protected Microsoft 365 history source is currently " + upstream + ".";
           adminNotice.hidden = false;
-          adminNotice.textContent = "Accounts access is enabled. " + sourceText;
+          adminNotice.textContent = (historyMeta.is_admin === true ? "Accounts access is enabled. " : "Submission management access is enabled. ") + sourceText;
+          if (upstream === "flow-permission-not-configured") {
+            var connectUrl = new URL(window.location.href);
+            connectUrl.searchParams.set("connect-history", "1");
+            var connectLink = document.createElement("a");
+            connectLink.href = connectUrl.href;
+            connectLink.textContent = "Connect Microsoft 365 history";
+            adminNotice.appendChild(document.createTextNode(" "));
+            adminNotice.appendChild(connectLink);
+          }
         } else {
           adminNotice.hidden = true;
           adminNotice.textContent = "";
@@ -1388,7 +1408,7 @@
       historyMeta = {};
       updateDeliveryIndicator();
       populateEmployees([]);
-      if (status) status.textContent = error && error.message ? error.message : "Submitted documents could not be loaded. Please try again or contact Accounts.";
+      if (status) status.textContent = linkedRecordMode ? "The linked record could not be loaded for this account. It may be unavailable or access may have changed." : (error && error.message ? error.message : "Submitted documents could not be loaded. Please try again or contact Accounts.");
       render();
     } finally {
       if (refresh) refresh.disabled = false;

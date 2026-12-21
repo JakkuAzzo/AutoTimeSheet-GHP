@@ -371,12 +371,11 @@
             if (!tokenResult || tokenResult.__gmtOptionalTokenFailure) return "";
             // AuthenticationResult includes an ID token even when no API
             // access token is issued for the requested OIDC-only scopes. Use
-            // that signed identity token for the first-party Worker; resource
-            // access tokens remain preferred for any configured API scopes.
-            var token = oidcOnly
-              ? (tokenResult.idToken || tokenResult.accessToken)
-              : (tokenResult.accessToken || tokenResult.idToken);
-            return token || initialIdToken || "";
+            // that signed identity token for the first-party Worker.
+            // An identity token is valid for the portal's OIDC-only path,
+            // but it is not a resource access token for Graph or Flow.
+            if (oidcOnly) return tokenResult.idToken || tokenResult.accessToken || initialIdToken || "";
+            return tokenResult.accessToken || "";
           });
       }
     };
@@ -413,6 +412,7 @@
         } catch (_) {
           // A storage failure must not prevent the portal sign-out.
         }
+        document.dispatchEvent(new CustomEvent("gmtportalsignout"));
         // Remove only this application's cached account. Do not call Microsoft's
         // global logout endpoint: the browser's Microsoft 365 session must remain
         // available for Outlook and other GMT services.

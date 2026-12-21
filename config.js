@@ -36,6 +36,8 @@ window.GMT_APP_CONFIG = {
   portalApiScopes: ["openid", "profile", "email"],
   portalHistoryEndpoint: "https://gmt-portal-api.raspy-breeze-e230.workers.dev",
   portalHistoryScopes: ["openid", "profile", "email"],
+  // Set only after delegated Graph permissions and consent are reviewed.
+  taskSharePointScopes: [],
   fallbackFormSubmitEndpoint: "https://formsubmit.co/7aa066a9c2d177d1c0702281ab88d0fe",
   legacyPersonalAccountsEmail: "acc.gmtelect@outlook.com",
   formSubmitEndpoint: "https://formsubmit.co/ajax/acc.gmtelect@outlook.com",

@@ -73,9 +73,10 @@
           <div class="portal-updates-task-heading">
             <p class="eyebrow">GMT work board</p>
             <h2 id="portal-task-board-title">Task Board</h2>
-            <p>Submitted tasks, ownership and progress in one view.</p>
+            <p>Submitted tasks, ownership and progress in one view.</p><button type="button" class="secondary" data-dashboard-refresh>Refresh tasks and notifications</button>
           </div>
           <div class="portal-updates-task-content">
+            <p class="portal-assigned-count" aria-live="polite"><strong id="portal-assigned-task-count">—</strong> open tasks assigned to you</p>
             <p id="portal-task-board-status" class="portal-updates-task-status" role="status" aria-live="polite">Loading submitted tasks…</p>
             <div id="portal-task-board" class="portal-task-board" aria-live="polite"></div>
             <button type="button" class="secondary" data-dashboard-retry="tasks" hidden>Retry task history</button>
@@ -183,7 +184,7 @@
     </section>
   </section>
 </main>
-<script defer src="../portal-api.js?v=task-management-20261221"></script>
+<script defer src="../portal-api.js?v=task-sync-20261221"></script>
 <script defer src="../lazy-xlsx.js"></script>
 <script defer src="../timesheet-clock-transport.js?v=clock-delivery-confirmation-20261027"></script>
 <script defer src="../pay-periods.js?v=weekly-timesheet-cycle-labels-20261017"></script>
@@ -195,7 +196,7 @@
 <script defer src="dashboard-carousel.js?v=dashboard-carousel-20261028"></script>
 <script defer src="pay-month-workbook.js?v=holiday-total-20261120"></script>
 <script defer src="statistics-data.js?v=statistics-20261028"></script>
-<script defer src="dashboard-updates.js?v=task-management-20261221"></script>
+<script defer src="dashboard-updates.js?v=tasks-sync-20261221-v2"></script>
 <script defer src="request-approvals.js?v=timeoff-approvals-20261221"></script>
 </body>
 </html>

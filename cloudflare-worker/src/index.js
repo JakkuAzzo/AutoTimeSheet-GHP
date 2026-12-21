@@ -1,3 +1,15 @@
+import { loadTaskDirectory, applyTaskDirectory } from './task-directory.js';
+import { taskSyncProvider, drainTaskSync, taskSyncSummary, reconcileTaskSyncOperation, retryFailedTaskSync } from './task-sync-runtime.js';
+import { estimateIndexReference, isEstimateIndexReference } from './task-estimate-index.js';
+import { eligibleSharePointTimesheets, findSharePointTimesheet } from './task-sharepoint-timesheets.js';
+import { createDelegatedSharePointVerifier } from './task-sharepoint-delegated-access.js';
+import { ingestFlowEnquiry } from './enquiry-flow-intake.js';
+import { MAX_ENQUIRY_MESSAGE_CHARS, MAX_TASK_BODY_CHARS, TASK_BODY_PREVIEW_CHARS } from './task-body-limits.js';
+import { enquiryTaskQueueConfig, processEnquiryTaskQueue } from './enquiry-task-queue.js';
+import { taskRecordLinksEndpoint } from './task-record-links.js';
+import { createTaskInvoiceLookup } from './task-invoice-lookup.js';
+import { taskAttachmentsEndpoint } from './task-attachments.js';
+import { canReadTask, taskVisibilityPredicate, sharedTaskScopePredicate, validateTaskAudience } from './task-visibility.js';
 import {readPersonalDesign, savePersonalDesign} from './personal-portal-design.js';
 import { readAppearance, manageAppearance, effectivePersonalAppearance } from './website-appearance.js';
 import { currentAnnouncement, manageAnnouncement } from './public-announcements.js';
@@ -56,7 +68,7 @@ function corsHeaders(origin) {
   return {
     'access-control-allow-origin': origin,
     'access-control-allow-credentials': 'true',
-    'access-control-allow-headers': 'Authorization, X-GMT-Upstream-Authorization, Content-Type, Accept',
+    'access-control-allow-headers': 'Authorization, X-GMT-Upstream-Authorization, X-GMT-SharePoint-Authorization, Content-Type, Accept',
     'access-control-allow-methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
     'cache-control': 'no-store',
     vary: 'Origin'
@@ -175,8 +187,11 @@ function tokenIdentity(claims, env) {
   return {
     oid,
     upn,
+    taskStaffUpns: [...csvSet(env.TASK_STAFF_UPNS)],
     name: String(claims.name || '').trim(),
     aud: audienceValue(claims.aud),
+    clientId: String(claims.azp || claims.appid || '').trim().toLowerCase(),
+    scopes: typeof claims.scp === 'string' ? claims.scp.split(/\s+/).filter(Boolean) : [],
     tid: tokenTenant,
     isAdmin,
     isEngineer: groups.some((group) => engineerGroups.has(group)),
@@ -200,8 +215,25 @@ function canViewAllRecords(identity, kind = '') {
   return Boolean(identity.isAdmin || (category === 'job-cards' && !identity.isHrAdmin) || (identity.isHrAdmin && category === 'calendar') || (identity.isOperationsAdmin && category !== 'timesheets' && category !== 'clock') || (category === 'job-cards' && identity.isJobCardAdmin));
 }
 
+// Returns null for legacy task records. New task audiences are always checked
+// before role grants; a malformed stored payload is not treated as public.
+function managedTaskReadDecision(identity, row) {
+  if (!row || canonicalKind(row.kind || row.action) !== 'tasks') return null;
+  let payload = row.payload;
+  if (Object.hasOwn(row, 'payload_json')) {
+    if (typeof row.payload_json !== 'string') return false;
+    try { payload = JSON.parse(row.payload_json); } catch (_) { return false; }
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return false;
+  }
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
+  if (!Object.hasOwn(payload, 'taskVisibility')) return null;
+  return canReadTask(identity, { owner_oid: row.owner_oid, payload }, identity?.taskStaffUpns);
+}
+
 function canAccessRecord(identity, row) {
   if (!identity || !row) return false;
+  const taskDecision = managedTaskReadDecision(identity, row);
+  if (taskDecision !== null) return taskDecision;
   if (identity.isSubmissionAdmin === true) return true;
   const category = canonicalKind(row.kind);
   const ownRecord = row.owner_oid === identity.oid || (category === 'timesheets' && row.action === 'pay_month_correction' && row.owner_upn?.toLowerCase() === identity.upn?.toLowerCase());
@@ -228,6 +260,8 @@ function isOwnerRecord(identity, row) {
 
 function canEditRecord(identity, row, nowDate = new Date(), payPeriods = defaultPayPeriods()) {
   if (!identity || !row) return false;
+  const taskDecision = managedTaskReadDecision(identity, row);
+  if (taskDecision !== null) return taskDecision && canManageTask(identity, row);
   if (identity.isSubmissionAdmin === true) return true;
   const category = canonicalKind(row.kind);
   if (category === 'timesheets' || category === 'clock') {
@@ -245,6 +279,8 @@ function canEditRecord(identity, row, nowDate = new Date(), payPeriods = default
 
 function canReadHistoryRecord(identity, row) {
   if (!identity || !row) return false;
+  const taskDecision = managedTaskReadDecision(identity, row);
+  if (taskDecision !== null) return taskDecision;
   if (identity.isSubmissionAdmin === true) return true;
   const category = canonicalKind(row.kind || row.action);
   const employeeUpn = text(row.employee_upn || row.employee_email || row.employeeEmail || row.owner_upn, '', 320).toLowerCase();
@@ -259,6 +295,8 @@ function canReadHistoryRecord(identity, row) {
 }
 
 function canViewRecord(identity, row) {
+  const taskDecision = managedTaskReadDecision(identity, row);
+  if (taskDecision !== null) return taskDecision;
   return Boolean(identity && row && (canAccessRecord(identity, row) || canViewAllRecords(identity, row.kind)));
 }
 
@@ -946,11 +984,28 @@ function safePayloadValue(value, depth = 0) {
 function parsePayload(body) {
   const payload = body && typeof body.payload === 'object' && !Array.isArray(body.payload) ? body.payload : body;
   const safe = {};
-  const keys = ['schemaVersion', 'employeeName', 'employeeEmail', 'employeeUpn', 'testMode', 'notificationEmail', 'weekStart', 'weekEnd', 'cycleStart', 'cycleEnd', 'payrollFriday', 'recordDate', 'date', 'time', 'action', 'actionLabel', 'status', 'absenceReason', 'startTime', 'finishTime', 'lunchStart', 'lunchEnd', 'dayStart', 'dayFinish', 'workedHours', 'basicHours', 'ot15Hours', 'ot20Hours', 'weightedHours', 'note', 'location', 'row', 'hours', 'number', 'dateOfEstimate', 'attention', 'company', 'email', 'validity', 'preparedBy', 'vatRate', 'reference', 'opening', 'terms', 'items', 'subtotal', 'vat', 'total', 'jobReference', 'client', 'site', 'engineer', 'plannedDate', 'description', 'cardType', 'jobStatus', 'jobRevision', 'previousRecordId', 'invoiceNumber', 'xeroReference', 'xeroInvoiceId', 'xeroInvoiceStatus', 'xeroInvoiceUrl', 'xeroInvoiceTotal', 'xeroInvoiceAmountDue', 'xeroInvoiceCurrency', 'xeroLastSyncedAt', 'jobEmailUrl', 'jobEmailMessageId', 'updateReason', 'accountNotes', 'title', 'assignee', 'assigneeUpn', 'due', 'priority', 'owner', 'type', 'requestCategory', 'notes', 'rows', 'dailyRows', 'daily_rows', 'gmtDailyRows', 'totals', 'weighted', 'absenceRanges', 'calendarSync', 'calendarSyncPayload', 'gmtCalendarSyncPayload', 'enquiryId', 'customerName', 'customerEmail', 'customerPhone', 'requestType', 'message', 'conversationUrl', 'conversationId', 'threadId', 'messages', 'replyTo', 'inboxStatus', 'mailbox', 'payMonth', 'deletedDays', 'editNote', 'editedBy', 'editedAt'];
+  const keys = ['schemaVersion', 'employeeName', 'employeeEmail', 'employeeUpn', 'testMode', 'notificationEmail', 'weekStart', 'weekEnd', 'cycleStart', 'cycleEnd', 'payrollFriday', 'recordDate', 'date', 'time', 'action', 'actionLabel', 'status', 'absenceReason', 'startTime', 'finishTime', 'lunchStart', 'lunchEnd', 'dayStart', 'dayFinish', 'workedHours', 'basicHours', 'ot15Hours', 'ot20Hours', 'weightedHours', 'note', 'location', 'row', 'hours', 'number', 'dateOfEstimate', 'attention', 'company', 'email', 'validity', 'preparedBy', 'vatRate', 'reference', 'opening', 'terms', 'items', 'subtotal', 'vat', 'total', 'jobReference', 'client', 'site', 'engineer', 'plannedDate', 'description', 'cardType', 'jobStatus', 'jobRevision', 'previousRecordId', 'invoiceNumber', 'xeroReference', 'xeroInvoiceId', 'xeroInvoiceStatus', 'xeroInvoiceUrl', 'xeroInvoiceTotal', 'xeroInvoiceAmountDue', 'xeroInvoiceCurrency', 'xeroLastSyncedAt', 'jobEmailUrl', 'jobEmailMessageId', 'updateReason', 'accountNotes', 'title', 'taskBody', 'taskGroup', 'taskVisibility', 'assigneeUpn', 'taskProgress', 'taskProgressUpdatedAt', 'taskProgressUpdatedBy', 'taskAssignmentUpdatedAt', 'taskAssignmentUpdatedBy', 'sourceEnquiryId', 'assignee', 'due', 'priority', 'owner', 'type', 'requestCategory', 'notes', 'rows', 'dailyRows', 'daily_rows', 'gmtDailyRows', 'totals', 'weighted', 'absenceRanges', 'calendarSync', 'calendarSyncPayload', 'gmtCalendarSyncPayload', 'enquiryId', 'sourceMessageId', 'sourceAction', 'serviceTopic', 'preferredDate', 'preferredTime', 'duration', 'customerName', 'customerEmail', 'customerPhone', 'requestType', 'message', 'conversationUrl', 'conversationId', 'threadId', 'messages', 'replyTo', 'inboxStatus', 'mailbox', 'payMonth', 'deletedDays', 'editNote', 'editedBy', 'editedAt'];
   for (const key of keys) {
-    if (payload[key] !== undefined) safe[key] = safePayloadValue(payload[key]);
+    if (key === 'taskBody' && typeof payload[key] === 'string') {
+      if (payload[key].length > MAX_TASK_BODY_CHARS) throw Object.assign(new Error('Task body must be 202,000 characters or fewer'), { status: 413 });
+      safe[key] = payload[key].trim();
+    } else if (payload[key] !== undefined) safe[key] = safePayloadValue(payload[key]);
   }
   return safe;
+}
+
+// Older portal pages submit a free-text assignee and no audience. Preserve
+// that workflow only when the assignee maps to one verified directory user.
+function upgradeLegacyTaskCreation(body, identity, env) {
+  if (canonicalKind(body?.kind || body?.type) !== 'tasks' || String(body?.action || '').toLowerCase() !== 'create_request') return body;
+  const payload = body.payload && typeof body.payload === 'object' && !Array.isArray(body.payload) ? body.payload : {};
+  if (Object.hasOwn(payload, 'taskVisibility')) return body;
+  const supplied = typeof payload.assignee === 'string' ? payload.assignee.trim().toLowerCase() : '';
+  const roster = new Set(identity?.taskStaffUpns || []);
+  const people = (identity?.taskDirectory || staffDirectory(env || {})).filter(person => roster.has(person.upn));
+  const matches = supplied ? people.filter(person => person.upn === supplied || String(person.name || '').trim().toLowerCase() === supplied) : [];
+  if (supplied && matches.length !== 1) throw Object.assign(new Error('Refresh Tasks and choose an assignee from the staff list'), {status:400});
+  return {...body,payload:{...payload,taskVisibility:'all_staff',assigneeUpn:matches[0]?.upn || '',assignee:matches[0]?.name || ''}};
 }
 
 function validatePortalRequestMutation(body, existing = null, identity = null) {
@@ -959,9 +1014,40 @@ function validatePortalRequestMutation(body, existing = null, identity = null) {
   const kind = canonicalKind(request.kind || request.type || existing?.kind || '');
   const existingKind = existing ? canonicalKind(existing.kind) : '';
   const requestKind = ['calendar', 'tasks'].includes(kind) || ['calendar', 'tasks'].includes(existingKind);
+  const managedTask = kind === 'tasks' && (Object.hasOwn(payload, 'taskVisibility') || (existing && Object.hasOwn(payloadObject(existing), 'taskVisibility')));
   if (!requestKind) return;
   if (existing && existingKind !== kind) {
     throw Object.assign(new Error('A request cannot change category'), { status: 409 });
+  }
+
+  if (kind === 'tasks') {
+    if (!existing && payload.taskVisibility !== 'all_staff') throw Object.assign(new Error('New tasks are visible to all staff'), { status: 400 });
+    if (['taskProgress', 'taskProgressUpdatedAt', 'taskProgressUpdatedBy', 'taskAssignmentUpdatedAt', 'taskAssignmentUpdatedBy'].some(key => Object.hasOwn(payload, key))) throw Object.assign(new Error('Task progress must be changed through the progress control'), { status: 400 });
+    const previous = existing ? payloadObject(existing) : {};
+    const managed = Object.hasOwn(previous, 'taskVisibility') || Object.hasOwn(payload, 'taskVisibility');
+    if (managed) {
+      if ((!existing || Object.hasOwn(payload,'title')) && (typeof payload.title !== 'string' || !payload.title.trim() || payload.title.trim().length > 500)) throw Object.assign(new Error('A task title of at most 500 characters is required'), { status: 400 });
+      if (Object.hasOwn(payload,'priority') && !['Low','Normal','High','Urgent'].includes(payload.priority)) throw Object.assign(new Error('Choose a valid task priority'), { status: 400 });
+      const candidate = {
+        taskVisibility: Object.hasOwn(payload, 'taskVisibility') ? payload.taskVisibility : previous.taskVisibility,
+        assigneeUpn: Object.hasOwn(payload, 'assigneeUpn') ? payload.assigneeUpn : previous.assigneeUpn
+      };
+      try { validateTaskAudience(candidate, identity?.taskStaffUpns); }
+      catch (error) { throw Object.assign(new Error(error.message), { status: 400 }); }
+      const assignmentChanged = existing && Object.hasOwn(previous, 'taskVisibility') && (
+        (Object.hasOwn(payload, 'assigneeUpn') && String(payload.assigneeUpn || '').trim().toLowerCase() !== String(previous.assigneeUpn || '').trim().toLowerCase()) ||
+        (Object.hasOwn(payload, 'assignee') && String(payload.assignee || '').trim() !== String(previous.assignee || '').trim())
+      );
+      if (assignmentChanged) throw Object.assign(new Error('Use the task assignment control to change the assignee'), { status: 400 });
+      const audienceChanged = existing && (
+        (Object.hasOwn(payload, 'taskVisibility') && payload.taskVisibility !== previous.taskVisibility) ||
+        (Object.hasOwn(payload, 'assigneeUpn') && String(payload.assigneeUpn).trim().toLowerCase() !== String(previous.assigneeUpn || '').trim().toLowerCase())
+      );
+      if (audienceChanged && !canManageTask(identity, existing)) throw Object.assign(new Error('Task audience changes are restricted to the creator, assignee or an administrator'), { status: 403 });
+      if (Object.hasOwn(payload, 'taskVisibility') && payload.taskVisibility !== 'all_staff') throw Object.assign(new Error('Tasks are visible to all staff'), { status: 400 });
+    } else if (Object.hasOwn(payload, 'assigneeUpn')) {
+      throw Object.assign(new Error('Task visibility is required for an assigned identity'), { status: 400 });
+    }
   }
 
   const action = text(request.action || request.gmtAction || '', '', 100).toLowerCase();
@@ -980,7 +1066,7 @@ function validatePortalRequestMutation(body, existing = null, identity = null) {
     if (hasRequestedStatus && requestedStatus !== acceptedStatus && !(!existing && requestedStatus === 'pending approval')) {
       throw Object.assign(new Error('Task status changes are not supported here'), { status: 403 });
     }
-    if (existing && !['active', 'pending approval', 'submitted', 'saved'].includes(currentStatus)) {
+    if (existing && (managedTask ? currentStatus === 'deleted' : !['active', 'pending approval', 'submitted', 'saved'].includes(currentStatus))) {
       throw Object.assign(new Error('This task cannot be edited here'), { status: 409 });
     }
     return;
@@ -992,19 +1078,23 @@ function validatePortalRequestMutation(body, existing = null, identity = null) {
       && ['pending approval', 'submitted', 'saved'].includes(text(existing.status, '', 100).toLowerCase())
       && Boolean(identity?.oid)
       && identity.oid === existing.owner_oid;
-    const allowed = requestedStatus === 'pending approval' || cancellationAllowed;
+    const allowed = requestedStatus === 'pending approval' || (managedTask && requestedStatus === 'active') || cancellationAllowed;
     if (!allowed) throw Object.assign(new Error('Request status is controlled by Microsoft 365'), { status: 403 });
   }
 
   if (existing) {
     const currentStatus = text(existing.status, '', 100).toLowerCase();
-    if (!['pending approval', 'submitted', 'saved'].includes(currentStatus)) {
-      throw Object.assign(new Error('Only pending requests can be edited or cancelled'), { status: 409 });
+    if (managedTask ? currentStatus === 'deleted' : !['pending approval', 'submitted', 'saved'].includes(currentStatus)) {
+      throw Object.assign(new Error(managedTask ? 'Deleted tasks cannot be edited' : 'Only pending requests can be edited or cancelled'), { status: 409 });
     }
   }
 }
 
-function validatePortalRequestDeletion(existing) {
+function validatePortalRequestDeletion(existing, identity = null) {
+  if (canonicalKind(existing?.kind) === 'tasks' && Object.hasOwn(payloadObject(existing), 'taskVisibility')) {
+    if (!canManageTask(identity, existing)) throw Object.assign(new Error('Only the creator, assignee or an administrator can delete this task'), { status: 403 });
+    return;
+  }
   if (['calendar', 'tasks'].includes(canonicalKind(existing?.kind))) {
     throw Object.assign(new Error('Calendar and task requests cannot be deleted through the portal'), { status: 409 });
   }
@@ -1099,14 +1189,39 @@ function normaliseUnpaidTimesheetPayload(payload) {
 function normaliseInput(body, identity, existing = null, env = null, payPeriods = defaultPayPeriods()) {
   const payload = parsePayload(body);
   const kind = canonicalKind(body.kind || body.type || payload.kind || existing?.kind);
+  // Preserve an enquiry's full message for the durable intake queue. Generic
+  // portal payload strings are bounded to 3,000 characters, so rejecting an
+  // oversized source is safer than acknowledging a silently truncated one.
+  if (kind === 'enquiries') {
+    const raw = body && typeof body.payload === 'object' && !Array.isArray(body.payload) ? body.payload : body;
+    const previous = existing ? payloadObject(existing) : {};
+    if (existing) Object.assign(payload, {...parsePayload({payload:previous}), ...payload});
+    const message = Object.hasOwn(raw || {}, 'message') ? raw.message : previous.message;
+    if (typeof message === 'string') {
+      if (message.length > MAX_ENQUIRY_MESSAGE_CHARS) throw Object.assign(new Error('Enquiry message must be 200,000 characters or fewer'), { status: 413 });
+      payload.message = message;
+    }
+  }
   if (!ALLOWED_KINDS.has(kind)) throw Object.assign(new Error('Record category is not supported'), { status: 400 });
-  if (kind === 'tasks' && Object.hasOwn(payload, 'assigneeUpn')) {
-    if (existing) throw Object.assign(new Error('Use the task assignment control'), { status: 400 });
-    const upn = text(payload.assigneeUpn, '', 320).toLowerCase();
-    const person = upn && (taskStaffDirectory(env || {}).find(entry => entry.upn === upn) || (upn === String(identity?.upn || '').toLowerCase() ? { name: identity.name || upn, upn } : null));
-    if (upn && !person) throw Object.assign(new Error('Choose an assignee from the staff directory'), { status: 400 });
-    payload.assigneeUpn = upn;
-    payload.assignee = person ? person.name : '';
+  if (kind === 'tasks') {
+    if (payload.taskGroup !== undefined && !['general','engineer','admin'].includes(payload.taskGroup)) throw Object.assign(new Error('Choose a valid task group'),{status:400});
+    const previous = existing ? payloadObject(existing) : {};
+    if (Object.hasOwn(previous, 'taskVisibility') || Object.hasOwn(payload, 'taskVisibility')) {
+      const audience = validateTaskAudience({
+        taskVisibility: Object.hasOwn(payload, 'taskVisibility') ? payload.taskVisibility : previous.taskVisibility,
+        assigneeUpn: Object.hasOwn(payload, 'assigneeUpn') ? payload.assigneeUpn : previous.assigneeUpn
+      }, identity?.taskStaffUpns);
+      if (existing) {
+        const retained = parsePayload({ payload: previous });
+        delete retained.status;
+        Object.assign(payload, { ...retained, ...payload });
+      }
+      Object.assign(payload, audience);
+      if (!existing) {
+        const person = (identity.taskDirectory || staffDirectory(env || {})).find(entry => entry.upn === audience.assigneeUpn);
+        payload.assignee = audience.assigneeUpn ? (person?.name || audience.assigneeUpn) : '';
+      }
+    }
   }
   if (kind === 'calendar') {
     const existingCategory = existing ? payloadObject(existing).requestCategory : '';
@@ -1117,7 +1232,7 @@ function normaliseInput(body, identity, existing = null, env = null, payPeriods 
   const recordId = text(body.recordId || body.sourceRecordId || body.source_record_id || body.gmt_record_id, '', MAX_RECORD_ID);
   if (!recordId) throw Object.assign(new Error('A stable record ID is required'), { status: 400 });
   if (!/^[A-Za-z0-9][A-Za-z0-9._|:/-]*$/.test(recordId)) throw Object.assign(new Error('Record ID contains unsupported characters'), { status: 400 });
-  const submittedAt = isoOrBlank(body.submittedAt || body.submitted_at || payload.submittedAt) || (existing && existing.submitted_at) || now();
+  const submittedAt = kind === 'tasks' && existing ? existing.submitted_at : (isoOrBlank(body.submittedAt || body.submitted_at || payload.submittedAt) || (existing && existing.submitted_at) || now());
   const updatedAt = isoOrBlank(body.updatedAt || body.updated_at || payload.updatedAt) || now();
   const requestedEmployeeName = text(body.employeeName || body.employee_name || payload.employeeName, '', 240);
   const requestedTestMode = body.testMode === true || payload.testMode === true || /^(true|1|yes)$/i.test(String(body.testMode || payload.testMode || '').trim());
@@ -1143,7 +1258,7 @@ function normaliseInput(body, identity, existing = null, env = null, payPeriods 
     ? { name: requestedEmployeeName, upn: requestedUpn } : null;
   const target = rosterTarget || historicalTarget;
   if (correctionOnBehalf && (!target || !target.upn)) throw Object.assign(new Error('Employee must have a verified GMT address or match the approved staff roster'), { status: 400 });
-  const employeeName = existing?.action === 'pay_month_correction' && existing?.employee_name
+  const employeeName = (existing?.action === 'pay_month_correction' || kind === 'tasks') && existing?.employee_name
     ? existing.employee_name
     : syntheticTestName
     ? requestedEmployeeName
@@ -1152,8 +1267,12 @@ function normaliseInput(body, identity, existing = null, env = null, payPeriods 
   const status = kind === 'tasks' && !existing ? 'Active' : text(body.status || payload.status || existing?.status || (kind === 'calendar' ? 'Pending approval' : 'Submitted'), 'Submitted', 100);
   const startDate = isoOrBlank(body.startDate || body.start_date || payload.weekStart || body.weekStart);
   const endDate = isoOrBlank(body.endDate || body.end_date || payload.weekEnd || body.weekEnd);
-  const recordDate = isoOrBlank(body.recordDate || body.record_date || payload.recordDate || payload.date || body.date);
-  const privilegedEdit = Boolean(existing && (identity.isAdmin || identity.isSubmissionAdmin || (identity.isOperationsAdmin && existing.kind !== 'timesheets' && existing.kind !== 'clock') || (existing.kind === 'job-cards' && identity.isJobCardAdmin)));
+  const suppliedPayload = body.payload && typeof body.payload === 'object' && !Array.isArray(body.payload) ? body.payload : {};
+  const explicitRecordDate = ['recordDate', 'record_date', 'date'].some((key) => Object.hasOwn(body, key) || Object.hasOwn(suppliedPayload, key));
+  const recordDate = kind === 'tasks' && existing && !explicitRecordDate
+    ? (existing.record_date || '')
+    : isoOrBlank(body.recordDate || body.record_date || payload.recordDate || payload.date || body.date);
+  const privilegedEdit = Boolean(existing && (kind === 'tasks' || identity.isAdmin || identity.isSubmissionAdmin || (identity.isOperationsAdmin && existing.kind !== 'timesheets' && existing.kind !== 'clock') || (existing.kind === 'job-cards' && identity.isJobCardAdmin)));
   return {
     recordId,
     ownerOid: privilegedEdit || existing?.action === 'pay_month_correction' ? existing.owner_oid : identity.oid,
@@ -2261,6 +2380,11 @@ function jobProjection(row, payload) {
 function taskProjection(row, payload) {
   return {
     task_title: text(payload.title, '', 500),
+    task_body: text(payload.taskBody, '', TASK_BODY_PREVIEW_CHARS),
+    task_group: ['general','engineer','admin'].includes(payload.taskGroup) ? payload.taskGroup : 'general',
+    task_visibility: ['private', 'all_staff'].includes(payload.taskVisibility) ? 'all_staff' : text(payload.taskVisibility, '', 40),
+    task_progress: text(payload.taskProgress, payload.taskVisibility ? 'to_do' : '', 40),
+    assignee_upn: text(payload.assigneeUpn, '', 320),
     job_reference: text(payload.jobReference, '', 180),
     assignee: text(payload.assignee, '', 240),
     due_date: text(payload.due, '', 80),
@@ -2301,7 +2425,7 @@ function enquiryProjection(row, payload) {
     customer_email: text(payload.customerEmail || payload.email, '', 500),
     customer_phone: text(payload.customerPhone || payload.phone, '', 120),
     request_type: text(payload.requestType || payload.request_type, 'General enquiry', 120),
-    message: text(payload.message, '', 3000),
+    message: text(payload.message, '', 30000),
     conversation_url: httpUrl(payload.conversationUrl || payload.emailThreadUrl || payload.jobEmailUrl),
     conversation_id: text(payload.conversationId || payload.threadId || payload.emailMessageId, '', 500),
     thread_id: text(payload.threadId || payload.conversationId, '', 500),
@@ -2931,21 +3055,23 @@ function directoryEntryFor(directory, name, upn) {
 
 // Read the list with the portal's own service identity. Never forward a
 // browser's Flow token or trust a continuation URL outside this exact list.
-async function readSharePointHistory(env, identity) {
+async function readSharePointHistory(env, identity, options = {}) {
   const site = text(env.SHAREPOINT_SITE_ID, '', 500);
   const list = text(env.SHAREPOINT_TIMESHEET_LIST_ID, '', 120);
   if (!site || !/^[a-z0-9-]+$/i.test(list)) throw new Error('SharePoint history is not configured');
-  const expectedPath = `/v1.0/sites/${encodeURIComponent(site)}/lists/${encodeURIComponent(list)}/items`;
+  const itemId = options.itemId || '';
+  if (itemId && !/^[1-9]\d{0,19}$/.test(itemId)) throw Object.assign(new Error('Invalid SharePoint item'), {status:400});
+  const expectedPath = `/v1.0/sites/${encodeURIComponent(site)}/lists/${encodeURIComponent(list)}/items${itemId ? `/${itemId}` : ''}`;
   let historyStage = 'authentication';
   try {
-    const token = await sharePointGraphToken(env);
-    let url = `https://graph.microsoft.com${expectedPath}?$expand=fields&$top=100`;
+    const token = await (options.tokenPromise || sharePointGraphToken(env));
+    let url = options.continuationUrl || `https://graph.microsoft.com${expectedPath}?$expand=fields${itemId ? '' : `&$top=${options.singlePage ? 10 : 100}`}`;
     const visited = new Set();
     const records = [];
     const mayViewAll = identity?.isSubmissionAdmin === true || identity?.isTimesheetViewer === true;
     for (let page = 0; url; page += 1) {
       historyStage = 'continuation';
-      if (page >= 100 || visited.has(url)) throw new Error('SharePoint history pagination is incomplete');
+      if (page >= (options.maxPages || 100) || visited.has(url)) throw new Error('SharePoint history pagination is incomplete');
       let parsed;
       try { parsed = new URL(url); } catch (_) { throw new Error('Invalid SharePoint history continuation'); }
       if (parsed.protocol !== 'https:' || parsed.host !== 'graph.microsoft.com' || parsed.username || parsed.password || parsed.hash || decodeURIComponent(parsed.pathname) !== decodeURIComponent(expectedPath)) {
@@ -2954,12 +3080,15 @@ async function readSharePointHistory(env, identity) {
       visited.add(url);
       historyStage = 'request';
       const response = await fetch(url, { redirect: 'manual', headers: { authorization: `Bearer ${token}`, accept: 'application/json' } });
+      if (itemId && response.status === 404) return {records:[],pages:visited.size};
       if (!response.ok) throw Object.assign(new Error(`SharePoint history is unavailable (HTTP ${response.status})`), { status: 503, publicMessage: `SharePoint history is unavailable (HTTP ${response.status})` });
       historyStage = 'response';
       const body = await response.json();
-      if (!body || !Array.isArray(body.value)) throw new Error('Invalid SharePoint history response');
+      const items = itemId ? (body && typeof body === 'object' && !Array.isArray(body) && String(body.id) === itemId ? [body] : null) : body?.value;
+      if (!Array.isArray(items) || (itemId && items.length !== 1)) throw new Error('Invalid SharePoint history response');
+      if (options.singlePage && items.length > 10) throw new Error('Invalid SharePoint history page size');
       historyStage = 'mapping';
-      for (const item of body.value) {
+      for (const item of items) {
         const fields = item?.fields;
         if (!fields || typeof fields !== 'object' || Array.isArray(fields)) continue;
         let owner = text(fields.Employee_x0020_Email || fields.EmployeeEmail || fields.employee_email, '', 320).toLowerCase();
@@ -2982,13 +3111,27 @@ async function readSharePointHistory(env, identity) {
           const nameValues = [embedded.employeeName, embedded.employee_name, ...(source.rows || []).flatMap((row) => [row?.employeeName, row?.employee_name])].filter(Boolean);
           if (name && nameValues.some((value) => text(value, '', 240).toLowerCase() !== name)) continue;
         }
-        const mapped = normaliseUpstreamRecord(fields, identity, env);
+        const sharePointId = String(item.id || fields.Id || fields.ID || '');
+        const mapped = normaliseUpstreamRecord({...fields, ...(sharePointId && !fields.Id && !fields.ID ? {Id:sharePointId} : {})}, identity, env);
         if (!mapped || mapped.synthetic || !canReadHistoryRecord(identity, mapped)) continue;
+        // The Graph list item ID, not a customer-supplied submission ID, is
+        // unique across employees in this list and remains stable on edits.
+        if (/^[1-9]\d{0,19}$/.test(String(item.id || ''))) mapped.task_source_id = `sharepoint-item-${item.id}`;
         if (!mayViewAll && mapped.payload) mapped.payload = { rows: mapped.payload.rows || [] };
         records.push(mapped);
       }
       const next = body['@odata.nextLink'];
       if (next !== undefined && next !== null && typeof next !== 'string') throw new Error('Invalid SharePoint history continuation');
+      if (itemId && next) throw new Error('Invalid SharePoint history continuation');
+      if (options.singlePage) {
+        if (next) {
+          if (next.length > 6000) throw new Error('Invalid SharePoint history continuation');
+          let parsedNext;
+          try { parsedNext=new URL(next); } catch (_) { throw new Error('Invalid SharePoint history continuation'); }
+          if (parsedNext.protocol !== 'https:' || parsedNext.host !== 'graph.microsoft.com' || parsedNext.username || parsedNext.password || parsedNext.hash || decodeURIComponent(parsedNext.pathname) !== decodeURIComponent(expectedPath)) throw new Error('Invalid SharePoint history continuation');
+        }
+        return {records,pages:visited.size,nextUrl:next || ''};
+      }
       url = next || '';
     }
     return { records, pages: visited.size };
@@ -3004,16 +3147,41 @@ function normaliseUpstreamRecord(row, identity, env) {
   // a few older flow versions used `item`/`properties`). Flatten those
   // envelopes before looking for the canonical column names. Keep top-level
   // values authoritative when both shapes are present.
-  const nested = ['fields', 'Fields', 'item', 'Item', 'properties', 'Properties']
+  const layers = [row, ...['fields', 'Fields', 'item', 'Item', 'properties', 'Properties']
     .map((key) => row[key])
-    .filter((value) => value && typeof value === 'object' && !Array.isArray(value))
-    .reduce((merged, value) => Object.assign(merged, value), {});
+    .filter((value) => value && typeof value === 'object' && !Array.isArray(value))];
+  const typeKeys = new Set(['kind','category','record_type','recordtype','gmt_type']);
+  const declaredTypes = layers.flatMap(source => Object.entries(source)
+    .filter(([key]) => typeKeys.has(key.toLowerCase()))
+    .map(([,value]) => upstreamScalar(value))
+    .filter(value => typeof value === 'string' && value.trim())
+    .map(value => value.trim().toLowerCase()));
+  if (declaredTypes.some(value => /^tasks?$/.test(value)) && declaredTypes.some(value => !/^tasks?$/.test(value))) return null;
+  const nested = layers.slice(1).reduce((merged, value) => Object.assign(merged, value), {});
   row = Object.keys(nested).length ? { ...nested, ...row } : row;
-  const title = upstreamValue(row, ['title', 'Title', 'subject', 'Subject']);
+  const declaredKind = upstreamValue(row, ['kind', 'category', 'record_type', 'recordType', 'action', 'gmt_type']);
+  const taskId = upstreamValue(row, ['taskId', 'task_id', 'Task ID', 'Task_x0020_ID']);
+  const declaredType = upstreamValue(row, ['kind', 'category', 'record_type', 'recordType', 'gmt_type']);
+  // A provider row carrying an explicit task privacy marker must not evade
+  // task policy by declaring itself as a different record category.
+  const taskVisibilityKeys = new Set(['taskvisibility', 'task_visibility', 'gmt_task_visibility', 'task visibility', 'task_x0020_visibility']);
+  const embeddedPolicies = layers.flatMap(source => Object.entries(source)
+    .filter(([key]) => ['payload','payload_json','payloadjson','gmt_payload'].includes(key.toLowerCase()))
+    .map(([,value]) => parseUpstreamJson(value))
+    .filter(value => value && typeof value === 'object' && !Array.isArray(value)));
+  const hasTaskVisibility = [...layers, ...embeddedPolicies].some(source => Object.keys(source).some(key => taskVisibilityKeys.has(key.toLowerCase())));
+  const hasGenericVisibility = [...layers, ...embeddedPolicies].some(source => Object.keys(source).some(key => key.toLowerCase() === 'visibility'));
+  if ((hasTaskVisibility || (taskId && hasGenericVisibility)) && declaredType && !/^tasks?$/i.test(String(declaredType).trim())) return null;
+  // An action such as create_request is not a record type. A stable task ID
+  // identifies the task when no explicit type was supplied by the source.
+  const isTask = /^tasks?$/i.test(String(declaredType || declaredKind || '').trim()) || (!declaredType && !!taskId);
+  const title = upstreamValue(row, isTask ? ['title', 'Title', 'subject', 'Subject', 'Task Title', 'Task_x0020_Title'] : ['title', 'Title', 'subject', 'Subject']);
   const titleDetails = historyTitleDetails(title);
   const directory = staffDirectory(env);
-  const explicitName = upstreamValue(row, ['employee_name', 'employeeName', 'EmployeeName', 'Employee Name', 'employee', 'Employee', 'gmt_employee']);
-  const explicitEmail = upstreamValue(row, ['employee_upn', 'employeeUpn', 'employeeEmail', 'employee_email', 'EmployeeEmail', 'Employee Email', 'Employee_x0020_Email', 'email', 'Email', 'gmt_employee_upn']);
+  const explicitName = upstreamValue(row, ['employee_name', 'employeeName', 'EmployeeName', 'Employee Name', 'employee', 'Employee', 'gmt_employee'])
+    || (isTask ? upstreamValue(row, ['Requested By', 'Requested_x0020_By']) : '');
+  const explicitEmail = upstreamValue(row, ['employee_upn', 'employeeUpn', 'employeeEmail', 'employee_email', 'EmployeeEmail', 'Employee Email', 'Employee_x0020_Email', 'email', 'Email', 'gmt_employee_upn'])
+    || (isTask ? upstreamValue(row, ['Requested By UPN', 'Requested_x0020_By_x0020_UPN']) : '');
   const initialName = text(explicitName || titleDetails.name, '', 240);
   const initialEmail = text(explicitEmail, '', 320).toLowerCase();
   const directoryEntry = directoryEntryFor(directory, initialName, initialEmail)
@@ -3023,7 +3191,7 @@ function normaliseUpstreamRecord(row, identity, env) {
   const employeeUpn = text(directoryEntry?.upn || initialEmail || (viewerHasImplicitIdentity ? '' : identity.upn), '', 320).toLowerCase();
   if (!employeeName && !employeeUpn) return null;
   const titleKind = /\[(?:CLOCK|DAY)\]/i.test(String(title || '')) ? 'clock' : '';
-  const rawKind = text(upstreamValue(row, ['kind', 'category', 'record_type', 'recordType', 'action', 'gmt_type']) || titleKind || 'timesheets', 'timesheets', 120).toLowerCase().replace(/[\s_]+/g, '-');
+  const rawKind = text((isTask ? 'tasks' : declaredKind) || titleKind || 'timesheets', 'timesheets', 120).toLowerCase().replace(/[\s_]+/g, '-');
   const kind = rawKind === 'submission' || rawKind === 'weekly-submission' || rawKind === 'timesheet' ? 'timesheets' : canonicalKind(rawKind);
   const sourceData = kind === 'timesheets' || kind === 'clock' ? upstreamPayloadAndRows(row) : { payload: null, rows: [] };
   const firstDailyRow = sourceData.rows[0] || null;
@@ -3051,8 +3219,10 @@ function normaliseUpstreamRecord(row, identity, env) {
   // deriving a deterministic fallback from the employee, period and source
   // title. This is a portal identifier only; it does not overwrite the source
   // email/list ID when one is present.
-  const sourceRecordValue = upstreamValue(row, ['source_record_id', 'sourceRecordId', 'gmt_record_id', 'Source Record ID', 'Source_x0020_Record_x0020_ID'])
-    || embeddedSourceRecordId
+  const stableSourceRecordValue = upstreamValue(row, ['source_record_id', 'sourceRecordId', 'gmt_record_id', 'Source Record ID', 'Source_x0020_Record_x0020_ID'])
+    || (kind === 'tasks' ? upstreamValue(row, ['taskId', 'task_id', 'Task ID', 'Task_x0020_ID']) : '')
+    || embeddedSourceRecordId;
+  const sourceRecordValue = stableSourceRecordValue
     || (row.Id || row.ID || row.GUID ? `sharepoint-timesheet-${row.Id || row.ID || row.GUID}` : '');
   const fallbackRecordSeed = [kind, employeeUpn || employeeName, recordDate || startDate || title, endDate, title, updatedAt].filter(Boolean).join('|');
   const fallbackRecordId = fallbackRecordSeed
@@ -3118,6 +3288,34 @@ function normaliseUpstreamRecord(row, identity, env) {
     mapped.payload = payload;
     mapped.daily_rows_count = rows.length;
     mapped.daily_dates = rows.map((item) => item.date).filter(Boolean).filter((value, index, values) => values.indexOf(value) === index);
+  }
+  // Provider copies cannot currently prove the immutable Entra creator OID.
+  // Apply the privacy marker after the general payload projection, and hold
+  // unidentified tasks closed: they cannot be checked against local IDs.
+  if (kind === 'tasks') {
+    const candidate = upstreamObjectValue(row, ['payload', 'payload_json', 'payloadJson', 'gmt_payload']);
+    const parsed = candidate ? parseUpstreamJson(candidate) : null;
+    const visibilityKeys = new Set(['taskvisibility', 'task_visibility', 'gmt_task_visibility', 'visibility', 'task visibility', 'task_x0020_visibility']);
+    const payloadKeys = new Set(['payload','payload_json','payloadjson','gmt_payload']);
+    const payloads = layers.flatMap(source => Object.entries(source).filter(([key]) => payloadKeys.has(key.toLowerCase())).map(([,value]) => parseUpstreamJson(value)));
+    const badPayload = payloads.some(value => !value || typeof value !== 'object' || Array.isArray(value));
+    const markers = [...layers, ...payloads].flatMap(source => source && typeof source === 'object' && !Array.isArray(source)
+      ? Object.entries(source).filter(([key]) => visibilityKeys.has(key.toLowerCase())).map(([, value]) => upstreamScalar(value))
+      : []);
+    const idKeys = new Set(['source_record_id','sourcerecordid','record_id','recordid','gmt_record_id','source record id','source_x0020_record_x0020_id','taskid','task_id','task id','task_x0020_id']);
+    const ids = [...layers, ...payloads].filter(source => source && typeof source === 'object' && !Array.isArray(source)).flatMap(source => Object.entries(source).filter(([key]) => idKeys.has(key.toLowerCase()))
+      .map(([, value]) => upstreamScalar(value))).filter(value => value !== null && value !== undefined && value !== '');
+    const validIds = ids.every(value => typeof value === 'string' && value.trim().length > 0 && value.trim().length <= MAX_RECORD_ID);
+    const ambiguousIds = !validIds || new Set(ids.map(value => typeof value === 'string' ? value.trim() : '')).size > 1;
+    let policy = null;
+    if (!stableSourceRecordValue || ambiguousIds || badPayload) policy = {taskVisibility:null};
+    else if (markers.length) {
+      // Conflicting labels or invalid values cannot downgrade a task to the
+      // legacy policy or let a broader marker override a private one.
+      const visibility = markers.every(value => value === markers[0]) ? markers[0] : null;
+      policy = {taskVisibility:visibility, assigneeUpn: upstreamObjectValue(parsed,['assigneeUpn','assignee_upn']) || ''};
+    } else if (candidate && (!parsed || Array.isArray(parsed))) policy = {taskVisibility:null};
+    if (policy) mapped.payload = {...(mapped.payload || {}), ...policy};
   }
   if (periodIssue) {
     mapped.period_issue = periodIssue;
@@ -3426,6 +3624,307 @@ function sameRecord(a, b) {
   return a.owner_oid === b.ownerOid && a.owner_upn === b.ownerUpn && a.employee_name === b.employeeName && a.kind === b.kind && a.action === b.action && a.status === b.status && (a.start_date || '') === b.startDate && (a.end_date || '') === b.endDate && (a.record_date || '') === b.recordDate && a.issue === b.issue && a.payload_json === b.payloadJson;
 }
 
+const TASK_PROGRESS_VALUES = new Set(['to_do', 'in_progress', 'completed']);
+
+async function taskRevision(row) {
+  const content = JSON.stringify([row.record_id, row.owner_oid, row.status, row.record_date, row.updated_at, row.payload_json]);
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(content));
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function migrateLegacyTask(env, identity, input) {
+  if (!identity?.isAdmin || identity.taskDirectoryVerified === false) throw Object.assign(new Error('Legacy task reconciliation is restricted to administrators'),{status:403});
+  if (env.TASK_LEGACY_IMPORT_ENABLED !== 'true' || !taskSyncProvider(env, () => sharePointGraphToken(env))) throw Object.assign(new Error('Legacy task reconciliation is not configured'),{status:503});
+  const id = typeof input?.recordId === 'string' ? input.recordId.trim() : '';
+  const revision = typeof input?.expectedRevision === 'string' ? input.expectedRevision : '';
+  const assignee = typeof input?.assigneeUpn === 'string' ? input.assigneeUpn.trim().toLowerCase() : null;
+  const taskGroup = input?.taskGroup === undefined ? 'general' : input.taskGroup;
+  if (!id || id.length > MAX_RECORD_ID || !/^[a-f0-9]{64}$/.test(revision) || assignee === null) throw Object.assign(new Error('Valid task details and revision are required'),{status:400});
+  if (!['general','engineer','admin'].includes(taskGroup)) throw Object.assign(new Error('Choose a valid task group'),{status:400});
+  const row = await env.DB.prepare('SELECT * FROM records WHERE record_id = ?').bind(id).first();
+  if (!row || row.kind !== 'tasks' || row.status === 'Deleted' || !row.owner_oid || !row.owner_upn) throw Object.assign(new Error('Task not found'),{status:404});
+  const management = await env.DB.prepare('SELECT assignee_upn, progress, version FROM portal_task_management WHERE record_id = ?').bind(id).first();
+  if (!management || !Number.isSafeInteger(input?.expectedManagementVersion) || input.expectedManagementVersion !== management.version) throw Object.assign(new Error('Task assignment changed. Refresh and try again.'),{status:409});
+  if (String(management.assignee_upn || '').toLowerCase() !== assignee || !['to_do','in_progress','completed'].includes(management.progress)) throw Object.assign(new Error('Review the current task assignment before importing'),{status:409});
+  let original;
+  try { original = JSON.parse(row.payload_json); } catch (_) { throw Object.assign(new Error('Task needs manual reconciliation'),{status:409}); }
+  if (!original || typeof original !== 'object' || Array.isArray(original) || Object.hasOwn(original,'taskVisibility') || typeof original.title !== 'string' || !original.title.trim() || original.title.trim().length > 500) throw Object.assign(new Error('Task needs manual reconciliation'),{status:409});
+  if (await taskRevision(row) !== revision) throw Object.assign(new Error('Task changed. Refresh and try again.'),{status:409});
+  try { validateTaskAudience({taskVisibility:'all_staff',assigneeUpn:assignee},identity.taskStaffUpns); } catch (_) { throw Object.assign(new Error('Choose a verified assignee'),{status:400}); }
+  const person = (identity.taskDirectory || staffDirectory(env)).find(entry => entry.upn === assignee);
+  const updated = {...original,taskVisibility:'all_staff',assigneeUpn:assignee,assignee:assignee ? (person?.name || assignee) : '',taskProgress:management.progress,taskGroup};
+  const changedAt = now();
+  const previous = JSON.stringify({employee_name:row.employee_name,owner_upn:row.owner_upn,kind:row.kind,action:row.action,status:row.status,start_date:row.start_date,end_date:row.end_date,record_date:row.record_date,submitted_at:row.submitted_at,updated_at:row.updated_at,issue:row.issue,payload:original});
+  const mutation = env.DB.prepare('UPDATE records SET payload_json=?,updated_at=? WHERE record_id=? AND owner_oid=? AND owner_upn=? AND status=? AND payload_json IS ? AND record_date IS ? AND updated_at IS ? AND EXISTS (SELECT 1 FROM portal_task_management m WHERE m.record_id=records.record_id AND m.version=? AND m.assignee_upn=? AND m.progress=?)').bind(JSON.stringify(updated),changedAt,id,row.owner_oid,row.owner_upn,row.status,row.payload_json,row.record_date,row.updated_at,management.version,management.assignee_upn,management.progress);
+  const audit = env.DB.prepare('INSERT INTO record_versions(record_id,owner_oid,payload_json,changed_at,changed_by_oid) SELECT ?,?,?,?,? WHERE changes()=1').bind(id,row.owner_oid,previous,changedAt,identity.oid);
+  const results = await env.DB.batch([mutation,audit]);
+  if (Number(results?.[0]?.meta?.changes || 0)<1 || Number(results?.[1]?.meta?.changes || 0)!==1) throw Object.assign(new Error('Task changed. Refresh and try again.'),{status:409});
+  return {record_id:id,sync_status:'pending'};
+}
+
+function canManageTask(identity, row) {
+  if (!identity || !row || canonicalKind(row.kind) !== 'tasks' || managedTaskReadDecision(identity, row) !== true) return false;
+  const payload = payloadObject(row);
+  const actorUpn = text(identity.taskUpn === undefined ? identity.upn : identity.taskUpn, '', 320).toLowerCase();
+  return identity.isAdmin === true || identity.oid === row.owner_oid || Boolean(actorUpn && actorUpn === text(payload.assigneeUpn, '', 320).toLowerCase() && (identity.taskStaffUpns || []).includes(actorUpn));
+}
+
+function taskAssignedToIdentity(identity, row) {
+  if (!identity?.oid || !identity?.upn || canonicalKind(row?.kind) !== 'tasks') return false;
+  const assignee = text(payloadObject(row).assigneeUpn, '', 320).toLowerCase();
+  return Boolean(assignee && (identity.taskUpn === undefined ? identity.upn : identity.taskUpn) === assignee && (identity.taskStaffUpns || []).includes(assignee));
+}
+
+function canUpdateTaskAssignment(identity, row) { return canManageTask(identity, row); }
+function canUpdateTaskProgress(identity, row) {
+  return canManageTask(identity, row);
+}
+
+async function authorizeManagedTaskForRelatedRecord(env, identity, recordId, write) {
+  const row = await env.DB.prepare('SELECT * FROM records WHERE record_id = ?').bind(recordId).first();
+  if (!row || row.kind !== 'tasks') throw Object.assign(new Error('Task not found'), { status: 404 });
+  if (row.status === 'Deleted') throw Object.assign(new Error('Task has been deleted'), { status: 410 });
+  if (managedTaskReadDecision(identity, row) !== true || (write && !canUpdateTaskAssignment(identity, row))) {
+    throw Object.assign(new Error('Task access is not permitted'), { status: 403 });
+  }
+  return row;
+}
+
+// Resolve each reference for the current viewer. A task link never acts as a
+// bearer token or substitutes for the source system's normal authorization.
+function taskLocalSourceLabel(kind, row) {
+  const payload = payloadObject(row);
+  const prefix = kind === 'job-cards' ? 'Job card' : kind === 'estimates' ? 'Estimate' : 'Timesheet';
+  const detail = kind === 'job-cards' ? (payload.jobReference || row.record_id) : kind === 'estimates' ? (payload.number || payload.estimateNumber || row.record_id) : (row.record_date || row.start_date || row.record_id);
+  return `${prefix}: ${text(detail, '', 200)}`;
+}
+
+function taskArchiveJobLabel(row) {
+  let confirmed = {};
+  try { confirmed=JSON.parse(row.confirmed_json || '{}'); } catch (_) {}
+  const number=text(confirmed.cardNumber, '', 180);
+  return `Scanned job card: ${number || `${text(row.card_type, 'Job', 12)} · ${text(row.source_file, 'Scan', 160)} · page ${Number(row.source_page) || 0}`}`;
+}
+
+// Encrypt and authenticate Graph continuations before returning them to a
+// browser. Bind them to the current user, list and page, and expire them.
+async function taskHistoryCursorKey(env) {
+  const secret=text(env.SHAREPOINT_GRAPH_CLIENT_SECRET,'',1000);
+  if (!secret) throw Object.assign(new Error('SharePoint history is not configured'),{status:503});
+  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(`gmt-task-history-cursor-v1\0${secret}`));
+  return crypto.subtle.importKey('raw',digest,{name:'AES-GCM'},false,['encrypt','decrypt']);
+}
+function taskHistoryCursorContext(env,identity,page) {
+  return new TextEncoder().encode(JSON.stringify(['gmt-task-history-v1',identity.oid,env.SHAREPOINT_SITE_ID,env.SHAREPOINT_TIMESHEET_LIST_ID,page]));
+}
+async function sealTaskHistoryCursor(env,identity,page,nextUrl) {
+  const iv=crypto.getRandomValues(new Uint8Array(12));
+  const data=new TextEncoder().encode(JSON.stringify({url:nextUrl,expires:Date.now()+15*60*1000}));
+  const encrypted=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:taskHistoryCursorContext(env,identity,page)},await taskHistoryCursorKey(env),data);
+  return `${base64UrlEncode(iv)}.${base64UrlEncode(new Uint8Array(encrypted))}`;
+}
+async function openTaskHistoryCursor(env,identity,page,cursor) {
+  try {
+    const parts=cursor.split('.');
+    if (parts.length!==2 || !parts.every(part=>/^[A-Za-z0-9_-]+$/.test(part))) throw new Error('Invalid cursor');
+    const iv=base64UrlDecode(parts[0]);
+    if (iv.length!==12) throw new Error('Invalid cursor');
+    const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv,additionalData:taskHistoryCursorContext(env,identity,page)},await taskHistoryCursorKey(env),base64UrlDecode(parts[1]));
+    const result=JSON.parse(new TextDecoder().decode(plain));
+    if (typeof result.url!=='string' || result.url.length>6000 || !Number.isFinite(result.expires) || result.expires<=Date.now()) throw new Error('Invalid cursor');
+    return result.url;
+  } catch (_) { throw Object.assign(new Error('Invalid or expired SharePoint page cursor'),{status:400}); }
+}
+
+async function taskLinkCandidates(request, env, identity, verifySharePointItem, prepareSharePointVerifier) {
+  if (!(identity.taskStaffUpns || []).length) throw Object.assign(new Error('Task staff directory is not configured'), { status: 503 });
+  if (!(identity.taskStaffUpns || []).includes(identity.taskUpn === undefined ? identity.upn : identity.taskUpn)) throw Object.assign(new Error('Task records are restricted to staff'), { status: 403 });
+  const url = new URL(request.url);
+  const kind = url.searchParams.get('kind') || '';
+  const rawPage = url.searchParams.get('page') || '1';
+  if (!/^[1-9]\d{0,4}$/.test(rawPage)) throw Object.assign(new Error('Invalid page'), { status: 400 });
+  const page = Number(rawPage), offset = (page - 1) * 50;
+  if (kind === 'invoices') {
+    requireXeroAdmin(identity);
+    const found = await listXeroInvoices(env, url.searchParams.get('tenantId') || '', { limit: 50, page, live: true });
+    const tenantId = text(found.tenant?.tenant_id, '', 180);
+    return { candidates: (found.invoices || []).filter(item => item.invoice_id).map(item => ({ kind, sourceId: item.invoice_id, tenantId, label: `Invoice: ${text(item.invoice_number || item.invoice_id, '', 200)}` })), page, has_more: found.pagination?.has_more === true };
+  }
+  if (['job-cards', 'estimates', 'timesheets'].includes(kind)) {
+    const viewAll = identity.isSubmissionAdmin === true || (kind === 'timesheets'
+      ? identity.isAdmin === true && identity.isTimesheetViewer === true
+      : Boolean(identity.isAdmin || identity.isOperationsAdmin || (kind === 'job-cards' && identity.isJobCardAdmin)));
+    const scope = viewAll ? '' : ` AND (owner_oid = ?${kind === 'timesheets' ? " OR (action = 'pay_month_correction' AND lower(owner_upn) = ?)" : ''})`;
+    const args = [kind];
+    if (!viewAll) { args.push(identity.oid); if (kind === 'timesheets') args.push(identity.upn); }
+    args.push(51, offset);
+    const result = await env.DB.prepare(`SELECT * FROM records WHERE kind = ? AND status <> 'Deleted'${scope} ORDER BY updated_at DESC, record_id ASC LIMIT ? OFFSET ?`).bind(...args).all();
+    const rows = result.results || [];
+    return { candidates: rows.slice(0,50).filter(row => canAccessRecord(identity, row)).map(row => ({kind,sourceId:row.record_id,tenantId:'',label:taskLocalSourceLabel(kind,row)})), page, has_more: rows.length > 50 };
+  }
+  if (kind === 'timesheets-sharepoint') {
+    const cursor=url.searchParams.get('cursor') || '';
+    if ((page > 1 && !cursor) || (page === 1 && cursor) || cursor.length > 9000) throw Object.assign(new Error('Invalid SharePoint page cursor'),{status:400});
+    const continuationUrl=cursor ? await openTaskHistoryCursor(env,identity,page,cursor) : '';
+    if (typeof verifySharePointItem !== 'function' || typeof prepareSharePointVerifier !== 'function') throw Object.assign(new Error('Microsoft 365 item access is unavailable'),{status:503});
+    await prepareSharePointVerifier();
+    const history = await readSharePointHistory(env,identity,{singlePage:true,continuationUrl});
+    const rows = eligibleSharePointTimesheets(history.records);
+    // One bounded Graph history page and at most ten delegated item reads.
+    const selected=rows;
+    const checked=await Promise.all(selected.map(async row=>{
+      try { await verifySharePointItem(row.task_source_id.slice('sharepoint-item-'.length)); return row; }
+      catch (error) { if (error?.status===403) return null; throw error; }
+    }));
+    const nextCursor=history.nextUrl ? await sealTaskHistoryCursor(env,identity,page+1,history.nextUrl) : null;
+    return {candidates:checked.filter(Boolean).map(row=>({kind,sourceId:row.task_source_id,tenantId:'',label:`Microsoft 365 timesheet: ${text(row.record_date || row.start_date || row.source_record_id,'',200)}`})),page,has_more:!!nextCursor,next_cursor:nextCursor};
+  }
+  if (kind === 'estimates-index') {
+    requireEstimateArchiveAccess(identity);
+    const result=await env.DB.prepare('SELECT canonical_id,estimate_number,client FROM estimate_index ORDER BY updated_at DESC,canonical_id ASC LIMIT ? OFFSET ?').bind(51,offset).all();
+    const rows=result.results || [];
+    const selected=rows.slice(0,50);
+    const references=await Promise.all(selected.map(row=>estimateIndexReference(row.canonical_id)));
+    if (selected.length) await env.DB.batch(selected.map((row,index)=>env.DB.prepare('INSERT OR IGNORE INTO task_estimate_refs(reference,canonical_id) VALUES (?,?)').bind(references[index],row.canonical_id)));
+    return {candidates:selected.map((row,index)=>({kind,sourceId:references[index],tenantId:'',label:`Indexed estimate: ${text(row.estimate_number || row.client || 'Estimate','',200)}`})),page,has_more:rows.length>50};
+  }
+  if (kind === 'estimates-archive') {
+    requireEstimateArchiveAccess(identity);
+    const result=await env.DB.prepare('SELECT id,estimate_number,subject FROM archive_messages ORDER BY received_at DESC,id DESC LIMIT ? OFFSET ?').bind(51,offset).all();
+    const rows=result.results || [];
+    return {candidates:rows.slice(0,50).map(row=>({kind,sourceId:row.id,tenantId:'',label:`Archived estimate: ${text(row.estimate_number || row.subject || 'Estimate', '', 200)}`})),page,has_more:rows.length>50};
+  }
+  if (kind === 'job-cards-archive') {
+    const result = await env.DB.prepare(`SELECT a.record_id,a.card_type,a.source_file,a.source_page,a.confirmed_json
+      FROM job_card_archive a JOIN records r ON r.record_id=a.record_id
+      WHERE r.kind='job-cards' AND r.action='archive_import' AND r.status <> 'Deleted'
+      ORDER BY a.record_id ASC LIMIT ? OFFSET ?`).bind(51,offset).all();
+    const rows=result.results || [];
+    return {candidates:rows.slice(0,50).map(row=>({kind,sourceId:row.record_id,tenantId:'',label:taskArchiveJobLabel(row)})),page,has_more:rows.length>50};
+  }
+  if (kind === 'offsite-appointments') {
+    const result = await env.DB.prepare('SELECT id,work_date,site FROM offsite_appointments ORDER BY work_date DESC,id ASC LIMIT ? OFFSET ?').bind(51,offset).all();
+    const rows = result.results || [];
+    return { candidates: rows.slice(0,50).map(row => ({kind,sourceId:row.id,tenantId:'',label:`Off-site appointment: ${text(row.work_date, '', 40)} · ${text(row.site, '', 200)}`})), page, has_more:rows.length>50 };
+  }
+  const source = kind === 'offsite-clock' ? {table:'offsite_clock_entries',id:'entry_id'} : kind === 'offsite-bookings' ? {table:'offsite_bookings',id:'booking_id'} : null;
+  if (!source) throw Object.assign(new Error('Unsupported source'), { status: 400 });
+  const result = await env.DB.prepare(`SELECT ${source.id} AS id,work_date,site FROM ${source.table} WHERE owner_oid=? OR (?=1 AND status='awaiting_approval') ORDER BY work_date DESC,${source.id} ASC LIMIT ? OFFSET ?`).bind(identity.oid,identity.canReviewOffsite===true?1:0,51,offset).all();
+  const rows = result.results || [];
+  return { candidates: rows.slice(0,50).map(row => ({kind,sourceId:row.id,tenantId:'',label:`Off-site ${kind === 'offsite-clock' ? 'shift' : 'booking'}: ${text(row.work_date, '', 40)} · ${text(row.site, '', 200)}`})), page, has_more:rows.length>50 };
+}
+
+async function resolveTaskLinkedSource(env, identity, ref, invoiceLookup = getXeroInvoice, historyLookup = readSharePointHistory, verifySharePointItem) {
+  if (['job-cards', 'estimates', 'timesheets', 'enquiries'].includes(ref.kind)) {
+    const row = await env.DB.prepare('SELECT * FROM records WHERE record_id = ?').bind(ref.sourceId).first();
+    if (!row || row.kind !== ref.kind || row.status === 'Deleted') throw Object.assign(new Error('Source record not found'), { status: 404 });
+    if (!canAccessRecord(identity, row)) throw Object.assign(new Error('Source record access is not permitted'), { status: 403 });
+    return { label: ref.kind === 'enquiries' ? 'Customer enquiry' : taskLocalSourceLabel(ref.kind, row), href: `/portal/submissions.html?linked=1&tab=all&record=${encodeURIComponent(row.record_id)}` };
+  }
+  if (ref.kind === 'invoices') {
+    requireXeroAdmin(identity);
+    const found = await invoiceLookup(env, ref.tenantId, ref.sourceId);
+    if (text(found.connection?.tenant_id, '', 180) !== ref.tenantId || text(found.invoice?.InvoiceID, '', 180).toLowerCase() !== ref.sourceId.toLowerCase()) throw Object.assign(new Error('Invoice not found'), { status: 404 });
+    return { label: `Invoice: ${text(found.invoice.InvoiceNumber || found.invoice.InvoiceID, '', 200)}`, href: `/tools/invoices.html?invoice=${encodeURIComponent(ref.sourceId)}&tenant=${encodeURIComponent(ref.tenantId)}` };
+  }
+  if (ref.kind === 'timesheets-sharepoint') {
+    const match = /^sharepoint-item-([1-9]\d{0,19})$/.exec(ref.sourceId);
+    if (!match) throw Object.assign(new Error('Invalid SharePoint item'),{status:400});
+    if (typeof verifySharePointItem !== 'function') throw Object.assign(new Error('Microsoft 365 item access is unavailable'),{status:503});
+    await verifySharePointItem(match[1]);
+    const row=findSharePointTimesheet((await historyLookup(env,identity,{itemId:match[1]})).records,ref.sourceId);
+    return {label:`Microsoft 365 timesheet: ${text(row.record_date || row.start_date || row.source_record_id,'',200)}`,href:`/portal/submissions.html?linked=sharepoint&record=${encodeURIComponent(row.task_source_id)}`};
+  }
+  if (ref.kind === 'estimates-index') {
+    requireEstimateArchiveAccess(identity);
+    if (!isEstimateIndexReference(ref.sourceId)) throw Object.assign(new Error('Invalid estimate reference'),{status:400});
+    const row=await env.DB.prepare('SELECT i.canonical_id,i.estimate_number,i.client FROM estimate_index i JOIN task_estimate_refs t ON t.canonical_id=i.canonical_id WHERE t.reference = ?').bind(ref.sourceId).first();
+    if (row && await estimateIndexReference(row.canonical_id)!==ref.sourceId) throw Object.assign(new Error('Invalid estimate reference'),{status:409});
+    if (!row) throw Object.assign(new Error('Indexed estimate not found'),{status:404});
+    return {label:`Indexed estimate: ${text(row.estimate_number || row.client || 'Estimate','',200)}`,href:`/portal/estimate-index-record.html?record=${encodeURIComponent(ref.sourceId)}`};
+  }
+  if (ref.kind === 'estimates-archive') {
+    requireEstimateArchiveAccess(identity);
+    const row=await env.DB.prepare('SELECT id,estimate_number,subject FROM archive_messages WHERE id = ?').bind(ref.sourceId).first();
+    if (!row) throw Object.assign(new Error('Archived estimate not found'),{status:404});
+    return {label:`Archived estimate: ${text(row.estimate_number || row.subject || 'Estimate','',200)}`,href:`/tools/estimates.html?archive=${encodeURIComponent(row.id)}#estimate-archive`};
+  }
+  if (ref.kind === 'job-cards-archive') {
+    if (!identity?.oid || !identity?.upn) throw Object.assign(new Error('Authentication required'), { status: 401 });
+    const row = await getJobCardArchiveRecord(env,ref.sourceId);
+    return {label:taskArchiveJobLabel(row),href:`/jobs/?archive=${encodeURIComponent(row.record_id)}#job-card-scanned-archive`};
+  }
+  if (ref.kind === 'offsite-appointments') {
+    const row = await env.DB.prepare('SELECT id, work_date, site FROM offsite_appointments WHERE id = ?').bind(ref.sourceId).first();
+    if (!row) throw Object.assign(new Error('Off-site appointment not found'), { status: 404 });
+    return { label: `Off-site appointment: ${text(row.work_date, '', 40)} · ${text(row.site, '', 200)}`, href: `/calendar/?date=${encodeURIComponent(row.work_date)}&appointment=${encodeURIComponent(row.id)}` };
+  }
+  const source = ref.kind === 'offsite-clock' ? { table: 'offsite_clock_entries', id: 'entry_id' } : ref.kind === 'offsite-bookings' ? { table: 'offsite_bookings', id: 'booking_id' } : null;
+  if (!source) throw Object.assign(new Error('Unsupported source'), { status: 400 });
+  const row = await env.DB.prepare(`SELECT ${source.id} AS id, owner_oid, status, work_date, site FROM ${source.table} WHERE ${source.id} = ?`).bind(ref.sourceId).first();
+  if (!row) throw Object.assign(new Error('Off-site record not found'), { status: 404 });
+  if (row.owner_oid !== identity.oid && !(identity.canReviewOffsite === true && row.status === 'awaiting_approval')) throw Object.assign(new Error('Off-site record access is not permitted'), { status: 403 });
+  return { label: `Off-site ${ref.kind === 'offsite-clock' ? 'shift' : 'booking'}: ${text(row.work_date, '', 40)} · ${text(row.site, '', 200)}`, href: `/portal/offsite-record.html?kind=${encodeURIComponent(ref.kind)}&record=${encodeURIComponent(row.id)}` };
+}
+
+async function updateTaskProgress(env, identity, recordId, input) {
+  const existing = await env.DB.prepare('SELECT * FROM records WHERE record_id = ?').bind(recordId).first();
+  if (!existing) throw Object.assign(new Error('Task not found'), { status: 404 });
+  if (existing.status === 'Deleted') throw Object.assign(new Error('Task has been deleted'), { status: 410 });
+  if (!canUpdateTaskProgress(identity, existing)) throw Object.assign(new Error('Only the creator, assignee or an administrator can update progress'), { status: 403 });
+  const desired = input?.progress;
+  const expected = input?.expectedProgress;
+  if (!TASK_PROGRESS_VALUES.has(desired) || !TASK_PROGRESS_VALUES.has(expected)) throw Object.assign(new Error('A valid progress and previous progress are required'), { status: 400 });
+  const payload = payloadObject(existing);
+  const current = payload.taskProgress || 'to_do';
+  if (!TASK_PROGRESS_VALUES.has(current) || current !== expected) throw Object.assign(new Error('Task progress changed. Refresh and try again.'), { status: 409 });
+  if (desired === current) return { ok: true, record_id: recordId, progress: current, unchanged: true };
+  const changedAt = now();
+  const updated = { ...payload, taskProgress: desired, taskProgressUpdatedAt: changedAt, taskProgressUpdatedBy: identity.oid };
+  await persistManagedTaskPayload(env, identity, existing, updated, changedAt);
+  return { ok: true, record_id: recordId, progress: desired };
+}
+
+async function persistManagedTaskPayload(env, identity, existing, updated, changedAt) {
+  const recordId = existing.record_id;
+  const payload = payloadObject(existing);
+  const snapshot = JSON.stringify({ employee_name: existing.employee_name, kind: existing.kind, action: existing.action,
+    status: existing.status, start_date: existing.start_date, end_date: existing.end_date, record_date: existing.record_date,
+    submitted_at: existing.submitted_at, updated_at: existing.updated_at, issue: existing.issue, payload });
+  // The conditional mutation and its audit record share one transaction.
+  // A no-op/conflict must never leave an audit record for an update that did not happen.
+  const guard = [recordId, existing.owner_oid, existing.status, existing.payload_json, existing.record_date, existing.updated_at];
+  const mutation = env.DB.prepare(`UPDATE records SET payload_json = ?, updated_at = ? WHERE record_id = ? AND owner_oid = ? AND status = ? AND payload_json IS ? AND record_date IS ? AND updated_at IS ?`)
+    .bind(JSON.stringify(updated), changedAt, ...guard);
+  const audit = env.DB.prepare(`INSERT INTO record_versions (record_id, owner_oid, payload_json, changed_at, changed_by_oid)
+    SELECT ?, ?, ?, ?, ? WHERE changes()=1`).bind(recordId,existing.owner_oid,snapshot,changedAt,identity.oid);
+  const results = await env.DB.batch([mutation, audit]);
+  // D1 includes trigger side effects in meta.changes. The guarded UPDATE
+  // matches at most one record; a positive count therefore means it landed.
+  if (Number(results?.[0]?.meta?.changes || 0) < 1 || Number(results?.[1]?.meta?.changes || 0) !== 1) throw Object.assign(new Error('Task changed. Refresh and try again.'), { status: 409 });
+}
+
+async function updateTaskAssignment(env, identity, recordId, input) {
+  const existing = await env.DB.prepare('SELECT * FROM records WHERE record_id = ?').bind(recordId).first();
+  if (!existing) throw Object.assign(new Error('Task not found'), { status: 404 });
+  if (existing.status === 'Deleted') throw Object.assign(new Error('Task has been deleted'), { status: 410 });
+  if (!canUpdateTaskAssignment(identity, existing)) throw Object.assign(new Error('Task assignment is not permitted for this account'), { status: 403 });
+  if (typeof input?.assigneeUpn !== 'string' || typeof input?.expectedAssigneeUpn !== 'string') throw Object.assign(new Error('A valid assignee and previous assignee are required'), { status: 400 });
+  const payload = payloadObject(existing);
+  const current = text(payload.assigneeUpn, '', 320).toLowerCase();
+  const desired = text(input.assigneeUpn, '', 320).toLowerCase();
+  const expected = text(input.expectedAssigneeUpn, '', 320).toLowerCase();
+  if (current !== expected) throw Object.assign(new Error('Task assignment changed. Refresh and try again.'), { status: 409 });
+  try { validateTaskAudience({ taskVisibility: payload.taskVisibility, assigneeUpn: desired }, identity.taskStaffUpns); }
+  catch (error) { throw Object.assign(new Error(error.message), { status: 400 }); }
+  if (desired === current) return { ok: true, record_id: recordId, assignee_upn: current, unchanged: true };
+  const person = (identity.taskDirectory || staffDirectory(env)).find(entry => entry.upn === desired);
+  const changedAt = now();
+  const updated = { ...payload, assigneeUpn: desired, assignee: desired ? (person?.name || desired) : '', taskAssignmentUpdatedAt: changedAt, taskAssignmentUpdatedBy: identity.oid };
+  await persistManagedTaskPayload(env, identity, existing, updated, changedAt);
+  return { ok: true, record_id: recordId, assignee_upn: desired };
+}
+
 async function saveRecord(env, input, identity, existing = null) {
   const changed = existing && !sameRecord(existing, input);
   const writeVersion = async () => env.DB.prepare('INSERT INTO record_versions (record_id, owner_oid, payload_json, changed_at, changed_by_oid) VALUES (?, ?, ?, ?, ?)')
@@ -3448,12 +3947,20 @@ async function saveRecord(env, input, identity, existing = null) {
     return { created: true, changed: false };
   }
   if (['calendar', 'tasks'].includes(canonicalKind(existing.kind))) {
-    const result = await env.DB.prepare(`UPDATE records SET owner_upn = ?, employee_name = ?, kind = ?, action = ?, status = ?, start_date = ?, end_date = ?, record_date = ?, submitted_at = ?, updated_at = ?, issue = ?, payload_json = ? WHERE record_id = ? AND owner_oid = ? AND status = ?`)
-      .bind(input.ownerUpn, input.employeeName, input.kind, input.action, input.status, input.startDate, input.endDate, input.recordDate, input.submittedAt, input.updatedAt, input.issue, input.payloadJson, input.recordId, existing.owner_oid, existing.status).run();
-    if (Number(result?.meta?.changes ?? 0) < 1) {
-      throw Object.assign(new Error('The request changed while it was being saved. Refresh the calendar and try again.'), { status: 409 });
+    const taskGuard = canonicalKind(existing.kind) === 'tasks' ? ' AND payload_json IS ? AND record_date IS ? AND updated_at IS ?' : '';
+    const args = [input.ownerUpn, input.employeeName, input.kind, input.action, input.status, input.startDate, input.endDate, input.recordDate, input.submittedAt, input.updatedAt, input.issue, input.payloadJson, input.recordId, existing.owner_oid, existing.status];
+    if (taskGuard) args.push(existing.payload_json ?? null, existing.record_date ?? null, existing.updated_at ?? null);
+    const mutation = env.DB.prepare(`UPDATE records SET owner_upn = ?, employee_name = ?, kind = ?, action = ?, status = ?, start_date = ?, end_date = ?, record_date = ?, submitted_at = ?, updated_at = ?, issue = ?, payload_json = ? WHERE record_id = ? AND owner_oid = ? AND status = ?${taskGuard}`).bind(...args);
+    if (canonicalKind(existing.kind) === 'tasks' && changed) {
+      const snapshot=JSON.stringify({employee_name:existing.employee_name,kind:existing.kind,action:existing.action,status:existing.status,start_date:existing.start_date,end_date:existing.end_date,record_date:existing.record_date,submitted_at:existing.submitted_at,updated_at:existing.updated_at,issue:existing.issue,payload:payloadObject(existing)});
+      const audit=env.DB.prepare('INSERT INTO record_versions (record_id,owner_oid,payload_json,changed_at,changed_by_oid) SELECT ?,?,?,?,? WHERE changes()=1').bind(existing.record_id,existing.owner_oid,snapshot,now(),identity.oid);
+      const results=await env.DB.batch([mutation,audit]);
+      if (Number(results?.[0]?.meta?.changes || 0)<1 || Number(results?.[1]?.meta?.changes || 0)!==1) throw Object.assign(new Error('The request changed while it was being saved. Refresh and try again.'),{status:409});
+    } else {
+      const result=await mutation.run();
+      if (Number(result?.meta?.changes ?? 0)<1) throw Object.assign(new Error('The request changed while it was being saved. Refresh and try again.'),{status:409});
+      if (changed) await writeVersion();
     }
-    if (changed) await writeVersion();
     return { created: false, changed };
   }
   if (changed) await writeVersion();
@@ -3463,7 +3970,25 @@ async function saveRecord(env, input, identity, existing = null) {
 }
 
 async function deleteRecord(env, existing, identity) {
-  validatePortalRequestDeletion(existing);
+  validatePortalRequestDeletion(existing, identity);
+  if (canonicalKind(existing.kind) === 'tasks' && Object.hasOwn(payloadObject(existing), 'taskVisibility')) {
+    const changedAt = now();
+    const originalPayload = payloadObject(existing);
+    const providerSnapshot = JSON.stringify({ recordId: existing.record_id, ownerOid: existing.owner_oid, ownerUpn: existing.owner_upn,
+      employeeName: existing.employee_name, status: existing.status, recordDate: existing.record_date, payload: originalPayload });
+    const auditSnapshot = JSON.stringify({ employee_name: existing.employee_name, kind: existing.kind, action: existing.action, status: existing.status,
+      start_date: existing.start_date, end_date: existing.end_date, record_date: existing.record_date, submitted_at: existing.submitted_at,
+      updated_at: existing.updated_at, issue: existing.issue, payload: originalPayload });
+    const mutation = env.DB.prepare("UPDATE records SET status = 'Deleted', issue = ?, payload_json = '{}', updated_at = ? WHERE record_id = ? AND owner_oid = ? AND status = ? AND payload_json IS ? AND record_date IS ? AND updated_at IS ?")
+      .bind('Deleted by ' + identity.upn, changedAt, existing.record_id, existing.owner_oid, existing.status, existing.payload_json, existing.record_date, existing.updated_at);
+    const queue = env.DB.prepare("INSERT INTO task_sync_outbox (record_id, operation, snapshot_json, queued_at, updated_at) SELECT ?, 'delete', ?, ?, ? WHERE changes()=1")
+      .bind(existing.record_id, providerSnapshot, changedAt, changedAt);
+    const audit = env.DB.prepare('INSERT INTO record_versions (record_id, owner_oid, payload_json, changed_at, changed_by_oid) SELECT ?, ?, ?, ?, ? WHERE changes()=1')
+      .bind(existing.record_id, existing.owner_oid, auditSnapshot, changedAt, identity.oid);
+    const results = await env.DB.batch([mutation, queue, audit]);
+    if (!Array.isArray(results) || results.length !== 3 || results.some(result => Number(result?.meta?.changes || 0) !== 1)) throw Object.assign(new Error('Task changed. Refresh and try again.'), { status: 409 });
+    return { deleted: true, soft_deleted: true, sync_status: 'pending' };
+  }
   const deletableStatuses = new Set(['draft', 'pending delivery', 'delivery failed']);
   if (!identity.isAdmin && !deletableStatuses.has(String(existing.status || '').toLowerCase())) {
     throw Object.assign(new Error('Submitted records cannot be deleted'), { status: 409 });
@@ -4874,7 +5399,7 @@ function xeroInvoiceApiBase(settings) {
 
 async function xeroAccountingRequest(env, connection, path, options = {}) {
   const settings = xeroSettings(env);
-  const token = await refreshXeroAccessToken(env, connection, options.fetchImpl || fetch);
+  const token = await (options.tokenProvider ? options.tokenProvider(env,connection) : refreshXeroAccessToken(env, connection, options.fetchImpl || fetch));
   const response = await (options.fetchImpl || fetch)(`${xeroInvoiceApiBase(settings)}${path}`, {
     method: options.method || 'GET',
     headers: { ...xeroApiHeaders(token.accessToken, connection.tenant_id), ...(options.body ? { 'Content-Type': 'application/json' } : {}) },
@@ -5367,6 +5892,23 @@ async function syncXeroJobCard(request, env, identity, origin, recordId, lookup 
   return json({ ok: true, record: projectRow(updated, true, env), invoice }, 200, origin || '');
 }
 
+// D1 is authoritative for portal task IDs. Suppress provider copies of those
+// IDs even when the current user cannot see the D1 row; otherwise an older
+// unmarked provider copy could reintroduce a private task into all-history.
+async function removeShadowedUpstreamTasks(env, records) {
+  const items = Array.isArray(records) ? records : [];
+  const ids = [...new Set(items.filter(row => canonicalKind(row?.kind || row?.action) === 'tasks')
+    .map(row => text(row.source_record_id || row.record_id, '', MAX_RECORD_ID)).filter(Boolean))];
+  const localIds = new Set();
+  for (let start = 0; start < ids.length; start += 50) {
+    const batch = ids.slice(start, start + 50);
+    const placeholders = batch.map(() => '?').join(',');
+    const result = await env.DB.prepare(`SELECT record_id FROM records WHERE kind = 'tasks' AND record_id IN (${placeholders})`).bind(...batch).all();
+    for (const row of result.results || []) localIds.add(row.record_id);
+  }
+  return items.filter(row => canonicalKind(row?.kind || row?.action) !== 'tasks' || !localIds.has(text(row.source_record_id || row.record_id, '', MAX_RECORD_ID)));
+}
+
 async function listRecords(request, env, identity, payPeriods = defaultPayPeriods()) {
   const url = new URL(request.url);
   const sourceProbe = url.searchParams.get('source') === 'sharepoint-check';
@@ -5376,6 +5918,14 @@ async function listRecords(request, env, identity, payPeriods = defaultPayPeriod
   if (kind && !ALLOWED_KINDS.has(kind)) throw Object.assign(new Error('Record category is not supported'), { status: 400 });
   const limit = Math.min(Math.max(Number(url.searchParams.get('limit') || 200), 1), 1000);
   const offset = Math.min(Math.max(Number(url.searchParams.get('offset') || 0), 0), 1000000);
+  const taskCreatedOrder = kind === 'tasks' && url.searchParams.get('task_order') === 'created';
+  const taskAfter = url.searchParams.get('task_after');
+  let taskCursor = null;
+  if (taskAfter !== null) {
+    if (!taskCreatedOrder || offset !== 0) throw Object.assign(new Error('Invalid task history cursor'), { status: 400 });
+    try { taskCursor = JSON.parse(taskAfter); } catch (_) { throw Object.assign(new Error('Invalid task history cursor'), { status: 400 }); }
+    if (!Array.isArray(taskCursor) || taskCursor.length !== 2 || typeof taskCursor[0] !== 'string' || taskCursor[0].length > 100 || typeof taskCursor[1] !== 'string' || !taskCursor[1] || taskCursor[1].length > MAX_RECORD_ID) throw Object.assign(new Error('Invalid task history cursor'), { status: 400 });
+  }
   const payMonth = String(url.searchParams.get('payMonth') || '').trim();
   if (payMonth && !/^\d{4}-(0[1-9]|1[0-2])$/.test(payMonth)) throw Object.assign(new Error('Pay month must use YYYY-MM format'), { status: 400 });
   const monthPeriod = payMonth && payPeriods && typeof payPeriods.periodForMonth === 'function'
@@ -5433,11 +5983,32 @@ async function listRecords(request, env, identity, payPeriods = defaultPayPeriod
       : jobCardAdminAcrossKinds
         ? [identity.oid, identity.upn, limit]
         : (kind ? (viewAll ? [kind, limit] : [identity.oid, identity.upn, kind, limit]) : [identity.oid, identity.upn, limit]);
-  let pagedSql = sql.replace(/ORDER BY r\.updated_at DESC LIMIT \?/g, 'ORDER BY r.updated_at DESC, r.record_id ASC LIMIT ? OFFSET ?');
+  const scopedBindings = bindings.slice();
+  let scopedSql = sql;
+  // Include assigned and shared new tasks in otherwise owner-scoped queries.
+  // Then filter every role's results before pagination, including managers.
+  if (scopedSql.includes(ownRecords)) {
+    const sharedScope = sharedTaskScopePredicate(identity, identity.taskStaffUpns);
+    const at = scopedSql.indexOf(ownRecords);
+    const bindingIndex = (scopedSql.slice(0, at).match(/\?/g) || []).length + 2;
+    scopedSql = scopedSql.replace(ownRecords, `(${ownRecords} OR ${sharedScope.sql})`);
+    scopedBindings.splice(bindingIndex, 0, ...sharedScope.bindings);
+  }
+  const visibility = taskVisibilityPredicate(identity, identity.taskStaffUpns);
+  scopedSql = scopedSql.replace(' ORDER BY r.updated_at', ` AND ${visibility.sql} ORDER BY r.updated_at`);
+  scopedBindings.splice(scopedBindings.length - 1, 0, ...visibility.bindings);
+  let pagedSql = scopedSql.replace(/ORDER BY r\.updated_at DESC LIMIT \?/g, 'ORDER BY r.updated_at DESC, r.record_id ASC LIMIT ? OFFSET ?');
   if (kind === 'job-cards' && url.searchParams.get('excludeArchiveImports') === '1') {
     pagedSql = pagedSql.replace(' ORDER BY r.updated_at', " AND COALESCE(r.action, '') <> 'archive_import' ORDER BY r.updated_at");
   }
-  const queryBindings = bindings.slice(0, -1);
+  const queryBindings = scopedBindings.slice(0, -1);
+  if (taskCreatedOrder) {
+    if (taskCursor) {
+      pagedSql = pagedSql.replace(' ORDER BY r.updated_at', " AND (COALESCE(r.submitted_at,'') < ? OR (COALESCE(r.submitted_at,'') = ? AND r.record_id > ?)) ORDER BY r.updated_at");
+      queryBindings.push(taskCursor[0], taskCursor[0], taskCursor[1]);
+    }
+    pagedSql = pagedSql.replace('ORDER BY r.updated_at DESC, r.record_id ASC', "ORDER BY COALESCE(r.submitted_at,'') DESC, r.record_id ASC");
+  }
   if (monthPeriod) {
     const cycleStart = String(monthPeriod.start || '');
     const cycleEnd = String(monthPeriod.cycleEnd || monthPeriod.end || '');
@@ -5451,7 +6022,20 @@ async function listRecords(request, env, identity, payPeriods = defaultPayPeriod
   const includeSynthetic = identity.isAdmin && url.searchParams.get('includeSynthetic') === '1';
   const pageRows = result.results || [];
   const hasMoreLocalRecords = pageRows.length > limit;
-  const projectedLocalRecords = pageRows.slice(0, limit).map((row) => projectRow(row, true, env, payPeriods));
+  const projectedLocalRecords = pageRows.slice(0, limit).map((row) => ({ ...projectRow(row, true, env, payPeriods), ...(row.kind === 'tasks' ? { can_update_progress: canUpdateTaskProgress(identity, row), can_update_assignment: canUpdateTaskAssignment(identity, row), can_manage_task: canManageTask(identity, row), assigned_to_me: taskAssignedToIdentity(identity, row), task_body_truncated: typeof payloadObject(row).taskBody === 'string' && payloadObject(row).taskBody.trim().length > TASK_BODY_PREVIEW_CHARS } : {}) }));
+  // The latest outbox receipt is the only basis for saying Microsoft 365
+  // confirmed a task. Old rows without an operation remain untracked.
+  const taskIds = projectedLocalRecords.filter(row => row.kind === 'tasks' && row.task_visibility).map(row => row.source_record_id);
+  if (taskIds.length && taskSyncProvider(env, () => sharePointGraphToken(env))) {
+    const states = new Map();
+    for (let i=0; i<taskIds.length; i+=75) {
+      const batch = taskIds.slice(i,i+75);
+      const marks = batch.map(() => '?').join(',');
+      const syncRows = await env.DB.prepare(`SELECT o.record_id,o.state FROM task_sync_outbox o WHERE o.record_id IN (${marks}) AND o.id = (SELECT MAX(latest.id) FROM task_sync_outbox latest WHERE latest.record_id=o.record_id)`).bind(...batch).all();
+      for (const row of syncRows.results || []) states.set(row.record_id,row.state);
+    }
+    for (const row of projectedLocalRecords) if (row.kind === 'tasks' && row.task_visibility) row.task_sync_status = states.get(row.source_record_id) || 'untracked';
+  }
   const syntheticRecordCount = projectedLocalRecords.filter((row) => row.synthetic).length;
   let records = includeSynthetic ? projectedLocalRecords : projectedLocalRecords.filter((row) => !row.synthetic);
   const localRecordCount = records.length;
@@ -5484,7 +6068,7 @@ async function listRecords(request, env, identity, payPeriods = defaultPayPeriod
       upstreamSourceRowCount = result.records.length;
       upstreamNormalisedRecordCount = result.records.length;
       upstreamEmployeeMatchedRecordCount = result.records.length;
-      const upstreamRecords = result.records.filter((row) => !kind || canonicalKind(row.kind || row.action) === kind || (kind === 'timesheets' && canonicalKind(row.action) === 'submission'));
+      const upstreamRecords = await removeShadowedUpstreamTasks(env, result.records.filter((row) => !kind || canonicalKind(row.kind || row.action) === kind || (kind === 'timesheets' && canonicalKind(row.action) === 'submission')));
       upstreamRecordCount = upstreamRecords.length;
       const merged = deduplicateProviderRecords([...records, ...upstreamRecords]);
       const fingerprints = new Set();
@@ -5521,7 +6105,7 @@ async function listRecords(request, env, identity, payPeriods = defaultPayPeriod
             const employeeMatchedRows = normalisedRows.filter((row) => canReadHistoryRecord(identity, row));
             upstreamEmployeeMatchedRecordCount = employeeMatchedRows.length;
             const upstreamRecords = employeeMatchedRows.filter((row) => !kind || canonicalKind(row.kind || row.action) === kind || (kind === 'timesheets' && canonicalKind(row.action) === 'submission'));
-            const visibleUpstreamRecords = includeSynthetic ? upstreamRecords : upstreamRecords.filter((row) => !row.synthetic);
+            const visibleUpstreamRecords = await removeShadowedUpstreamTasks(env, includeSynthetic ? upstreamRecords : upstreamRecords.filter((row) => !row.synthetic));
             upstreamRecordCount = visibleUpstreamRecords.length;
             // Merge corrected copies that share a source ID. A later partial
             // correction must not erase valid days from an earlier copy.
@@ -5573,7 +6157,10 @@ async function listRecords(request, env, identity, payPeriods = defaultPayPeriod
   const completion = canViewAllTimesheets && (!kind || kind === 'timesheets')
     ? completionSummary(records, env)
     : null;
-  records.sort((a, b) => String(b.updated_at || b.submitted_at).localeCompare(String(a.updated_at || a.submitted_at)));
+  // Cursor pages are already in the same creation order used by the D1
+  // boundary. Re-sorting each page by updated_at gives the board a misleading
+  // order and makes neighbouring pages appear out of sequence.
+  if (!taskCreatedOrder) records.sort((a, b) => String(b.updated_at || b.submitted_at).localeCompare(String(a.updated_at || a.submitted_at)));
   return {
     records,
     meta: {
@@ -5590,6 +6177,7 @@ async function listRecords(request, env, identity, payPeriods = defaultPayPeriod
         offset,
         has_more: hasMoreLocalRecords,
         next_offset: hasMoreLocalRecords ? offset + limit : null,
+        next_task_cursor: taskCreatedOrder && hasMoreLocalRecords && pageRows[limit - 1] ? [String(pageRows[limit - 1].submitted_at || ''), String(pageRows[limit - 1].record_id)] : null,
         pay_month: payMonth || null
       },
       role: identity.isAdmin ? 'accounts-admin' : (identity.isSubmissionAdmin ? 'submissions-manager' : (identity.isHrAdmin ? 'accounts-hr' : (identity.isOperationsAdmin ? 'operations-admin' : (identity.isJobCardAdmin ? 'job-card-admin' : 'employee')))),
@@ -5649,7 +6237,73 @@ async function handle(request, env, ctx) {
     return json({theme: appearance.settings.theme, pages}, 200, origin || '');
   }
   const identity = await authenticate(request, env);
+  // Resolve the signed-in object ID to the active Entra directory for task
+  // access. A directory outage fails task access closed, without changing
+  // authorization for unrelated portal records.
+  if (env.TASK_DIRECTORY_FROM_ENTRA === 'true' && (url.pathname.startsWith('/api/tasks/') || url.pathname === '/api/history' || url.pathname === '/api/records' || url.pathname.startsWith('/api/records/'))) {
+    try { applyTaskDirectory(identity, await loadTaskDirectory(env, () => sharePointGraphToken(env))); }
+    catch (_) { identity.taskDirectoryVerified = false; identity.taskUpn = ''; identity.taskStaffUpns = []; }
+  }
   if (!env.DB) throw Object.assign(new Error('Protected storage is not configured'), { status: 503 });
+
+  if (url.pathname === '/api/tasks/legacy' && request.method === 'GET') {
+    if (!identity.isAdmin || identity.taskDirectoryVerified === false) throw Object.assign(new Error('Legacy task reconciliation is restricted to administrators'),{status:403});
+    const rows = await env.DB.prepare("SELECT r.*,m.assignee_upn AS management_assignee_upn,m.progress AS management_progress,m.version AS management_version FROM records r LEFT JOIN portal_task_management m ON m.record_id=r.record_id WHERE r.kind='tasks' AND r.status<>'Deleted' AND CASE WHEN json_valid(r.payload_json) AND json_type(r.payload_json)='object' THEN json_type(r.payload_json,'$.taskVisibility') IS NULL ELSE 0 END ORDER BY r.record_id LIMIT 101").all();
+    const values = rows.results || [];
+    const tasks = await Promise.all(values.slice(0,100).map(async row => ({record_id:row.record_id,title:text(payloadObject(row).title,'',500),assignee:text(payloadObject(row).assignee,'',320),management_assignee_upn:row.management_assignee_upn || '',management_progress:row.management_progress || '',management_version:row.management_version ?? null,revision:await taskRevision(row)})));
+    return json({tasks,has_more:values.length>100},200,origin || '');
+  }
+  if (url.pathname === '/api/tasks/legacy' && request.method === 'POST') {
+    return json({ok:true,...await migrateLegacyTask(env,identity,await readBoundedJson(request,4096))},200,origin || '');
+  }
+
+  if (url.pathname === '/api/tasks/sync' && request.method === 'GET') {
+    if (!identity.isAdmin) throw Object.assign(new Error('Task synchronization is restricted to administrators'), {status:403});
+    const provider = taskSyncProvider(env, () => sharePointGraphToken(env));
+    const attention = await env.DB.prepare("SELECT id,record_id,operation,state,updated_at,last_error FROM task_sync_outbox WHERE state IN ('unknown','failed','dispatching') ORDER BY id LIMIT 50").all();
+    return json({configured:Boolean(provider), counts:await taskSyncSummary(env.DB),attention:attention.results || []}, 200, origin || '');
+  }
+  if (url.pathname === '/api/tasks/sync/run' && request.method === 'POST') {
+    if (!identity.isAdmin) throw Object.assign(new Error('Task synchronization is restricted to administrators'), {status:403});
+    const provider = taskSyncProvider(env, () => sharePointGraphToken(env));
+    if (!provider) throw Object.assign(new Error('Task synchronization is not configured'), {status:503});
+    return json({ok:true,...await drainTaskSync(env.DB,provider)}, 200, origin || '');
+  }
+  if (url.pathname === '/api/tasks/sync/retry' && request.method === 'POST') {
+    if (!identity.isAdmin) throw Object.assign(new Error('Task synchronization is restricted to administrators'), {status:403});
+    const input = await readBoundedJson(request,4096);
+    return json({ok:true,...await retryFailedTaskSync(env.DB,input?.operationId)},200,origin || '');
+  }
+  if (url.pathname === '/api/tasks/sync/reconcile' && request.method === 'POST') {
+    if (!identity.isAdmin) throw Object.assign(new Error('Task synchronization is restricted to administrators'), {status:403});
+    const input = await readBoundedJson(request,4096);
+    const provider = taskSyncProvider(env, () => sharePointGraphToken(env));
+    return json({ok:true,...await reconcileTaskSyncOperation(env.DB,provider,input?.operationId)},200,origin || '');
+  }
+
+  if (url.pathname === '/api/enquiries/intake/queue/retry' && request.method === 'POST') {
+    if (!identity.isAdmin && !identity.isSubmissionAdmin) throw Object.assign(new Error('Enquiry queue is restricted to Accounts'), { status: 403 });
+    const result = await processEnquiryTaskQueue(env, [...csvSet(env.TASK_STAFF_UPNS)]);
+    if (!result.configured) throw Object.assign(new Error('Enquiry task conversion is not configured'), { status: 503 });
+    return json({ok:true,processed:result.processed,failed:result.failed},200,origin || '');
+  }
+
+  if (url.pathname === '/api/enquiries/intake/queue' && request.method === 'GET') {
+    if (!identity.isAdmin && !identity.isSubmissionAdmin) throw Object.assign(new Error('Enquiry queue is restricted to Accounts'), { status: 403 });
+    const totals = await env.DB.prepare("SELECT state,COUNT(*) AS count FROM enquiry_task_queue GROUP BY state").all();
+    const pending = await env.DB.prepare("SELECT enquiry_id,queued_at,attempts,last_attempt_at,last_error FROM enquiry_task_queue WHERE state='pending' ORDER BY queued_at,enquiry_id LIMIT 50").all();
+    const attentionRows = await env.DB.prepare("SELECT COUNT(*) AS failed, SUM(CASE WHEN last_error='Message exceeds task body limit' THEN 1 ELSE 0 END) AS oversized FROM enquiry_task_queue WHERE state='pending' AND last_error IS NOT NULL AND last_error<>''").all();
+    const attention = attentionRows.results?.[0];
+    const counts = {pending:0,created:0};
+    for (const item of totals.results || []) if (Object.hasOwn(counts,item.state)) counts[item.state] = Number(item.count || 0);
+    return json({counts,pending:pending.results || [],attention:{failed:Number(attention?.failed || 0),oversized:Number(attention?.oversized || 0)},has_more:counts.pending > 50,configured:enquiryTaskQueueConfig(env,[...csvSet(env.TASK_STAFF_UPNS)]).configured},200,origin || '');
+  }
+
+  if (url.pathname === '/api/enquiries/intake' && request.method === 'POST') {
+    const result = await ingestFlowEnquiry(request, env, identity, req => readBoundedJson(req, MAX_BODY_BYTES));
+    if (ctx && typeof ctx.waitUntil === 'function' && ['private','all_staff'].includes(env.ENQUIRY_TASK_VISIBILITY)) ctx.waitUntil(processEnquiryTaskQueue(env, [...csvSet(env.TASK_STAFF_UPNS)]).catch(() => null));
+    return json({ok:true,...result},result.created ? 201 : 200,origin || '');
+  }
 
   if (url.pathname === '/api/appearance' && request.method === 'GET') {
     return json({settings:await effectivePersonalAppearance(env.DB,identity)}, 200, origin || '');
@@ -5664,6 +6318,71 @@ async function handle(request, env, ctx) {
       canReviewOffsite: identity.canReviewOffsite === true,
       canManagePayMonthStarts: identity.canManagePayMonthStarts,
       roles: identity.assignedRoles || [] }, 200, origin || '');
+  }
+  const sharePointTaskTimesheet = url.pathname.match(/^\/api\/tasks\/timesheet-history\/([^/]+)$/);
+  let delegatedSharePointVerifier;
+  const prepareSharePointVerifier = () => (delegatedSharePointVerifier ||= createDelegatedSharePointVerifier({token:bearerToken(request,'X-GMT-SharePoint-Authorization'),viewerOid:identity.oid,siteId:env.SHAREPOINT_SITE_ID,listId:env.SHAREPOINT_TIMESHEET_LIST_ID}));
+  const verifySharePointItem = async itemId => {
+    return (await prepareSharePointVerifier())(itemId);
+  };
+  if (sharePointTaskTimesheet && request.method === 'GET') {
+    if (!(identity.taskStaffUpns || []).includes(identity.taskUpn === undefined ? identity.upn : identity.taskUpn)) throw Object.assign(new Error('Task records are restricted to staff'),{status:403});
+    const sourceId=decodeURIComponent(sharePointTaskTimesheet[1]);
+    const match=/^sharepoint-item-([1-9]\d{0,19})$/.exec(sourceId);
+    if (!match) throw Object.assign(new Error('Invalid SharePoint item'),{status:400});
+    await verifySharePointItem(match[1]);
+    const row=findSharePointTimesheet((await readSharePointHistory(env,identity,{itemId:match[1]})).records,sourceId);
+    return json({record:row,linked_reference_id:row.task_source_id},200,origin || '');
+  }
+  const indexedTaskEstimate = url.pathname.match(/^\/api\/tasks\/estimate-index\/([^/]+)$/);
+  if (indexedTaskEstimate && request.method === 'GET') {
+    requireEstimateArchiveAccess(identity);
+    const ref=decodeURIComponent(indexedTaskEstimate[1]);
+    if (!isEstimateIndexReference(ref)) throw Object.assign(new Error('Invalid estimate reference'),{status:400});
+    const row=await env.DB.prepare('SELECT i.canonical_id,i.estimate_number,i.client,i.client_email,i.reference,i.estimate_date,i.source,i.correlation_status FROM estimate_index i JOIN task_estimate_refs t ON t.canonical_id=i.canonical_id WHERE t.reference = ?').bind(ref).first();
+    if (row && await estimateIndexReference(row.canonical_id)!==ref) throw Object.assign(new Error('Invalid estimate reference'),{status:409});
+    if (!row) throw Object.assign(new Error('Indexed estimate not found'),{status:404});
+    const {canonical_id: ignored, ...safeRecord}=row;
+    return json({record:safeRecord,linked_reference_id:ref},200,origin || '');
+  }
+  if (url.pathname === '/api/tasks/link-candidates' && request.method === 'GET') return json(await taskLinkCandidates(request, env, identity, verifySharePointItem, prepareSharePointVerifier), 200, origin || '');
+  const authorizeTaskRelated = (recordId, actor, write) => authorizeManagedTaskForRelatedRecord(env, actor, recordId, write);
+  const taskAttachmentResult = await taskAttachmentsEndpoint(request, env, identity, authorizeTaskRelated, origin || '');
+  if (taskAttachmentResult) return taskAttachmentResult;
+  // Cache each exact item only within this request, never across users.
+  const taskHistoryPromises = new Map();
+  let taskHistoryTokenPromise;
+  const taskHistory = (config, actor, options) => {
+    const key=options?.itemId || '';
+    if (!taskHistoryPromises.has(key)) {
+      taskHistoryTokenPromise ||= sharePointGraphToken(config);
+      taskHistoryPromises.set(key,readSharePointHistory(config,actor,{...options,tokenPromise:taskHistoryTokenPromise}));
+    }
+    return taskHistoryPromises.get(key);
+  };
+  const taskInvoiceLookup=createTaskInvoiceLookup(getXeroInvoice,refreshXeroAccessToken);
+  const taskLinksResult = await taskRecordLinksEndpoint(request, env, identity, authorizeTaskRelated,
+    (actor, ref) => resolveTaskLinkedSource(env, actor, ref, taskInvoiceLookup, taskHistory, verifySharePointItem), readJson, origin || '');
+  if (taskLinksResult) return taskLinksResult;
+  const taskAssignmentMatch = url.pathname.match(/^\/api\/tasks\/([^/]+)\/assignment$/);
+  if (taskAssignmentMatch && request.method === 'POST') {
+    const taskId = decodeURIComponent(taskAssignmentMatch[1]);
+    const result = await updateTaskAssignment(env, identity, taskId, await readJson(request));
+    return json(result, 200, origin || '');
+  }
+  const taskProgressMatch = url.pathname.match(/^\/api\/tasks\/([^/]+)\/progress$/);
+  if (taskProgressMatch && request.method === 'POST') {
+    const taskId = decodeURIComponent(taskProgressMatch[1]);
+    const result = await updateTaskProgress(env, identity, taskId, await readJson(request));
+    return json(result, 200, origin || '');
+  }
+  if (url.pathname === '/api/tasks/staff' && request.method === 'GET') {
+    const staffUpns = identity.taskStaffUpns || [];
+    if (!staffUpns.length) throw Object.assign(new Error('Task staff directory is not configured'), { status: 503 });
+    if (!staffUpns.includes(identity.taskUpn === undefined ? identity.upn : identity.taskUpn)) throw Object.assign(new Error('Task staff directory is restricted to staff'), { status: 403 });
+    const knownNames = new Map((identity.taskDirectory || staffDirectory(env)).filter(entry => entry.upn).map(entry => [entry.upn, entry.name]));
+    const staff = staffUpns.map(upn => ({ upn, name: knownNames.get(upn) || upn })).sort((a, b) => a.name.localeCompare(b.name));
+    return json({ staff }, 200, origin || '');
   }
   const appointmentResponse = await offsiteAppointmentsEndpoint(request, env, identity, readJson);
   if (appointmentResponse) return json(appointmentResponse.body, appointmentResponse.status, origin || '');
@@ -5864,17 +6583,37 @@ async function handle(request, env, ctx) {
 
   if (url.pathname === '/api/records' && request.method === 'POST') {
     const payPeriods = await loadPayPeriods(env);
-    const body = await readJson(request);
+    const body = upgradeLegacyTaskCreation(await readJson(request), identity, env);
     if (body.action === 'pay_month_correction') validatePayMonthCorrection(body, new Date(), payPeriods, identity);
     const recordId = text(body.recordId || body.sourceRecordId || body.source_record_id || body.gmt_record_id, '', MAX_RECORD_ID);
     const existing = recordId ? await env.DB.prepare('SELECT * FROM records WHERE record_id = ?').bind(recordId).first() : null;
     if (existing && existing.status === 'Deleted') throw Object.assign(new Error('This record has been deleted'), { status: 409 });
+    if (!existing && canonicalKind(body.kind || body.type) === 'tasks') {
+      const roster = identity.taskStaffUpns || [];
+      if (!roster.length) throw Object.assign(new Error('Task staff directory is not configured'), { status: 503 });
+      if (!roster.includes(identity.taskUpn === undefined ? identity.upn : identity.taskUpn)) throw Object.assign(new Error('Task creation is restricted to staff'), { status: 403 });
+      if (!body.payload || !Object.hasOwn(body.payload, 'taskVisibility')) throw Object.assign(new Error('Task visibility is required'), { status: 400 });
+    }
+    const managedCreateRetry = existing && canonicalKind(existing.kind) === 'tasks' && canonicalKind(body.kind) === 'tasks'
+      && body.action === 'create_request' && Object.hasOwn(body.payload || {}, 'taskVisibility');
+    if (managedCreateRetry) {
+      if (existing.owner_oid !== identity.oid) throw Object.assign(new Error('This record is read-only for your account'), { status: 403 });
+      validatePortalRequestMutation(body, null, identity);
+      const proposed = normaliseInput(body, identity, null, env, payPeriods);
+      if (existing.payload_json !== proposed.payloadJson || (existing.record_date || '') !== proposed.recordDate) {
+        throw Object.assign(new Error('This task ID is already in use with different details. Refresh before trying again.'), { status: 409 });
+      }
+      return json({ ok: true, record_id: existing.record_id, created: false, replayed: true }, 200, origin || '');
+    }
     if (existing && !canEditRecord(identity, existing, new Date(), payPeriods)) throw Object.assign(new Error('This record is read-only for your account'), { status: 403 });
     if (existing?.action === 'archive_import') throw Object.assign(new Error('Scanned job-card records are managed through Accounts review'), { status: 409 });
     if (existing && existing.action === 'pay_month_correction' && body.action !== 'pay_month_correction') throw Object.assign(new Error('A pay-month correction cannot change record type'), { status: 400 });
     validatePortalRequestMutation(body, existing, identity);
     const input = normaliseInput(body, existing && (identity.isAdmin || identity.isSubmissionAdmin || (identity.isOperationsAdmin && existing.kind !== 'timesheets' && existing.kind !== 'clock') || (existing.kind === 'job-cards' && identity.isJobCardAdmin)) ? { ...identity, name: existing.employee_name } : identity, existing, env, payPeriods);
     const result = await saveRecord(env, input, identity, existing);
+    if (result.created && input.kind === 'enquiries' && ctx && typeof ctx.waitUntil === 'function' && ['private','all_staff'].includes(env.ENQUIRY_TASK_VISIBILITY)) {
+      ctx.waitUntil(processEnquiryTaskQueue(env, [...csvSet(env.TASK_STAFF_UPNS)]).catch(() => null));
+    }
     return json({ ok: true, record_id: input.recordId, ...result }, result.created ? 201 : 200, origin || '');
   }
 
@@ -5937,6 +6676,7 @@ async function handle(request, env, ctx) {
       const record = projectRow(existing, true, env, payPeriods);
       record.can_edit = ['timesheets', 'clock'].includes(canonicalKind(existing.kind)) && canEditRecord(identity, existing, new Date(), payPeriods);
       record.can_edit_record = canEditRecord(identity, existing, new Date(), payPeriods);
+      if (existing.kind === 'tasks') { record.can_update_progress = canUpdateTaskProgress(identity, existing); record.can_update_assignment = canUpdateTaskAssignment(identity, existing); if (canManageTask(identity, existing)) record.task_revision = await taskRevision(existing); }
       return json({ record, payload: payloadObject(existing) }, 200, origin || '');
     }
     if (existing.action === 'archive_import' && (request.method === 'PATCH' || request.method === 'DELETE')) return json({ error: 'Scanned job-card records are managed through Accounts review' }, 409, origin || '');
@@ -5944,6 +6684,7 @@ async function handle(request, env, ctx) {
       const payPeriods = await loadPayPeriods(env);
       if (!canEditRecord(identity, existing, new Date(), payPeriods)) return json({ error: 'This record is read-only for your account.' }, 403, origin || '');
       const body = await readJson(request);
+      if (canonicalKind(existing.kind) === 'tasks' && Object.hasOwn(payloadObject(existing), 'taskVisibility') && Object.hasOwn(body, 'expectedTaskRevision') && (typeof body.expectedTaskRevision !== 'string' || body.expectedTaskRevision !== await taskRevision(existing))) return json({ error: 'Task changed. Refresh and try again.' }, 409, origin || '');
       if (existing.action === 'pay_month_correction' && body.action !== 'pay_month_correction') return json({ error: 'A pay-month correction cannot change record type' }, 400, origin || '');
       if (existing.action === 'pay_month_correction') validatePayMonthCorrection(body, new Date(), payPeriods, identity);
       validatePortalRequestMutation(body, existing, identity);
@@ -5952,7 +6693,9 @@ async function handle(request, env, ctx) {
       return json({ ok: true, record_id: input.recordId, ...result }, 200, origin || '');
     }
     if (request.method === 'DELETE') {
-      if (identity.isSubmissionAdmin === true && !isOwnerRecord(identity, existing)) return json({ error: 'Submission managers can edit records but cannot delete another employee’s submission.' }, 403, origin || '');
+      const managedTask = canonicalKind(existing.kind) === 'tasks' && Object.hasOwn(payloadObject(existing), 'taskVisibility');
+      if (managedTask && url.searchParams.has('expectedTaskRevision') && url.searchParams.get('expectedTaskRevision') !== await taskRevision(existing)) return json({ error: 'Task changed. Refresh and try again.' }, 409, origin || '');
+      if (!managedTask && identity.isSubmissionAdmin === true && !isOwnerRecord(identity, existing)) return json({ error: 'Submission managers can edit records but cannot delete another employee’s submission.' }, 403, origin || '');
       // The calendar passes ?day for a single-day action. The record-level
       // soft delete below must never turn that request into a weekly delete.
       if (url.searchParams.has('day') && (existing.kind === 'timesheets' || existing.kind === 'clock')) {
@@ -5968,7 +6711,17 @@ async function handle(request, env, ctx) {
 export default {
   async fetch(request, env, ctx) {
     try {
-      return await handle(request, env, ctx);
+      const response = await handle(request, env, ctx);
+      // Task mutations only enqueue database operations. A bounded background
+      // drain never holds up the user's save or implies provider confirmation.
+      const path = new URL(request.url).pathname;
+      const taskMutation = request.method !== 'GET' && response.ok &&
+        (path === '/api/records' || path === '/api/tasks/legacy' || /^\/api\/records\/[^/]+$/.test(path) || /^\/api\/tasks\/[^/]+\/(?:progress|assignment)$/.test(path));
+      if (taskMutation && env.DB && ctx?.waitUntil) {
+        const provider = taskSyncProvider(env, () => sharePointGraphToken(env));
+        if (provider) ctx.waitUntil(drainTaskSync(env.DB,provider).catch(() => null));
+      }
+      return response;
     } catch (error) {
       const status = Number(error && error.status) || 500;
       const message = error?.publicMessage || (status >= 500 ? 'GMT portal service is temporarily unavailable' : (error.message || 'Request failed'));
@@ -5979,19 +6732,24 @@ export default {
 
   async scheduled(event, env, ctx) {
     const scheduledAt = new Date(Number(event?.scheduledTime || Date.now()));
-    if (!shouldDispatchNow(scheduledAt, env)) return;
-    ctx.waitUntil(dispatchQueued(env));
+    if (['private','all_staff'].includes(env.ENQUIRY_TASK_VISIBILITY)) ctx.waitUntil(processEnquiryTaskQueue(env, [...csvSet(env.TASK_STAFF_UPNS)]));
+    const provider = taskSyncProvider(env, () => sharePointGraphToken(env));
+    if (env.DB && provider) ctx.waitUntil(drainTaskSync(env.DB,provider).catch(() => null));
+    if (shouldDispatchNow(scheduledAt, env)) ctx.waitUntil(dispatchQueued(env));
   }
 };
 
 export {
   receivablesReconciliationEndpoint,
   syncXeroJobCard,
+  saveRecord,
   jobCardArchiveInvoiceLinkEndpoint,
   adminDispatchQueued,
   adminQueueStatus,
   normaliseInput,
   validatePortalRequestMutation,
+  upgradeLegacyTaskCreation,
+  migrateLegacyTask,
   validatePortalRequestDeletion,
   validateNoFutureWork,
   validatePayMonthCorrection,
@@ -6012,6 +6770,8 @@ export {
   readSharePointHistory,
   historyRecordFingerprint,
   listRecords,
+  removeShadowedUpstreamTasks,
+  resolveTaskLinkedSource,
   projectRow,
   canViewAllRecords,
   canViewRecord,
@@ -6031,6 +6791,7 @@ export {
   xeroInvoicePaymentStatus,
   xeroInvoiceMutationPolicy,
   xeroAccountingRequest,
+  refreshXeroAccessToken,
   listXeroInvoices,
   sharedReceivablesEndpoint,
   canonicalEstimateInput,
