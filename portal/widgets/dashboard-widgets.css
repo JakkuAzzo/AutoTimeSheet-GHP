@@ -71,3 +71,45 @@ html[data-gmt-theme="modern"] .gmt-widget-tabs [aria-selected="true"], html[data
 .gmt-calendar-filter-disclosure { margin-top:.35rem; }
 .gmt-calendar-filter-disclosure summary { cursor:pointer; color:#174d29; font-weight:700; }
 .gmt-calendar-filter-disclosure summary:focus-visible { outline:3px solid #bc8b12; outline-offset:3px; }
+
+/* Light dashboard preview: use the available width and keep the two panels aligned. */
+.gmt-widget-header { padding-inline:clamp(1rem,2vw,2.5rem); }
+html.portal-dashboard-document .portal-dashboard-main { max-width:none; width:100%; padding-inline:clamp(1rem,2vw,2.5rem); }
+@media (min-width:1001px) {
+  .gmt-dashboard-widgets { grid-template-columns:minmax(0,1.05fr) minmax(0,1fr); grid-template-rows:minmax(30rem,calc(100dvh - 24rem)) auto; align-items:stretch; }
+  .gmt-dashboard-tab-widget { min-height:0; overflow:auto; }
+  .gmt-dashboard-widgets .portal-dashboard-grid { display:flex; min-height:0; }
+  .gmt-dashboard-widgets .portal-calendar-preview { display:flex; flex:1; flex-direction:column; min-width:0; min-height:0; }
+  .gmt-dashboard-widgets .portal-calendar-month { flex:1; min-height:0; overflow:auto; }
+}
+/* Work cards use the same light palette as the rest of the dashboard. */
+.gmt-dashboard-tab-widget .portal-work-section { margin:0; padding:.25rem; color:#193e27; background:#fff; border:0; box-shadow:none; }
+.gmt-dashboard-tab-widget .portal-work-section .portal-section-heading h2,
+.gmt-dashboard-tab-widget .portal-work-card h2 { color:#123d1d; }
+.gmt-dashboard-tab-widget .portal-work-section .eyebrow { color:#456b4d; }
+.gmt-dashboard-tab-widget .portal-work-card { background:#f5f8f4; border:1px solid #d4e0d3; }
+.gmt-dashboard-tab-widget .portal-work-card p:not(.eyebrow),
+.gmt-dashboard-tab-widget .portal-notification-status { color:#42594a !important; }
+.gmt-dashboard-tab-widget .portal-task-progress-label span,
+.gmt-dashboard-tab-widget .portal-notification-bubble small { color:#42594a; }
+.gmt-dashboard-tab-widget .portal-task-progress-track { background:#d8e5d7; }
+.gmt-dashboard-tab-widget .portal-updates-task-link { color:#174d29; }
+.gmt-dashboard-tab-widget .portal-notification-bubble { color:#173e25; background:#fff; border-color:#c8dac8; }
+.gmt-dashboard-tab-widget .portal-notification-bubble:hover,
+.gmt-dashboard-tab-widget .portal-notification-bubble:focus-visible { background:#eaf3e8; outline-color:#8a711d; }
+.gmt-dashboard-tab-widget .portal-notification-kind { color:#6f5713; }
+.gmt-dashboard-tab-widget .portal-notification-empty { background:#fff; border-color:#c8dac8; }
+.gmt-dashboard-tab-widget .portal-notification-empty strong,
+.gmt-dashboard-tab-widget .portal-notification-empty small { color:#234932; }
+/* Decorative glyphs remain separate from the accessible button labels. */
+.gmt-dashboard-tab-widget .clock-actions button:not(.clock-full-day-button)::before { display:inline-block; margin-right:.35rem; font-size:1rem; }
+.gmt-dashboard-tab-widget [data-clock-action="clock_in"]::before { content:'↗'; }
+.gmt-dashboard-tab-widget [data-clock-action="lunch_start"]::before { content:'◷'; }
+.gmt-dashboard-tab-widget [data-clock-action="lunch_end"]::before { content:'↻'; }
+.gmt-dashboard-tab-widget [data-clock-action="clock_out"]::before { content:'↘'; }
+.gmt-dashboard-tab-widget [data-clock-action="absent"]::before { content:'✚'; }
+.gmt-dashboard-tab-widget .clock-actions button { background:#f3f7f1; border-color:#b8cdb6; color:#194328; }
+.gmt-dashboard-tab-widget .clock-actions [data-clock-action="lunch_start"],
+.gmt-dashboard-tab-widget .clock-actions [data-clock-action="lunch_end"] { background:#faf5e8; border-color:#d6c690; color:#5e4c17; }
+.gmt-dashboard-tab-widget .clock-actions [data-clock-action="absent"] { background:#f8eeee; border-color:#d8b9b3; color:#753e35; }
+.gmt-dashboard-tab-widget .clock-actions button[aria-pressed="true"] { background:#123d1d; border-color:#123d1d; color:#fff; }
