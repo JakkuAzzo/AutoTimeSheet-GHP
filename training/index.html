@@ -14,26 +14,20 @@
 <script defer src="../auth.js?v=portal-responsive-motion-20261015-v1"></script>
 <link rel="stylesheet" href="../responsive-tables.css?v=portal-responsive-motion-20261015-v1">
 <script defer src="../responsive-tables.js?v=portal-responsive-motion-20261015-v1"></script>
+<link rel="stylesheet" href="/portal/widgets/page-widgets.css?v=20261221">
+<script defer src="/portal/widgets/page-widgets.js?v=preview-20261221"></script>
+<script defer src="/portal/widgets/page-footer.js?v=20261221"></script>
 </head>
 <body>
-<header class="app-header">
-  <div class="brand-block">
-    <img src="../image.png" alt="GMT Electrical Services Ltd logo" class="site-logo">
-    <div>
-      <p class="eyebrow">93-95 Gloucester Rd, Croydon CR0 2DN</p>
-      <h1>Staff Portal Training</h1>
-      <p>Short guided demonstrations. Use the matching video before completing a live record.</p>
-    </div>
-  </div>
-  <nav class="header-actions"><a href="../portal/">Dashboard</a><a href="../timesheets/">Timesheets</a></nav>
-</header>
+<header class="app-header gmt-page-header"><a class="gmt-page-brand" href="/"><img src="/image.webp" alt="GMT Electrical Services Ltd" class="site-logo" width="180" height="55"></a><strong>Staff Portal</strong><nav class="gmt-page-nav" aria-label="Main navigation"><a href="/portal/">Dashboard</a><a href="/portal/submissions.html">My Submissions</a><a href="/timesheets/">Timesheets</a><a href="/jobs/">Job Cards</a><a href="/tasks/">Tasks</a><a href="/portal/#portal-calendar-title">Calendar</a></nav><nav class="gmt-page-account" aria-label="Account"><span data-portal-identity-name hidden></span><a href="/portal/account.html">My account</a><button type="button" id="portal-sign-out" hidden>Sign out</button></nav></header>
 <main class="app-main" hidden>
-  <section class="card training-intro" data-scroll-reveal>
+<div class="gmt-page-heading"><p class="eyebrow">GMT Staff Portal</p><h1>Training videos</h1><p>Short guided demonstrations. Use the matching video before completing a live record.</p></div>
+  <section data-gmt-widget="training-intro" class="card training-intro" data-scroll-reveal>
     <h2>Choose the task you need</h2>
     <p>These silent videos use training examples, show the cursor and highlight each control. Their on-screen prompts are part of the recording; open a text transcript below for a screen-reader-friendly version. Nothing shown in a video is sent to accounts.</p>
     <p class="small-text">All seven workflows are for signed-in staff. Administrator-only user management remains on the dashboard.</p>
   </section>
-  <section class="training-video-grid" data-scroll-reveal aria-label="Staff portal training videos">
+  <section data-gmt-widget="training-videos"><h2>Training videos</h2><div class="training-video-grid" data-scroll-reveal aria-label="Staff portal training videos">
     <article class="training-video-card" data-training-key="portal-profile" data-training-audience="all-staff">
       <h2>Using your portal profile</h2>
       <p>Review your GMT sign-in identity, display name and optional email for copies.</p>
@@ -125,7 +119,7 @@
         <li>The video uses a one-row synthetic fixture labelled TRAINING ONLY, not payroll history. It does not download an export or submit an audit.</li>
       </ol></details>
     </article>
-  </section>
+  </div></section>
 </main>
 </body>
 </html>

@@ -1,3 +1,5 @@
+import {readPersonalDesign, savePersonalDesign} from './personal-portal-design.js';
+import { readAppearance, manageAppearance, effectivePersonalAppearance } from './website-appearance.js';
 import { currentAnnouncement, manageAnnouncement } from './public-announcements.js';
 import { offsiteAppointmentsEndpoint } from './offsite-appointments.js';
 import { requestApprovalsEndpoint } from './request-approvals.js';
@@ -155,6 +157,7 @@ function tokenIdentity(claims, env) {
   const adminUpns = new Set([...csvSet(env.ADMIN_UPNS), ...csvSet(env.ADDITIONAL_ADMIN_UPNS)]);
   const adminOids = csvSet(env.ADMIN_OIDS);
   const adminGroups = csvSet(env.ADMIN_GROUP_IDS);
+  const engineerGroups = csvSet(env.ENGINEER_GROUP_IDS);
   const timesheetViewerUpns = csvSet(env.TIMESHEET_VIEWER_UPNS);
   const submissionsAdminUpns = csvSet(env.SUBMISSIONS_ADMIN_UPNS);
   const requestApproverUpns = csvSet(env.REQUEST_APPROVER_UPNS);
@@ -175,6 +178,7 @@ function tokenIdentity(claims, env) {
     aud: audienceValue(claims.aud),
     tid: tokenTenant,
     isAdmin,
+    isEngineer: groups.some((group) => engineerGroups.has(group)),
     isHrAdmin,
     isTimesheetViewer: timesheetViewerUpns.has(upn),
     isSubmissionAdmin,
@@ -5615,11 +5619,22 @@ async function handle(request, env, ctx) {
     if (!env.DB) throw Object.assign(new Error('Storage is not configured'), { status: 503 });
     return json({ announcement: await currentAnnouncement(env.DB) }, 200, origin || '');
   }
+  if (url.pathname === '/api/public/appearance' && request.method === 'GET') {
+    if (!env.DB) throw Object.assign(new Error('Storage is not configured'), {status:503});
+    const appearance = await readAppearance(env.DB);
+    const pages = Object.fromEntries(Object.entries(appearance.settings.pages).filter(([id]) => id.startsWith('public-')));
+    return json({theme: appearance.settings.theme, pages}, 200, origin || '');
+  }
   const identity = await authenticate(request, env);
   if (!env.DB) throw Object.assign(new Error('Protected storage is not configured'), { status: 503 });
 
+  if (url.pathname === '/api/appearance' && request.method === 'GET') {
+    return json({settings:await effectivePersonalAppearance(env.DB,identity)}, 200, origin || '');
+  }
+  if (url.pathname === '/api/personal-portal-design' && request.method === 'GET') return json(await readPersonalDesign(env.DB,identity), 200, origin || '');
+  if (url.pathname === '/api/personal-portal-design' && request.method === 'POST') return json(await savePersonalDesign(env.DB,identity,await readBoundedJson(request,4096)), 200, origin || '');
   if (url.pathname === '/api/access' && request.method === 'GET') {
-    return json({ cacheOwner: identity.oid, isAdmin: identity.isAdmin, isHrAdmin: identity.isHrAdmin, isXeroAdmin: identity.isXeroAdmin,
+    return json({ cacheOwner: identity.oid, isAdmin: identity.isAdmin, engineerAppearanceAvailable: csvSet(env.ENGINEER_GROUP_IDS).size > 0, isHrAdmin: identity.isHrAdmin, isXeroAdmin: identity.isXeroAdmin,
       isOperationsAdmin: identity.isOperationsAdmin, isJobCardAdmin: identity.isJobCardAdmin,
       canManageSubmissions: identity.isSubmissionAdmin === true,
       canReviewRequests: identity.canReviewRequests === true,
@@ -5636,6 +5651,7 @@ async function handle(request, env, ctx) {
   if (url.pathname === '/api/pay-month-starts' && ['GET', 'POST'].includes(request.method)) {
     return payMonthStartsEndpoint(request, env, identity, origin || '');
   }
+  if (url.pathname === '/api/admin/appearance' && ['GET', 'POST'].includes(request.method)) return json(await manageAppearance(request, env, identity, readJson), 200, origin || '');
   if (url.pathname === '/api/admin/announcement' && ['GET', 'POST'].includes(request.method)) return json(await manageAnnouncement(request, env, identity, readJson), 200, origin || '');
   if (url.pathname === '/api/admin/users' && ['GET', 'POST'].includes(request.method)) return adminUsersEndpoint(request, env, identity, origin || '');
 

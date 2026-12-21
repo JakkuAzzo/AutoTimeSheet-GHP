@@ -10,6 +10,12 @@
   --gmt-scroll-offset: 4rem;
   --gmt-page-top-height: 148px;
 }
+html[data-gmt-theme="heritage"] { --green:#244832; --green-2:#3c6349; --gold:#9f7125; }
+html[data-gmt-theme="modern"] { --green:#123c36; --green-2:#276154; --gold:#aa7b17; }
+[data-gmt-widget^="public-"] { width:clamp(min(100%,30rem),var(--gmt-widget-width,100%),100%); max-width:100%; min-height:var(--gmt-widget-height,0); }
+[data-gmt-widget^="public-"][data-gmt-widget-style="soft"] { box-shadow:0 8px 22px rgba(18,61,29,.12); }
+[data-gmt-widget^="public-"][data-gmt-widget-style="outlined"] { outline:2px solid #547c5e; outline-offset:-2px; }
+@media(max-width:760px) { [data-gmt-widget^="public-"] { width:100%; min-height:0; } }
 
 * { box-sizing: border-box; }
 

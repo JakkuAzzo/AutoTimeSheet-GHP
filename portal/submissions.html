@@ -15,15 +15,16 @@
 <script defer src="auth.js?v=portal-responsive-motion-20261015-v1"></script>
 <link rel="stylesheet" href="../responsive-tables.css?v=portal-responsive-motion-20261015-v1">
 <script defer src="../responsive-tables.js?v=portal-responsive-motion-20261015-v1"></script>
+<link rel="stylesheet" href="/portal/widgets/page-widgets.css?v=20261221">
+<script defer src="/portal/widgets/page-widgets.js?v=preview-20261221"></script>
+<script defer src="/portal/widgets/page-footer.js?v=20261221"></script>
 </head>
 <body>
-<header class="app-header portal-header">
-  <div class="brand-block"><img src="../image.webp" alt="GMT Electrical Services Ltd logo" class="site-logo" width="1536" height="1024"><div><p class="eyebrow">GMT Staff Portal</p><h1>Submitted documents</h1><p class="portal-header-subtitle">Your authorised GMT records in one place</p></div></div>
-  <nav class="header-actions" aria-label="Submitted documents navigation"><a href="index.html">Dashboard</a><span class="portal-identity-name" data-portal-identity-name hidden></span><button type="button" id="portal-sign-out" hidden>Sign out</button></nav>
-</header>
+<header class="app-header gmt-page-header"><a class="gmt-page-brand" href="/"><img src="/image.webp" alt="GMT Electrical Services Ltd" class="site-logo" width="180" height="55"></a><strong>Staff Portal</strong><nav class="gmt-page-nav" aria-label="Main navigation"><a href="/portal/">Dashboard</a><a href="/portal/submissions.html" aria-current="page">My Submissions</a><a href="/timesheets/">Timesheets</a><a href="/jobs/">Job Cards</a><a href="/tasks/">Tasks</a><a href="/portal/#portal-calendar-title">Calendar</a></nav><nav class="gmt-page-account" aria-label="Account"><span data-portal-identity-name hidden></span><a href="/portal/account.html">My account</a><button type="button" id="portal-sign-out" hidden>Sign out</button></nav></header>
 <main class="app-main estimate-main" hidden>
-  <section class="estimate-intro card submissions-intro" data-scroll-reveal><div><p class="portal-card-kicker">Identity-filtered workspace</p><h2>Shared work history</h2><p>Choose a pay month or record type below. Access and edit actions follow your signed-in GMT permissions.</p></div><span class="estimate-status-chip">Protected history</span></section>
-  <section class="card estimate-history-panel pay-month-workspace" data-scroll-reveal aria-labelledby="submissions-title">
+<div class="gmt-page-heading"><p class="eyebrow">GMT Staff Portal</p><h1>My Submissions</h1><p>Your authorised GMT records in one place</p></div>
+  <section data-gmt-widget="submissions-intro" class="estimate-intro card submissions-intro" data-scroll-reveal><div><p class="portal-card-kicker">Identity-filtered workspace</p><h2>Shared work history</h2><p>Choose a pay month or record type below. Access and edit actions follow your signed-in GMT permissions.</p></div><span class="estimate-status-chip">Protected history</span></section>
+  <section data-gmt-widget="submissions-records" class="card estimate-history-panel pay-month-workspace" data-scroll-reveal aria-labelledby="submissions-title">
     <div class="estimate-preview-toolbar"><div><p class="portal-card-kicker">Pay month workspace</p><h2 id="submissions-title">Timesheets and records</h2></div><div class="submissions-toolbar-actions"><button type="button" id="submissions-delivery-trigger" class="secondary" aria-haspopup="dialog" aria-controls="submissions-delivery-dialog" hidden>Correction delivery status</button><button type="button" id="submissions-refresh" class="secondary">Refresh</button></div></div>
     <div class="portal-history-toolbar"><p id="submissions-status" class="small-text" role="status">Loading authorised records…</p></div>
     <p id="submissions-admin-timesheet-notice" class="portal-history-warning" hidden></p>
@@ -43,7 +44,8 @@
       <label class="portal-history-filter">Day <input id="submissions-day" type="date" aria-label="Filter by day"></label>
     </div>
     <div class="pay-month-layout">
-      <section class="pay-month-list-panel" aria-label="Pay month list">
+      <section data-gmt-widget="submissions-list-panel" class="pay-month-list-panel" aria-label="Pay month list">
+        <h2>Record list</h2>
         <div class="pay-month-list-heading"><div><p class="portal-card-kicker" data-pay-month-list-kicker>Pay month list</p><h3 id="pay-month-list-title">Available sheets</h3></div><span id="pay-month-list-count" class="small-text"></span></div>
         <div id="submissions-list" class="estimate-history-list submissions-record-list pay-month-list" aria-label="Pay month and record list" aria-live="polite"></div>
         <div class="pay-month-bulk-download" aria-label="Download timesheets by team">
@@ -56,7 +58,7 @@
           <span id="download-team-sheets-status" class="small-text" role="status" aria-live="polite"></span>
         </div>
       </section>
-      <article id="submissions-preview" class="estimate-paper estimate-history-preview pay-month-preview" aria-live="polite"><p class="small-text">Select a pay month to preview its combined daily rows.</p></article>
+      <section data-gmt-widget="submissions-preview-panel" aria-labelledby="submissions-preview-heading"><h2 id="submissions-preview-heading">Submission details</h2><article id="submissions-preview" class="estimate-paper estimate-history-preview pay-month-preview" aria-live="polite"><p class="small-text">Select a pay month to preview its combined daily rows.</p></article></section>
     </div>
   </section>
 </main>
