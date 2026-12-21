@@ -1,11 +1,29 @@
 // Directory membership comes from Microsoft Graph, never from client-supplied
 // names or addresses. Cache briefly; an incomplete page is never accepted.
 const directoryCache = new Map();
+function taskRoster(env) {
+  const roster = new Set();
+  for (const raw of [env.STAFF_DIRECTORY_JSON, env.TASK_STAFF_DIRECTORY_EXTRA_JSON]) {
+    if (!raw) continue;
+    let entries;
+    try { entries = JSON.parse(raw); } catch (_) { throw new Error('Task roster is unavailable'); }
+    if (!Array.isArray(entries)) throw new Error('Task roster is unavailable');
+    for (const entry of entries) {
+      if (!entry || typeof entry !== 'object') continue;
+      const upn = String(entry.upn || entry.email || entry.employee_upn || '').trim().toLowerCase();
+      if (upn && upn.length <= 320) roster.add(upn);
+    }
+  }
+  if (!roster.size) throw new Error('Task roster is unavailable');
+  return roster;
+}
 export async function loadTaskDirectory(env, getToken, fetcher = fetch) {
   const key = `${String(env.ENTRA_TENANT_ID || '').toLowerCase()}:${String(env.SHAREPOINT_GRAPH_CLIENT_ID || '').toLowerCase()}`;
   if (!env.ENTRA_TENANT_ID || !env.SHAREPOINT_GRAPH_CLIENT_ID || typeof getToken !== 'function') throw new Error('Task directory is unavailable');
+  const roster = taskRoster(env);
+  const eligible = users => users.filter(user => roster.has(user.upn));
   const cached = directoryCache.get(key);
-  if (cached && cached.expiresAt > Date.now()) return cached.users;
+  if (cached && cached.expiresAt > Date.now()) return eligible(cached.users);
   const token = await getToken();
   let next = 'https://graph.microsoft.com/v1.0/users?$select=id,displayName,userPrincipalName,accountEnabled&$top=999';
   const users = [], ids = new Set(), upns = new Set();
@@ -29,7 +47,7 @@ export async function loadTaskDirectory(env, getToken, fetcher = fetch) {
   }
   if (next) throw new Error('Task directory is incomplete');
   directoryCache.set(key,{users,expiresAt:Date.now()+60000});
-  return users;
+  return eligible(users);
 }
 
 export function applyTaskDirectory(identity, users) {
