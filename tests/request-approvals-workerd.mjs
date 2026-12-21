@@ -99,6 +99,8 @@ try {
   assert.equal(edit.status, 200, await edit.text());
   const editedTask = (await (await fetch(base + '/api/portal-tasks', {headers:employeeHeaders})).json()).tasks.find(item=>item.source_record_id==='synthetic-managed');
   assert.equal(editedTask.task_title, 'Edited synthetic');
+  const emptyAssignee = await fetch(base + '/api/portal-tasks/synthetic-managed/assignment', {method:'POST',headers:employeeHeaders,body:JSON.stringify({version:editedTask.task_version,assigneeUpn:''})});
+  assert.equal(emptyAssignee.status, 400);
   const assign = await fetch(base + '/api/portal-tasks/synthetic-managed/assignment', {method:'POST',headers:employeeHeaders,body:JSON.stringify({version:editedTask.task_version,assigneeUpn:'owner@example.test'})});
   assert.equal(assign.status, 200, await assign.text());
   assert.equal((await (await fetch(base + '/api/portal-tasks', {headers:employeeHeaders})).json()).tasks.some(item=>item.source_record_id==='synthetic-managed'), false);
