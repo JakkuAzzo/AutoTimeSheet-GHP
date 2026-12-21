@@ -188,7 +188,7 @@ function updateDayDateLimit(card) {
 function isUntouchedWeekendRow(row) {
   if (typeof timesheetRowPolicy.isUntouchedWeekendRow === 'function') return timesheetRowPolicy.isUntouchedWeekendRow(row);
   if (!row || !isWeekendDate(row.date) || row.weekendEdited === true) return false;
-  return ['08:00', '09:00'].includes(row.start || '09:00')
+  return (!row.start || row.start === '08:00' || (row.start === '09:00' && row.weekendEdited === false))
     && (row.finish || '17:00') === '17:00'
     && Number(row.lunchMinutes || 0) === 0
     && (row.absenceStatus || 'NA') === 'NA'
