@@ -12,6 +12,7 @@
   var statisticsEmployee = document.getElementById("portal-statistics-employee");
   var statisticsEmployeeLabel = document.getElementById("portal-statistics-employee-label");
   var statisticsAdmin = false;
+  var canReviewRequests = false;
   var statisticsRetry = document.querySelector('[data-dashboard-retry="statistics"]');
   var notificationRecords = [];
   var notificationDialog = null;
@@ -401,6 +402,7 @@
     if (kind === "Task") parts.push(payload.jobReference || record.job_reference || "Task");
     if (kind === "Enquiry") parts.push(payload.requestType || record.request_type || "General enquiry", payload.message || record.message || "");
     if (kind === "Calendar") parts.push(payload.type || record.event_type || "Calendar request", payload.date || record.event_date || record.record_date || "");
+    if (canReviewRequests && (kind === "Calendar" || kind === "Task")) parts.push(record.employee_name || payload.owner || "");
     if (kind === "Job card") parts.push(payload.client || record.client || "Job card");
     if (kind === "Estimate") parts.push(payload.company || record.client_company || "Estimate");
     if (kind === "Timesheet" || kind === "Clock / break") parts.push(record.record_date || record.start_date || "Timesheet");
@@ -455,14 +457,21 @@
       var kind = notificationKind(record, payload);
       return kind !== "Timesheet" && kind !== "Clock / break";
     }).slice().sort(function (left, right) {
-      return String(right.updated_at || right.submitted_at || "").localeCompare(String(left.updated_at || left.submitted_at || ""));
+      function pendingRequest(record) {
+        var kind = notificationKind(record, payloadFor(record));
+        return canReviewRequests && (kind === "Calendar" || kind === "Task") && /^pending approval$/i.test(String(record.status || "").trim());
+      }
+      var priority = Number(pendingRequest(right)) - Number(pendingRequest(left));
+      return priority || String(right.updated_at || right.submitted_at || "").localeCompare(String(left.updated_at || left.submitted_at || ""));
     });
     notificationRecords = availableNotifications.slice(0, 8);
     if (notificationStatus) {
       if (!availableNotifications.length) {
         notificationStatus.textContent = "No new notifications.";
       } else if (availableNotifications.length > notificationRecords.length) {
-        notificationStatus.textContent = "Showing the 8 most recent of " + availableNotifications.length + " updates.";
+        notificationStatus.textContent = canReviewRequests
+          ? "Showing 8 of " + availableNotifications.length + " updates, with pending requests first."
+          : "Showing the 8 most recent of " + availableNotifications.length + " updates.";
       } else {
         notificationStatus.textContent = "Showing " + availableNotifications.length + " recent update" + (availableNotifications.length === 1 ? "." : "s.");
       }
@@ -596,6 +605,7 @@
     try {
       var access = typeof window.GMTPortalApi.access === 'function' ? await window.GMTPortalApi.access().catch(function () { return null; }) : null;
       statisticsAdmin = Boolean(access && (access.isAdmin || access.canManageSubmissions));
+      canReviewRequests = statisticsAdmin;
       var body = await window.GMTPortalApi.history("all", { limit: 500 });
       if (!body || typeof body !== "object" || !Array.isArray(body.records)) throw new Error("History response was not valid");
       renderNotifications(body.records);
