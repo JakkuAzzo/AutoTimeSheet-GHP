@@ -84,7 +84,7 @@ try {
   assert.equal(task.fields.gmt_type, 'task');
   assert.equal(task.fields._cc, 'acc.gmtelect@outlook.com', 'calendar recipients are not added to task requests');
   assert.equal(task.fields.gmt_action, 'create_request');
-  assert.equal(task.fields.gmt_status, 'Pending approval');
+  assert.equal(task.fields.gmt_status, 'Active');
   assert.equal(task.fields.gmt_employee, 'Unlicensed Engineer');
   assert.equal(task.fields.gmt_requester_upn, 'unlicensed.engineer@gmt-services.co.uk');
   assert.equal(task.fields.gmt_schema_version, '1');
@@ -94,6 +94,7 @@ try {
   assert.equal(task.fields.gmt_submitted_at, task.fields.submitted_at);
   assert.equal(task.fields.task_id, task.fields.gmt_record_id, 'D1 and FormSubmit task requests use the same stable record ID');
   assert.equal(await page.evaluate(() => window.__savedRecords[0].recordId), task.fields.gmt_record_id);
+  assert.equal(await page.evaluate(() => window.__savedRecords[0].status), 'Active', 'new tasks are active in protected history');
   assert.equal(await page.evaluate(() => window.__savedRecords[0].submittedAt), task.fields.gmt_submitted_at);
   assert.equal(await page.evaluate(() => window.__updatedRecords.length), 0, 'request submission does not rewrite D1 status based on a hidden form submit');
   assert.equal(await page.locator('[data-task-move], [data-task-delete]').count(), 0, 'the static portal must not expose local task status controls');

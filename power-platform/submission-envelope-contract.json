@@ -124,7 +124,7 @@
       "gmt_year",
       "gmt_month"
     ],
-    "initialStatus": "Pending approval"
+    "initialStatus": "Active"
   },
   "calendar": {
     "required": [
