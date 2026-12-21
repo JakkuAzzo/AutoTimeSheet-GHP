@@ -1000,11 +1000,13 @@ function upgradeLegacyTaskCreation(body, identity, env) {
   if (canonicalKind(body?.kind || body?.type) !== 'tasks' || String(body?.action || '').toLowerCase() !== 'create_request') return body;
   const payload = body.payload && typeof body.payload === 'object' && !Array.isArray(body.payload) ? body.payload : {};
   if (Object.hasOwn(payload, 'taskVisibility')) return body;
-  const supplied = typeof payload.assignee === 'string' ? payload.assignee.trim().toLowerCase() : '';
+  const suppliedUpn = typeof payload.assigneeUpn === 'string' ? payload.assigneeUpn.trim().toLowerCase() : '';
+  const suppliedName = typeof payload.assignee === 'string' ? payload.assignee.trim().toLowerCase() : '';
   const roster = new Set(identity?.taskStaffUpns || []);
   const people = (identity?.taskDirectory || staffDirectory(env || {})).filter(person => roster.has(person.upn));
-  const matches = supplied ? people.filter(person => person.upn === supplied || String(person.name || '').trim().toLowerCase() === supplied) : [];
-  if (supplied && matches.length !== 1) throw Object.assign(new Error('Refresh Tasks and choose an assignee from the staff list'), {status:400});
+  const matches = suppliedUpn ? people.filter(person => person.upn === suppliedUpn) : suppliedName ? people.filter(person => person.upn === suppliedName || String(person.name || '').trim().toLowerCase() === suppliedName) : [];
+  if ((suppliedUpn || suppliedName) && matches.length !== 1) throw Object.assign(new Error('Refresh Tasks and choose an assignee from the staff list'), {status:400});
+  if (suppliedUpn && suppliedName && suppliedName !== suppliedUpn && suppliedName !== String(matches[0]?.name || '').trim().toLowerCase()) throw Object.assign(new Error('Refresh Tasks and choose an assignee from the staff list'), {status:400});
   return {...body,payload:{...payload,taskVisibility:'all_staff',assigneeUpn:matches[0]?.upn || '',assignee:matches[0]?.name || ''}};
 }
 
