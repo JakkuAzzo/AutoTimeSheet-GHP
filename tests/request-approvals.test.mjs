@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import worker, { normaliseInput } from '../cloudflare-worker/src/index.js';
+import worker, { normaliseInput, staffDirectory } from '../cloudflare-worker/src/index.js';
 
 const db = new DatabaseSync(':memory:');
 db.exec(await readFile(new URL('../cloudflare-worker/schema.sql', import.meta.url), 'utf8'));
@@ -43,12 +43,16 @@ const tokens = { admin: await token('admin@example.test', 'admin-oid'), accounts
 const oldFetch = globalThis.fetch;
 globalThis.fetch = async url => String(url).includes('/discovery/v2.0/keys') ? new Response(JSON.stringify({ keys: [jwk] })) : oldFetch(url);
 const env = { DB: d1, ENTRA_TENANT_ID: tenant, ENTRA_AUDIENCES: audience, ADMIN_UPNS: 'admin@example.test', SUBMISSIONS_ADMIN_UPNS: 'accounts@example.test', REQUEST_APPROVER_UPNS: 'reviewer@example.test' };
-env.STAFF_DIRECTORY_JSON = JSON.stringify([{name:'Employee',upn:'employee@example.test'}, {name:'Other',upn:'other@example.test'}, {name:'Reviewer',upn:'reviewer@example.test'}]);
+env.STAFF_DIRECTORY_JSON = JSON.stringify([{name:'Employee',upn:'employee@example.test'}, {name:'Other',upn:'other@example.test'}]);
+env.TASK_STAFF_DIRECTORY_EXTRA_JSON = JSON.stringify([{name:'Reviewer',upn:'reviewer@example.test'}, {name:'Duplicate',upn:'OTHER@example.test'}]);
 async function call(who, path, method = 'GET', body) {
   const response = await worker.fetch(new Request('https://portal.example.test' + path, { method, headers: { authorization: 'Bearer ' + tokens[who], ...(body ? { 'content-type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) }), env);
   return { status: response.status, body: await response.json() };
 }
 try {
+  const taskStaff = (await call('employee', '/api/portal-tasks/staff')).body.staff;
+  assert.deepEqual(taskStaff.map(person => person.upn).sort(), ['employee@example.test','other@example.test','reviewer@example.test'], 'task-only staff are selectable and duplicates are removed');
+  assert.equal(staffDirectory(env).some(person => person.upn === 'reviewer@example.test'), false, 'task-only additions do not alter attendance roster');
   assert.equal((await call('employee', '/api/request-approvals')).status, 403);
   const existing = { record_id:'existing-calendar', kind:'calendar', owner_oid:'employee-oid', owner_upn:'employee@example.test', payload_json:'{"requestCategory":"time_off"}' };
   const edited = normaliseInput({ recordId:'existing-calendar', kind:'calendar', action:'update_request', payload:{title:'Edited',date:'2099-01-01'} }, {oid:'employee-oid',upn:'employee@example.test'}, existing);
