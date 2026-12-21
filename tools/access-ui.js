@@ -39,6 +39,7 @@
   }
 
   function hideRestrictedCards() {
+    setCardVisible("website-announcements", false);
     setCardVisible("estimates", false);
     setCardVisible("job-cards", false);
     setCardVisible("invoices", false);
@@ -55,6 +56,7 @@
     var isJobCardAdmin = isAdmin || access.isJobCardAdmin === true;
     var canSeeJobCards = !isHrAdmin || isAdmin || isOperationsAdmin || isJobCardAdmin;
 
+    setCardVisible("website-announcements", isAdmin);
     setCardVisible("estimates", isAdmin);
     setCardVisible("job-cards", canSeeJobCards);
     setCardVisible("invoices", isXeroAdmin);
