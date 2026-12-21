@@ -41,7 +41,6 @@
   function hideRestrictedCards() {
     setCardVisible("estimates", false);
     setCardVisible("job-cards", false);
-    setCardVisible("tasks", false);
     setCardVisible("invoices", false);
     setCardVisible("receivables", false);
     syncToolGroups();
@@ -55,11 +54,9 @@
     var isOperationsAdmin = isAdmin || access.isOperationsAdmin === true;
     var isJobCardAdmin = isAdmin || access.isJobCardAdmin === true;
     var canSeeJobCards = !isHrAdmin || isAdmin || isOperationsAdmin || isJobCardAdmin;
-    var canSeeTasks = !isHrAdmin || isAdmin || isOperationsAdmin;
 
     setCardVisible("estimates", isAdmin);
     setCardVisible("job-cards", canSeeJobCards);
-    setCardVisible("tasks", canSeeTasks);
     setCardVisible("invoices", isXeroAdmin);
     setCardVisible("receivables", isXeroAdmin);
     setDescription("job-cards", isJobCardAdmin
