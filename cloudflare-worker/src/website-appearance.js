@@ -71,7 +71,7 @@ export async function effectivePersonalAppearance(db, identity) {
 export async function manageAppearance(request, env, identity, readJson) {
   if (!identity?.isAdmin) throw Object.assign(new Error('Website appearance is restricted to portal administrators'), {status:403});
   const requestedAudience=new URL(request.url).searchParams.get('audience') || 'all';
-  if (!['all','admins','engineers'].includes(requestedAudience) || (requestedAudience === 'engineers' && !String(env.ENGINEER_GROUP_IDS || '').trim())) fail('Choose a configured appearance audience');
+  if (!['all','admins','engineers'].includes(requestedAudience) || (requestedAudience === 'engineers' && !String(env.ENGINEER_GROUP_IDS || '').split(',').some(id => id.trim()))) fail('Choose a configured appearance audience');
   if (request.method === 'GET') return requestedAudience==='all' ? readAppearance(env.DB) : readAudienceAppearance(env.DB,requestedAudience);
   const body = await readJson(request);
   if (!Number.isSafeInteger(body.version) || body.version < 0) fail('Invalid version');
