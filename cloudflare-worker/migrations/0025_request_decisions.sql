@@ -6,6 +6,7 @@ CREATE TABLE request_decision_audit (
   decision TEXT NOT NULL CHECK (decision IN ('approve', 'reject')),
   previous_status TEXT NOT NULL,
   resulting_status TEXT NOT NULL,
+  classification TEXT NOT NULL CHECK (classification IN ('time_off', 'legacy_confirmed')),
   expected_updated_at TEXT NOT NULL,
   expected_version TEXT NOT NULL,
   note TEXT NOT NULL,

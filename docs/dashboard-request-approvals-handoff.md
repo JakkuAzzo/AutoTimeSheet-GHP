@@ -1,44 +1,30 @@
-# Dashboard request approvals
+# Dashboard time-off approvals
 
-The dashboard candidate prioritizes pending calendar and task requests in the
-existing updates feed and adds a separate paginated queue for portal admins,
-submission managers and the specifically configured Accounts reviewers. This
-queue does not grant those reviewers access to other submission categories. A
-protected decision endpoint records decisions and an
-immutable audit, checks the current version, prevents self-decisions, and
-supports idempotent retries. Review notes survive paging and queue refresh. The
-requester can view the recorded decision and note in the dashboard, but this
-does not send an email. Decisions change only protected portal records.
+Accounts reviewers, submission managers and portal administrators can review
+time-off requests in a paginated dashboard queue. Decisions are final in the
+portal. The protected endpoint records an immutable audit, checks request
+contents and version, prevents self-decisions, and supports idempotent retries.
+The requester can view the recorded decision and note in the portal.
 
-The local test suite covers the authenticated Worker routes, requesters and
-reviewers, stale versions, repeated decisions, complete details, dashboard
-rendering, pagination and note preservation. `tests/request-approvals-workerd.mjs`
-additionally runs the decision transaction and immutable audit against an
-isolated local workerd/D1 database when `GMT_LOCAL_WRANGLER` points to an installed
-Wrangler executable. Its identities are synthetic; it does not establish hosted
-authorization, Outlook publication or Microsoft 365 integration.
+New requests created through **Request time off** carry `requestCategory` as
+`time_off`. Older calendar requests without a category remain visible as
+unclassified; a reviewer must explicitly confirm that one is for time off
+before deciding. Explicit non-time-off calendar requests and all tasks are
+excluded. Existing task records are not changed by this feature.
 
-The decision endpoint is disabled unless `REQUEST_APPROVAL_AUTHORITY=portal`
-is explicitly configured. That variable is intentionally absent from the
-production configuration. No Outlook publication, Microsoft List update, or
-email notification is implemented by this candidate. The UI states that Outlook
-publication is not connected; when the gate is closed, it shows the queue
-without decision controls.
+The portal decision does not publish an Outlook event, update a Microsoft List,
+or send a requester email. The interface states that Outlook publication is
+not connected. The separate task-management candidate removes the historical
+task approval lifecycle; it has its own integration and release checks.
 
-The protected API currently rejects portal decisions for these records. The
-documented Microsoft 365 workflow makes the Microsoft List decision authoritative
-and publishes approved calendar entries to Outlook. The GMT Web-App site was
-read on 21 December 2026: a Tasks list and draft workflow lists exist, but no
-list named Calendar Requests was returned. List names and the presence of rows
-do not establish that the related Power Automate flows are installed or work.
+`REQUEST_APPROVAL_AUTHORITY=portal` enables decisions. The dashboard refreshes
+the queue periodically when it is visible and not being edited; it preserves
+unfinished notes across explicit refresh and pagination.
 
-Before enabling dashboard decisions or deploying this candidate:
-
-1. Establish the actual task and calendar approval authority and the existing
-   flow, preserving any draft editor. Provide a complete, protected pending
-   queue that is not limited to the eight-item updates feed.
-2. Connect the decision to the authoritative store and verify approved calendar
-   publication and requester notification. Fail visibly if the downstream
-   action is unavailable; a portal status alone must not claim synchronization.
-3. Exercise approval, rejection, duplicate delivery, concurrent editing, and
-   unauthorized access with synthetic identities before production use.
+The local tests cover authenticated Worker routes, reviewer and requester
+access, full request details, stale changes, retries, dashboard rendering and
+pagination. `tests/request-approvals-workerd.mjs` uses an isolated local
+workerd/D1 database when `GMT_LOCAL_WRANGLER` points to Wrangler. Its identities
+are synthetic; it does not establish hosted authorization, Outlook publication
+or Microsoft 365 integration. Hosted acceptance must separately verify Accounts
+and admin visibility and an ordinary employee's access with controlled data.

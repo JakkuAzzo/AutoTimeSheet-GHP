@@ -99,6 +99,7 @@ try {
   assert.equal(saved.employeeName, 'Calendar Tester');
   assert.equal(saved.employeeEmail, 'calendar.tester@gmt-services.co.uk');
   assert.equal(saved.payload.notes, 'Test request');
+  assert.equal(saved.payload.requestCategory, 'time_off');
   await page.waitForFunction(() => window.__submittedForms.length === 1);
   const envelope = await page.evaluate(() => window.__submittedForms[0]);
   assert.equal(envelope.fields._cc, 'acc.gmtelect@outlook.com,accounts@gmt-services.co.uk');
@@ -141,6 +142,7 @@ try {
   assert.equal(editEnvelope.fields._cc, envelope.fields._cc, 'updates notify the same recipients');
   assert.equal(await page.evaluate(() => window.__getRecordCalls.at(-1)), saved.recordId, 'calendar quick edit reloads the protected record before saving');
   assert.equal(edited.action, 'update_request');
+  assert.equal(edited.payload.requestCategory, 'time_off', 'quick edits preserve the time-off category');
   assert.equal(edited.submittedAt, saved.submittedAt, 'a quick edit retains the original protected creation timestamp');
   assert.equal(editEnvelope.fields.gmt_submitted_at, saved.submittedAt, 'the queued update envelope retains the original request creation timestamp');
   assert.match(edited.updatedAt || '', /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/, 'a quick edit has a separate update timestamp');

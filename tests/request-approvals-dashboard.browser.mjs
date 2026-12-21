@@ -29,7 +29,7 @@ try {
       window.__requests.push({ path:parsed.pathname, method:options.method, body:options.body ? JSON.parse(options.body) : null });
       let result;
       if (parsed.pathname === '/api/access') result = { canReviewRequests:true };
-      else if (parsed.pathname === '/api/request-approvals') result = { decisionsEnabled:true, nextCursor:null, requests:[{ recordId:'calendar-test', kind:'calendar', title:'Synthetic holiday', employeeName:'Example employee', date:'2099-01-01', updatedAt:'2026-01-01T00:00:00.000Z', version:'b'.repeat(64) }] };
+      else if (parsed.pathname === '/api/request-approvals') result = { decisionsEnabled:true, nextCursor:null, requests:[{ recordId:'calendar-test', kind:'calendar', classification:'time_off', title:'Synthetic holiday', employeeName:'Example employee', date:'2099-01-01', updatedAt:'2026-01-01T00:00:00.000Z', version:'b'.repeat(64) }] };
       else if (parsed.pathname === '/api/request-approvals/calendar-test/decision') result = { ok:true, status:'Approved', calendarSync:'not-configured' };
       else throw new Error('Unexpected API path');
       return new Response(JSON.stringify(result), { status:200, headers:{ 'content-type':'application/json' } });
@@ -42,7 +42,7 @@ try {
   assert.match(await page.locator('[data-request-approval-status]').innerText(), /Outlook calendar publication is not connected/i);
   await page.locator('[data-request-note]').fill('Reviewed');
   await page.locator('[data-request-decision="approve"]').click();
-  await page.getByText(/Decision recorded in the portal/).waitFor();
+  await page.getByText(/Decision is final in the portal/).waitFor();
   const decision = await page.evaluate(() => window.__requests.find(item => item.method === 'POST'));
   assert.equal(decision.path, '/api/request-approvals/calendar-test/decision');
   assert.equal(decision.body.decision, 'approve');

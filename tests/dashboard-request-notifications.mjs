@@ -33,7 +33,7 @@ try {
       assert.match(await page.locator('#portal-notification-status').innerText(), /most recent/);
     } else {
       assert.match(content, /Leave request[\s\S]*Holiday Tester/);
-      assert.match(content, /Task review[\s\S]*Task Tester/);
+      assert.doesNotMatch(content, /Task review/, 'tasks are not prioritised as approval requests');
       assert.match(await page.locator('#portal-notification-status').innerText(), /pending requests first/);
       await page.locator('[data-notification-index="0"]').click();
       assert.equal(await page.locator('.portal-notification-dialog[open]').count(), 1);

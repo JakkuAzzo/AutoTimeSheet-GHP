@@ -358,6 +358,8 @@
       }
       form.dataset.requestRecordId = recordId;
       var payload = { title: title, date: date, type: String(values.get("type") || "Holiday"), notes: String(values.get("notes") || ""), owner: requesterName };
+      if (!updated) payload.requestCategory = "time_off";
+      else if (form.dataset.originalRequestCategory) payload.requestCategory = form.dataset.originalRequestCategory;
       button.disabled = true;
       status.textContent = "Saving request…";
       try {
@@ -447,6 +449,7 @@
     form.dataset.editRecordId = recordId || "";
     form.dataset.requestRecordId = recordId || "";
     form.dataset.originalSubmittedAt = "";
+    form.dataset.originalRequestCategory = "";
     form.elements.date.value = validDay(day) ? day : "";
     form.querySelector("[data-calendar-request-status]").textContent = "";
     if (recordId && window.GMTPortalApi && typeof window.GMTPortalApi.getRecord === "function") {
@@ -455,6 +458,7 @@
         var record = result && result.record || result || {};
         var payload = result && (result.payload || record.payload) || {};
         form.dataset.originalSubmittedAt = String(record.submitted_at || record.submittedAt || payload.submittedAt || "");
+        form.dataset.originalRequestCategory = String(payload.requestCategory || "");
         form.elements.title.value = payload.title || "Calendar request";
         form.elements.date.value = validDay(payload.date) ? payload.date : form.elements.date.value;
         form.elements.type.value = payload.type || "General";

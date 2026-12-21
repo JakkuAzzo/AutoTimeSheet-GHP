@@ -402,7 +402,7 @@
     if (kind === "Task") parts.push(payload.jobReference || record.job_reference || "Task");
     if (kind === "Enquiry") parts.push(payload.requestType || record.request_type || "General enquiry", payload.message || record.message || "");
     if (kind === "Calendar") parts.push(payload.type || record.event_type || "Calendar request", payload.date || record.event_date || record.record_date || "");
-    if (canReviewRequests && (kind === "Calendar" || kind === "Task")) parts.push(record.employee_name || payload.owner || "");
+    if (canReviewRequests && kind === "Calendar") parts.push(record.employee_name || payload.owner || "");
     if (kind === "Job card") parts.push(payload.client || record.client || "Job card");
     if (kind === "Estimate") parts.push(payload.company || record.client_company || "Estimate");
     if (kind === "Timesheet" || kind === "Clock / break") parts.push(record.record_date || record.start_date || "Timesheet");
@@ -447,7 +447,7 @@
     if (body) {
       body.dataset.notificationRecordId = recordId;
       body.innerHTML = '<p class="portal-card-kicker">' + safe(kind) + '</p><h3>' + safe(title) + '</h3><p class="small-text">' + safe(details) + '</p><dl class="portal-notification-details"><dt>Status</dt><dd>' + safe(record.status || payload.status || "Submitted") + '</dd><dt>Submitted</dt><dd>' + safe(record.submitted_at || payload.submittedAt || "Not recorded") + '</dd><dt>Updated</dt><dd>' + safe(record.updated_at || payload.updatedAt || "Not recorded") + '</dd>' + full + '</dl><div data-notification-outcome></div><p><a class="portal-text-link" href="/portal/submissions.html?record=' + encodeURIComponent(recordId) + '">Open in Submitted documents →</a></p>';
-      if (recordId && (kind === "Calendar" || kind === "Task") && /^(approved|rejected|to-do)$/i.test(String(record.status || "").trim()) && typeof window.GMTPortalApi.requestOutcome === "function") {
+      if (recordId && kind === "Calendar" && /^(approved|rejected)$/i.test(String(record.status || "").trim()) && typeof window.GMTPortalApi.requestOutcome === "function") {
         window.GMTPortalApi.requestOutcome(recordId).then(function (result) {
           if (body.dataset.notificationRecordId !== recordId || !result || !result.outcome) return;
           var target = body.querySelector("[data-notification-outcome]");
@@ -470,7 +470,8 @@
     }).slice().sort(function (left, right) {
       function pendingRequest(record) {
         var kind = notificationKind(record, payloadFor(record));
-        return canReviewRequests && (kind === "Calendar" || kind === "Task") && /^pending approval$/i.test(String(record.status || "").trim());
+        var category = String(record.request_category || payloadFor(record).requestCategory || "").trim();
+        return canReviewRequests && kind === "Calendar" && (!category || category === "time_off") && /^pending approval$/i.test(String(record.status || "").trim());
       }
       var priority = Number(pendingRequest(right)) - Number(pendingRequest(left));
       return priority || String(right.updated_at || right.submitted_at || "").localeCompare(String(left.updated_at || left.submitted_at || ""));

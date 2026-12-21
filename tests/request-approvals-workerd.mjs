@@ -21,10 +21,12 @@ try {
     export default {async fetch(request, env) {
       const path = new URL(request.url).pathname;
       if (path === '/__seed') {
-        for (const id of ['synthetic-1','synthetic-2','synthetic-3']) await env.DB.prepare("INSERT INTO records (record_id,owner_oid,owner_upn,employee_name,kind,action,status,record_date,submitted_at,updated_at,payload_json) VALUES (?, 'owner', 'owner@example.test', 'Example', 'calendar', 'create_request', 'Pending approval', '2099-01-01', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', '{\\"title\\":\\"Synthetic\\",\\"date\\":\\"2099-01-01\\"}')").bind(id).run();
+        for (const id of ['synthetic-1','synthetic-2','synthetic-3']) await env.DB.prepare("INSERT INTO records (record_id,owner_oid,owner_upn,employee_name,kind,action,status,record_date,submitted_at,updated_at,payload_json) VALUES (?, 'owner', 'owner@example.test', 'Example', 'calendar', 'create_request', 'Pending approval', '2099-01-01', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', '{\\"title\\":\\"Synthetic\\",\\"date\\":\\"2099-01-01\\",\\"requestCategory\\":\\"time_off\\"}')").bind(id).run();
+        await env.DB.prepare("INSERT INTO records (record_id,owner_oid,owner_upn,employee_name,kind,action,status,record_date,submitted_at,updated_at,payload_json) VALUES ('synthetic-legacy', 'owner', 'owner@example.test', 'Example', 'calendar', 'create_request', 'Pending approval', '2099-01-01', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', '{\\"title\\":\\"Legacy\\",\\"date\\":\\"2099-01-01\\"}')").run();
+        await env.DB.prepare("INSERT INTO records (record_id,owner_oid,owner_upn,employee_name,kind,action,status,record_date,submitted_at,updated_at,payload_json) VALUES ('synthetic-task', 'owner', 'owner@example.test', 'Example', 'tasks', 'create_request', 'Pending approval', '2099-01-01', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', '{\\"title\\":\\"Task\\",\\"requestCategory\\":\\"time_off\\"}')").run();
         return Response.json({ok:true});
       }
-      if (path === '/__audit') return Response.json(await env.DB.prepare('SELECT event_id,record_id FROM request_decision_audit ORDER BY event_id').all());
+      if (path === '/__audit') return Response.json(await env.DB.prepare('SELECT event_id,record_id,classification FROM request_decision_audit ORDER BY event_id').all());
       const identity = request.headers.get('x-test-actor') === 'employee' ? {oid:'employee',upn:'employee@example.test'} : {oid:'manager',upn:'manager@example.test',isAdmin:true};
       try { const result = await requestApprovalsEndpoint(request, {...env, REQUEST_APPROVAL_AUTHORITY:'portal'}, identity, r => r.json()); return Response.json(result.body, {status:result.status}); }
       catch (error) { return Response.json({error:error.message}, {status:error.status || 500}); }
@@ -54,6 +56,7 @@ try {
   assert.equal(queueResponse.status, 200);
   const item = queue.requests.find(row => row.recordId === 'synthetic-1');
   assert.ok(item && !item.incomplete);
+  assert.equal(queue.requests.some(row => row.recordId === 'synthetic-task'), false);
   const decide = (id, requestId) => {
     const target = queue.requests.find(row => row.recordId === id);
     return fetch(base + `/api/request-approvals/${id}/decision`, { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ requestId, decision:'approve', updatedAt:target.updatedAt, version:target.version, note:'' }) });
@@ -64,9 +67,15 @@ try {
   assert.equal(retry.status, 200); assert.equal((await retry.json()).idempotent, true);
   const concurrent = await Promise.all([decide('synthetic-2', 'synthetic-decision-0002'), decide('synthetic-2', 'synthetic-decision-0003')]);
   assert.deepEqual(concurrent.map(response => response.status).sort(), [200, 409]);
+  const legacy = queue.requests.find(row => row.recordId === 'synthetic-legacy');
+  const legacyBody = { requestId:'synthetic-legacy-decision', decision:'approve', updatedAt:legacy.updatedAt, version:legacy.version, note:'' };
+  const sendLegacy = body => fetch(base + '/api/request-approvals/synthetic-legacy/decision', { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify(body) });
+  assert.equal((await sendLegacy(legacyBody)).status, 400);
+  assert.equal((await sendLegacy({ ...legacyBody, confirmTimeOff:true })).status, 200);
   const audit = await (await fetch(base + '/__audit')).json();
-  assert.equal(audit.results.length, 2);
+  assert.equal(audit.results.length, 3);
   assert.equal(audit.results.filter(row => row.record_id === 'synthetic-2').length, 1);
+  assert.equal(audit.results.find(row => row.record_id === 'synthetic-legacy').classification, 'legacy_confirmed');
   const denied = await fetch(base + '/api/request-approvals', { headers:{ 'x-test-actor':'employee' } });
   assert.equal(denied.status, 403);
   console.log('Local workerd D1 request decision transaction and audit: PASS');
