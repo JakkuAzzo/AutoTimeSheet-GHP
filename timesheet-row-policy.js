@@ -61,7 +61,8 @@
   function isUntouchedWeekendRow(row) {
     if (!row || !isWeekendDate(row.date)) return false;
     if (row.weekendEdited === true) return false;
-    return [DEFAULT_START, '08:00'].indexOf(String(row.start || DEFAULT_START)) !== -1
+    var start = String(row.start || '');
+    return (!start || start === '08:00' || (start === DEFAULT_START && row.weekendEdited === false))
       && String(row.finish || DEFAULT_FINISH) === DEFAULT_FINISH
       && Number(row.lunchMinutes || 0) === 0
       && String(row.absenceStatus || 'NA') === 'NA'
