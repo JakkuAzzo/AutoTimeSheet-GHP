@@ -8,7 +8,7 @@ const { chromium } = require('playwright');
 const chromePath = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const browser = await chromium.launch({ headless: true, ...(existsSync(chromePath) ? { executablePath: chromePath } : {}) });
 try {
-  for (const role of ['admin', 'accounts', 'employee']) {
+  for (const role of ['admin', 'accounts', 'reviewer', 'employee']) {
     const page = await browser.newPage();
     await page.setContent('<p id="portal-notification-status"></p><div id="portal-notifications"></div>');
     await page.evaluate((role) => {
@@ -19,7 +19,7 @@ try {
       ];
       window.GMTPortalApi = {
         enabled: () => true,
-        access: async () => ({ isAdmin: role === 'admin', canManageSubmissions: role === 'accounts' }),
+        access: async () => ({ isAdmin: role === 'admin', canManageSubmissions: role === 'accounts', canReviewRequests: role === 'reviewer' }),
         history: async () => ({ records: ordinary.concat(requests) })
       };
     }, role);

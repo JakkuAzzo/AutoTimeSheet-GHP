@@ -36,16 +36,20 @@ async function token(upn, oid) {
   const input = `${header}.${claims}`;
   return `${input}.${b64(new Uint8Array(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', signing.privateKey, new TextEncoder().encode(input))))}`;
 }
-const tokens = { admin: await token('admin@example.test', 'admin-oid'), accounts: await token('accounts@example.test', 'accounts-oid'), employee: await token('employee@example.test', 'employee-oid') };
+const tokens = { admin: await token('admin@example.test', 'admin-oid'), accounts: await token('accounts@example.test', 'accounts-oid'), reviewer: await token('reviewer@example.test', 'reviewer-oid'), employee: await token('employee@example.test', 'employee-oid') };
 const oldFetch = globalThis.fetch;
 globalThis.fetch = async url => String(url).includes('/discovery/v2.0/keys') ? new Response(JSON.stringify({ keys: [jwk] })) : oldFetch(url);
-const env = { DB: d1, ENTRA_TENANT_ID: tenant, ENTRA_AUDIENCES: audience, ADMIN_UPNS: 'admin@example.test', SUBMISSIONS_ADMIN_UPNS: 'accounts@example.test' };
+const env = { DB: d1, ENTRA_TENANT_ID: tenant, ENTRA_AUDIENCES: audience, ADMIN_UPNS: 'admin@example.test', SUBMISSIONS_ADMIN_UPNS: 'accounts@example.test', REQUEST_APPROVER_UPNS: 'reviewer@example.test' };
 async function call(who, path, method = 'GET', body) {
   const response = await worker.fetch(new Request('https://portal.example.test' + path, { method, headers: { authorization: 'Bearer ' + tokens[who], ...(body ? { 'content-type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) }), env);
   return { status: response.status, body: await response.json() };
 }
 try {
   assert.equal((await call('employee', '/api/request-approvals')).status, 403);
+  assert.equal((await call('reviewer', '/api/access')).body.canReviewRequests, true);
+  assert.equal((await call('reviewer', '/api/access')).body.canManageSubmissions, false);
+  assert.equal((await call('reviewer', '/api/request-approvals')).status, 200);
+  assert.equal((await call('reviewer', '/api/records/req-0')).status, 403, 'queue access does not grant full submission access');
   const first = await call('accounts', '/api/request-approvals');
   assert.equal(first.status, 200); assert.equal(first.body.requests.length, 50); assert.equal(first.body.nextOffset, 50); assert.equal(first.body.decisionsEnabled, false);
   const second = await call('admin', '/api/request-approvals?offset=50');

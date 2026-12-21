@@ -67,7 +67,7 @@
   });
   if (typeof window.GMTPortalApi.access !== 'function' || typeof window.GMTPortalApi.requestApprovals !== 'function') return;
   window.GMTPortalApi.access().then(function (access) {
-    if (!access || !(access.isAdmin || access.canManageSubmissions)) return;
+    if (!access || !(access.canReviewRequests || access.isAdmin || access.canManageSubmissions)) return;
     section.hidden = false;
     return load(true);
   }).catch(function () {});

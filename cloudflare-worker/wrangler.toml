@@ -29,6 +29,8 @@ ADDITIONAL_ADMIN_UPNS = "accounts@gmt-services.co.uk,faith.b@gmt-services.co.uk"
 # My Submissions managers can view and edit all submissions without gaining
 # unrelated account, Xero, or user-administration privileges.
 SUBMISSIONS_ADMIN_UPNS = "acc.gmtelect@outlook.com,accounts@gmt-services.co.uk,amanda.bb@gmtelectservsltd.onmicrosoft.com,faith.b@gmt-services.co.uk"
+# Accounts staff may review the request queue without full submission access.
+REQUEST_APPROVER_UPNS = "micheller.admin@gmt-services.co.uk,lidiaa.admin@gmt-services.co.uk"
 HR_ADMIN_UPNS = "micheller.admin@gmt-services.co.uk,lidiaa.admin@gmt-services.co.uk"
 XERO_ADMIN_UPNS = "micheller.admin@gmt-services.co.uk,lidiaa.admin@gmt-services.co.uk"
 # Off-site approvals are limited to the managers approved for this workflow.

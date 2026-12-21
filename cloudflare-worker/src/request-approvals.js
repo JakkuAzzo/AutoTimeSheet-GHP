@@ -1,6 +1,6 @@
 function fail(status, message) { throw Object.assign(new Error(message), { status }); }
 const pending = new Set(['pending approval', 'submitted', 'saved']);
-function allowed(identity) { return Boolean(identity?.oid && identity?.upn && (identity.isAdmin || identity.isSubmissionAdmin)); }
+function allowed(identity) { return Boolean(identity?.oid && identity?.upn && (identity.canReviewRequests || identity.isAdmin || identity.isSubmissionAdmin)); }
 function clean(value, max) { return typeof value === 'string' ? value.trim().slice(0, max) : ''; }
 function object(value) { try { const parsed = JSON.parse(value || '{}'); return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}; } catch (_) { return {}; } }
 async function versionFor(row) {

@@ -8,17 +8,17 @@ const { chromium } = require('playwright');
 const chromePath = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const browser = await chromium.launch({ headless: true, ...(existsSync(chromePath) ? { executablePath: chromePath } : {}) });
 try {
-  for (const scenario of ['employee', 'disabled', 'enabled']) {
+  for (const scenario of ['employee', 'disabled', 'enabled', 'reviewer']) {
     const page = await browser.newPage();
     await page.setContent('<section data-request-approval-queue hidden><p data-request-approval-status></p><div data-request-approval-list></div><button data-request-approval-more hidden>More</button><button data-request-approval-refresh>Refresh</button></section>');
     await page.evaluate((scenario) => {
       window.__decisions = [];
       window.__loads = [];
       window.GMTPortalApi = {
-        access: async () => ({ isAdmin: scenario !== 'employee' }),
+        access: async () => ({ isAdmin: scenario === 'disabled' || scenario === 'enabled', canReviewRequests: scenario === 'reviewer' }),
         requestApprovals: async offset => {
           window.__loads.push(offset);
-          return { decisionsEnabled: scenario === 'enabled', nextOffset: offset ? null : 50,
+          return { decisionsEnabled: scenario === 'enabled' || scenario === 'reviewer', nextOffset: offset ? null : 50,
             requests: [{ recordId: offset ? 'task-2' : 'calendar-1', kind: offset ? 'tasks' : 'calendar', title: offset ? 'Task' : '<Leave>', employeeName: 'Test person', date: '2099-01-01', notes: '<script>bad()</script>', updatedAt: '2026-01-01T00:00:00.000Z', version: 'a'.repeat(64) }] };
         },
         decideRequest: async (id, body) => { window.__decisions.push({ id, body }); if (window.__decisions.length === 1) throw new Error('Response unavailable'); return { ok:true, status:'Approved', calendarSync:'not-configured' }; }

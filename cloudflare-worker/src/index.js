@@ -157,6 +157,7 @@ function tokenIdentity(claims, env) {
   const adminGroups = csvSet(env.ADMIN_GROUP_IDS);
   const timesheetViewerUpns = csvSet(env.TIMESHEET_VIEWER_UPNS);
   const submissionsAdminUpns = csvSet(env.SUBMISSIONS_ADMIN_UPNS);
+  const requestApproverUpns = csvSet(env.REQUEST_APPROVER_UPNS);
   const payMonthStartAdminUpns = csvSet(env.PAY_MONTH_START_ADMIN_UPNS);
   const jobCardAdminUpns = csvSet(env.JOB_CARD_ADMIN_UPNS);
   const operationsAdminUpns = csvSet(env.OPERATIONS_ADMIN_UPNS);
@@ -177,6 +178,7 @@ function tokenIdentity(claims, env) {
     isHrAdmin,
     isTimesheetViewer: timesheetViewerUpns.has(upn),
     isSubmissionAdmin,
+    canReviewRequests: isAdmin || isSubmissionAdmin || requestApproverUpns.has(upn),
     canReviewOffsite: offsiteDutyManagerUpns.has(upn),
     canManagePayMonthStarts: payMonthStartAdminUpns.has(upn),
     isXeroAdmin: isAdmin || xeroAdminUpns.has(upn),
@@ -5599,6 +5601,7 @@ async function handle(request, env, ctx) {
     return json({ cacheOwner: identity.oid, isAdmin: identity.isAdmin, isHrAdmin: identity.isHrAdmin, isXeroAdmin: identity.isXeroAdmin,
       isOperationsAdmin: identity.isOperationsAdmin, isJobCardAdmin: identity.isJobCardAdmin,
       canManageSubmissions: identity.isSubmissionAdmin === true,
+      canReviewRequests: identity.canReviewRequests === true,
       canReviewOffsite: identity.canReviewOffsite === true,
       canManagePayMonthStarts: identity.canManagePayMonthStarts,
       roles: identity.assignedRoles || [] }, 200, origin || '');

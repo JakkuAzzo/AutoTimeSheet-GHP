@@ -1,8 +1,10 @@
 # Dashboard request approvals
 
 The dashboard candidate prioritizes pending calendar and task requests in the
-existing updates feed and adds a separate paginated queue for portal admins and
-submission managers. A protected decision endpoint records decisions and an
+existing updates feed and adds a separate paginated queue for portal admins,
+submission managers and the specifically configured Accounts reviewers. This
+queue does not grant those reviewers access to other submission categories. A
+protected decision endpoint records decisions and an
 immutable audit, checks the current version, prevents self-decisions, and
 supports idempotent retries. It changes only protected portal records.
 

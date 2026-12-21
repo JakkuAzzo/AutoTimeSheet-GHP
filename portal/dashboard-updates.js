@@ -605,7 +605,7 @@
     try {
       var access = typeof window.GMTPortalApi.access === 'function' ? await window.GMTPortalApi.access().catch(function () { return null; }) : null;
       statisticsAdmin = Boolean(access && (access.isAdmin || access.canManageSubmissions));
-      canReviewRequests = statisticsAdmin;
+      canReviewRequests = Boolean(access && (access.canReviewRequests || access.isAdmin || access.canManageSubmissions));
       var body = await window.GMTPortalApi.history("all", { limit: 500 });
       if (!body || typeof body !== "object" || !Array.isArray(body.records)) throw new Error("History response was not valid");
       renderNotifications(body.records);
