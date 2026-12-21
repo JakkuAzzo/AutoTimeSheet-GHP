@@ -40,7 +40,7 @@ jobs:
         run: npm ci
 
       - name: Verify public announcement scheduling and access
-        run: node --test tests/public-announcements.test.mjs tests/website-appearance.test.mjs
+        run: node --test tests/public-announcements.test.mjs tests/website-appearance.test.mjs tests/personal-portal-design.test.mjs
 
       - name: Verify Xero integration contract
         run: npm run test:xero:integration-contract
