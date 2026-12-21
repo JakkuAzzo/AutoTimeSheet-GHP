@@ -3,6 +3,7 @@ import { readAppearance, manageAppearance, effectivePersonalAppearance } from '.
 import { currentAnnouncement, manageAnnouncement } from './public-announcements.js';
 import { offsiteAppointmentsEndpoint } from './offsite-appointments.js';
 import { requestApprovalsEndpoint } from './request-approvals.js';
+import { portalTaskManagementEndpoint } from './portal-task-management.js';
 import { addCellRecord, listCellRecords, removeCellRecord, updateCellRecord, validateCellRecord } from './receivables-cell-records.js';
 import { fiveYearCutoff, refreshFromXero, signPage, verifyPages, publishPointer, validateSnapshotRows, checkBaselineFromXero } from './receivables-shared-cache.js';
 import { listFollowups, saveFollowup } from './receivables-followup.js';
@@ -945,7 +946,7 @@ function safePayloadValue(value, depth = 0) {
 function parsePayload(body) {
   const payload = body && typeof body.payload === 'object' && !Array.isArray(body.payload) ? body.payload : body;
   const safe = {};
-  const keys = ['schemaVersion', 'employeeName', 'employeeEmail', 'employeeUpn', 'testMode', 'notificationEmail', 'weekStart', 'weekEnd', 'cycleStart', 'cycleEnd', 'payrollFriday', 'recordDate', 'date', 'time', 'action', 'actionLabel', 'status', 'absenceReason', 'startTime', 'finishTime', 'lunchStart', 'lunchEnd', 'dayStart', 'dayFinish', 'workedHours', 'basicHours', 'ot15Hours', 'ot20Hours', 'weightedHours', 'note', 'location', 'row', 'hours', 'number', 'dateOfEstimate', 'attention', 'company', 'email', 'validity', 'preparedBy', 'vatRate', 'reference', 'opening', 'terms', 'items', 'subtotal', 'vat', 'total', 'jobReference', 'client', 'site', 'engineer', 'plannedDate', 'description', 'cardType', 'jobStatus', 'jobRevision', 'previousRecordId', 'invoiceNumber', 'xeroReference', 'xeroInvoiceId', 'xeroInvoiceStatus', 'xeroInvoiceUrl', 'xeroInvoiceTotal', 'xeroInvoiceAmountDue', 'xeroInvoiceCurrency', 'xeroLastSyncedAt', 'jobEmailUrl', 'jobEmailMessageId', 'updateReason', 'accountNotes', 'title', 'assignee', 'due', 'priority', 'owner', 'type', 'requestCategory', 'notes', 'rows', 'dailyRows', 'daily_rows', 'gmtDailyRows', 'totals', 'weighted', 'absenceRanges', 'calendarSync', 'calendarSyncPayload', 'gmtCalendarSyncPayload', 'enquiryId', 'customerName', 'customerEmail', 'customerPhone', 'requestType', 'message', 'conversationUrl', 'conversationId', 'threadId', 'messages', 'replyTo', 'inboxStatus', 'mailbox', 'payMonth', 'deletedDays', 'editNote', 'editedBy', 'editedAt'];
+  const keys = ['schemaVersion', 'employeeName', 'employeeEmail', 'employeeUpn', 'testMode', 'notificationEmail', 'weekStart', 'weekEnd', 'cycleStart', 'cycleEnd', 'payrollFriday', 'recordDate', 'date', 'time', 'action', 'actionLabel', 'status', 'absenceReason', 'startTime', 'finishTime', 'lunchStart', 'lunchEnd', 'dayStart', 'dayFinish', 'workedHours', 'basicHours', 'ot15Hours', 'ot20Hours', 'weightedHours', 'note', 'location', 'row', 'hours', 'number', 'dateOfEstimate', 'attention', 'company', 'email', 'validity', 'preparedBy', 'vatRate', 'reference', 'opening', 'terms', 'items', 'subtotal', 'vat', 'total', 'jobReference', 'client', 'site', 'engineer', 'plannedDate', 'description', 'cardType', 'jobStatus', 'jobRevision', 'previousRecordId', 'invoiceNumber', 'xeroReference', 'xeroInvoiceId', 'xeroInvoiceStatus', 'xeroInvoiceUrl', 'xeroInvoiceTotal', 'xeroInvoiceAmountDue', 'xeroInvoiceCurrency', 'xeroLastSyncedAt', 'jobEmailUrl', 'jobEmailMessageId', 'updateReason', 'accountNotes', 'title', 'assignee', 'assigneeUpn', 'due', 'priority', 'owner', 'type', 'requestCategory', 'notes', 'rows', 'dailyRows', 'daily_rows', 'gmtDailyRows', 'totals', 'weighted', 'absenceRanges', 'calendarSync', 'calendarSyncPayload', 'gmtCalendarSyncPayload', 'enquiryId', 'customerName', 'customerEmail', 'customerPhone', 'requestType', 'message', 'conversationUrl', 'conversationId', 'threadId', 'messages', 'replyTo', 'inboxStatus', 'mailbox', 'payMonth', 'deletedDays', 'editNote', 'editedBy', 'editedAt'];
   for (const key of keys) {
     if (payload[key] !== undefined) safe[key] = safePayloadValue(payload[key]);
   }
@@ -1099,6 +1100,14 @@ function normaliseInput(body, identity, existing = null, env = null, payPeriods 
   const payload = parsePayload(body);
   const kind = canonicalKind(body.kind || body.type || payload.kind || existing?.kind);
   if (!ALLOWED_KINDS.has(kind)) throw Object.assign(new Error('Record category is not supported'), { status: 400 });
+  if (kind === 'tasks' && Object.hasOwn(payload, 'assigneeUpn')) {
+    if (existing) throw Object.assign(new Error('Use the task assignment control'), { status: 400 });
+    const upn = text(payload.assigneeUpn, '', 320).toLowerCase();
+    const person = upn && (staffDirectory(env || {}).find(entry => entry.upn === upn) || (upn === String(identity?.upn || '').toLowerCase() ? { name: identity.name || upn, upn } : null));
+    if (upn && !person) throw Object.assign(new Error('Choose an assignee from the staff directory'), { status: 400 });
+    payload.assigneeUpn = upn;
+    payload.assignee = person ? person.name : '';
+  }
   if (kind === 'calendar') {
     const existingCategory = existing ? payloadObject(existing).requestCategory : '';
     if (existingCategory && payload.requestCategory && existingCategory !== payload.requestCategory) throw Object.assign(new Error('A calendar request cannot change category'), { status: 409 });
@@ -5646,6 +5655,8 @@ async function handle(request, env, ctx) {
   if (appointmentResponse) return json(appointmentResponse.body, appointmentResponse.status, origin || '');
   const requestApprovalResponse = await requestApprovalsEndpoint(request, env, identity, readJson);
   if (requestApprovalResponse) return json(requestApprovalResponse.body, requestApprovalResponse.status, origin || '');
+  const taskResponse = await portalTaskManagementEndpoint(request, env, identity, readJson, staffDirectory(env));
+  if (taskResponse) return json(taskResponse.body, taskResponse.status, origin || '');
   const offsiteClockResponse = await offsiteClockEndpoint(request, env, identity, readJson);
   if (offsiteClockResponse) return json(offsiteClockResponse.body, offsiteClockResponse.status, origin || '');
   if (url.pathname === '/api/pay-month-starts' && ['GET', 'POST'].includes(request.method)) {
