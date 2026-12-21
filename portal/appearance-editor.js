@@ -37,6 +37,25 @@
     }
     section.append(controls);
   }
+  function addSwapControls(section, id, group) {
+    if (Object.keys(group).length < 2) return;
+    const select=document.createElement('select');
+    const empty=document.createElement('option'); empty.value=''; empty.textContent='Choose a widget'; select.append(empty);
+    for (const [other,name] of Object.entries(group)) if (other !== id) {
+      const option=document.createElement('option'); option.value=other; option.textContent=name; select.append(option);
+    }
+    field(section,'Swap position with',select);
+    const button=document.createElement('button'); button.type='button'; button.className='secondary'; button.textContent='Swap positions';
+    button.addEventListener('click',()=>{
+      const other=select.value, a=form.elements[`${id}.position`], b=form.elements[`${other}.position`];
+      if (!other || !a || !b) {status.textContent='Choose a widget to swap with.'; return;}
+      const left=Number(a.value), right=Number(b.value);
+      if (!Number.isInteger(left) || !Number.isInteger(right) || left<1 || right<1 || left>Object.keys(group).length || right>Object.keys(group).length || left===right) {status.textContent='Give each widget a different valid position before swapping.'; return;}
+      if (group['shared-calendar'] && ((id==='shared-calendar' && ![1,4].includes(right)) || (other==='shared-calendar' && ![1,4].includes(left)))) {status.textContent='The calendar must remain before or after the tabbed card.'; return;}
+      a.value=right; b.value=left; a.dispatchEvent(new Event('input',{bubbles:true}));
+      status.textContent=`${group[id]} and ${group[other]} swapped positions. Save appearance to apply.`;
+    }); section.append(button);
+  }
   async function load() {
     const result = await window.GMTPortalApi.adminAppearance(activeAudience);
     if (!result) throw new Error('Protected portal access is not connected.');
@@ -49,6 +68,7 @@
       for (const [key,label,min,max] of [['width','Width (%)',50,100],['minHeight','Minimum height (pixels)',200,1200],['position','Position (1–4)',1,4]]) {
         const input=document.createElement('input'); input.type='number'; input.name=`${id}.${key}`; input.min=min; input.max=max; input.required=true; input.value=key==='position' ? entry.position+1 : entry[key]; field(section,label,input);
       }
+      addSwapControls(section,id,labels);
       const details=document.createElement('details'), summary=document.createElement('summary'); summary.textContent=name; details.append(summary, section); host.append(details);
     });
     Object.entries(pageGroups).forEach(([page, group]) => {
@@ -61,6 +81,7 @@
           const input=document.createElement('input'); input.type='number'; input.name=`${id}.${key}`; input.min=min; input.max=max; input.required=true; input.value=key==='position'?entry.position+1:entry[key]; field(section,label,input);
         }
         addReorderControls(section,id,Object.keys(group));
+        addSwapControls(section,id,group);
         details.append(section);
       }); host.append(details);
     });
