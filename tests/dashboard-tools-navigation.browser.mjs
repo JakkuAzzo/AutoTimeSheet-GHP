@@ -83,7 +83,7 @@ async function openRoute(path, options = {}) {
     }
     await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ records: options.historyRecords || [] }) });
   });
-  await page.route('**/config.js?*', async (route) => {
+  await page.route('**/config.js**', async (route) => {
     await route.fulfill({
       contentType: 'application/javascript',
       body: `window.GMT_APP_CONFIG = { portalApiEndpoint: ${JSON.stringify(apiOrigin)}, entraSpaAuth: { enabled: false } };`
@@ -171,7 +171,14 @@ try {
   const hr = await openRoute('/tools/', { access: { ...employeeAccess, isHrAdmin: true, isXeroAdmin: true } });
   await hr.page.locator('[data-tools-access-status]').waitFor({ state: 'hidden' });
   assert.equal(await hr.page.locator('[data-tool-card="job-cards"]').isVisible(), false, 'the HR view should preserve its role-restricted job-card destination');
-  assert.equal(await hr.page.locator('[data-tool-card="tasks"]').isVisible(), false, 'the HR view should preserve its role-restricted task destination');
+  assert.equal(await hr.page.locator('[data-tool-card="tasks"]').isVisible(), true, 'HR should be able to reach task requests');
+  await hr.page.locator('[data-tool-card="tasks"]').click();
+  assert.equal(await hr.page.locator('[data-preview-open]').getAttribute('href'), '../tasks/', 'the task preview should link to the task tool');
+  await hr.page.locator('[data-preview-open]').click();
+  await hr.page.waitForURL('**/tasks/');
+  assert.equal(await hr.page.locator('#task-form').isVisible(), true, 'HR should be able to open the task request form');
+  await hr.page.goto(`${origin}/tools/`, { waitUntil: 'load' });
+  await hr.page.locator('[data-tools-access-status]').waitFor({ state: 'hidden' });
   assert.match(await hr.page.locator('[data-tool-card="calendar"]').textContent(), /shared schedule/i, 'HR should see shared-calendar guidance');
   assert.equal(await hr.page.locator('[data-tool-card="estimates"]').isVisible(), false, 'HR without the full admin role should not see Estimates');
   assert.equal(await hr.page.locator('[data-tool-card="invoices"]').isVisible(), true, 'HR with the Xero role should see Invoices');
@@ -185,7 +192,7 @@ try {
   const hrJobCard = await openRoute('/tools/', { access: { ...employeeAccess, isHrAdmin: true, isJobCardAdmin: true } });
   await hrJobCard.page.locator('[data-tools-access-status]').waitFor({ state: 'hidden' });
   assert.equal(await hrJobCard.page.locator('[data-tool-card="job-cards"]').isVisible(), true, 'a job-card role should reveal only its authorized tool for HR');
-  assert.equal(await hrJobCard.page.locator('[data-tool-card="tasks"]').isVisible(), false, 'a job-card role alone should not reveal task tools to HR');
+  assert.equal(await hrJobCard.page.locator('[data-tool-card="tasks"]').isVisible(), true, 'HR with a job-card role should also see Tasks');
 
   const xero = await openRoute('/tools/', { access: { ...employeeAccess, isXeroAdmin: true } });
   await xero.page.locator('[data-tools-access-status]').waitFor({ state: 'hidden' });
@@ -198,6 +205,7 @@ try {
   });
   await retry.page.getByRole('alert').waitFor();
   assert.equal(await retry.page.locator('[data-tool-card="estimates"]').isVisible(), false, 'privileged cards should stay hidden when access is unknown');
+  assert.equal(await retry.page.locator('[data-tool-card="tasks"]').isVisible(), true, 'Tasks should remain available when the role check fails');
   assert.equal(await retry.page.getByRole('alert').innerText(), 'Role-specific tools could not be checked. Retry to refresh access.');
   await retry.page.getByRole('button', { name: 'Retry access check' }).click();
   await retry.page.locator('[data-tool-card="estimates"]').waitFor({ state: 'visible' });
