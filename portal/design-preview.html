@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en" class="portal-dashboard-document">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<link rel="icon" type="image/png" sizes="256x256" href="../assets/brand/gmt-icon-256.png?v=gmt-logo-favicon-20260901">
+<link rel="alternate icon" type="image/png" href="../assets/brand/gmt-icon-256.png?v=gmt-logo-favicon-20260901">
+<meta name="theme-color" content="#123d1d">
+<title>GMT Dashboard</title>
+
+<link rel="stylesheet" href="../styles.css?v=portal-responsive-layout-20261016-v4">
+<link rel="stylesheet" href="../portal.css?v=dashboard-loading-workshop-20261028-v1">
+<link rel="stylesheet" href="widgets/dashboard-widgets.css?v=20261221">
+<script src="../config.js?v=calendar-accounts-only-20261221"></script>
+<script defer src="../analytics.js?v=umami-20260819"></script>
+<script defer src="../viewport-effects.js?v=visible-reveals-20261028"></script>
+<script defer src="auth.js?v=dashboard-progressive-20261214"></script>
+<link rel="stylesheet" href="../responsive-tables.css?v=portal-responsive-motion-20261015-v1">
+<script defer src="../responsive-tables.js?v=portal-responsive-motion-20261015-v1"></script>
+</head>
+<body>
+<header class="gmt-widget-header"><a href="../" class="gmt-widget-brand"><img src="../image.webp" alt="GMT Electrical Services Ltd" width="180" height="55"></a><strong>Staff Portal</strong><nav class="gmt-widget-nav" aria-label="Main navigation"><a href="./" aria-current="page">Dashboard</a><a href="submissions.html">My Submissions</a><a href="../timesheets/">Timesheets</a><a href="../jobs/">Job Cards</a><a href="../tasks/">Tasks</a><a href="#portal-calendar-title">Calendar</a></nav><nav class="header-actions" aria-label="Account"><a href="account.html" class="portal-account-link">My account</a><button type="button" id="portal-sign-out" hidden>Sign out</button></nav></header>
+<main class="app-main portal-dashboard-main" hidden>
+  <div class="gmt-dashboard-heading"><p class="eyebrow">GMT Staff Portal</p><h1>Dashboard</h1><p>Your everyday tools and information at GMT Electrical Services.</p></div>
+  <div class="gmt-dashboard-widgets">
+  <div class="portal-dashboard-carousel gmt-dashboard-tab-widget" aria-label="Dashboard sections">
+    <div class="gmt-widget-tabs" role="tablist" aria-label="Dashboard views">
+      <button type="button" role="tab" id="dashboard-tab-today" aria-controls="dashboard-panel-today" aria-selected="true">Record your day</button>
+      <button type="button" role="tab" id="dashboard-tab-work" aria-controls="dashboard-panel-work" aria-selected="false" tabindex="-1">My work</button>
+      <button type="button" role="tab" id="dashboard-tab-statistics" aria-controls="dashboard-panel-statistics" aria-selected="false" tabindex="-1">My statistics</button>
+    </div>
+  <!-- widget:record-day:start -->
+<section class="portal-updates portal-today-section" id="dashboard-panel-today" role="tabpanel" aria-labelledby="dashboard-tab-today">
+    <div class="portal-today-layout">
+<div class="portal-updates-clock-heading"><p class="eyebrow">Daily clock-in</p><h2 id="portal-updates-title">Record your day</h2><p>Submit clock events, breaks, absence or a full day from the dashboard.</p><a class="portal-updates-task-link" href="../timesheets/">Open weekly timesheets →</a></div>
+        <form class="portal-feature-card clock-card" data-clock-form data-default-action="clock_in">
+          <div class="clock-card-heading"><span data-clock-title>Clock In</span><small data-clock-description>Record an arrival time and send it to accounts.</small></div>
+          <label>Full name<input name="employee_name" autocomplete="name" required placeholder="Your name"></label>
+          <input name="employee_email" type="hidden" autocomplete="email"><p class="small-text" data-clock-identity aria-live="polite">Your signed-in GMT email will be attached to this record.</p><input name="clock_action" type="hidden" value="clock_in">
+          <label class="clock-location-mode">Work setting<select name="clock_location_mode"><option value="in_office">In office</option><option value="off_site">Off-site</option></select></label>
+          <div class="clock-offsite-help" data-clock-offsite-help hidden><label>Off-site appointment<select name="offsite_appointment"><option value="">Choose an appointment</option></select></label><p class="small-text" data-appointment-help>Only appointments assigned to you appear here. Attendance is separate from timesheets.</p></div>
+          <fieldset class="clock-actions" aria-label="What are you recording?"><legend>Record</legend><button type="button" data-clock-action="clock_in" aria-pressed="true">Clock in</button><button type="button" data-clock-action="lunch_start" aria-pressed="false">Lunch start</button><button type="button" data-clock-action="lunch_end" aria-pressed="false">Lunch end</button><button type="button" data-clock-action="clock_out" aria-pressed="false">Clock out</button><button type="button" data-clock-action="absent" aria-pressed="false">Absent</button><button type="button" class="clock-full-day-button" data-clock-action="full_day" aria-pressed="false" aria-label="Fill out a whole day" title="Fill out a whole day">+</button></fieldset>
+          <div class="portal-clock-date-time"><label>Date<input name="clock_date" type="date" required></label><label data-clock-time-field>Time<input name="clock_time" type="time" required></label></div>
+          <div class="clock-location-control" hidden><label>Off-site location <span class="small-text" data-clock-location-requirement>required</span><input name="clock_location" type="text" autocomplete="off" maxlength="240" placeholder="Road, client or business name"></label><button type="button" class="secondary" data-appointment-location>Use current location</button><p class="small-text" data-location-status>Location lookup shares approximate coordinates with OpenStreetMap; you can enter a road name instead.</p></div>
+          <label data-absence-field hidden>Absence reason<select name="absence_reason" disabled><option value="Sick">Sick</option><option value="Holiday">Holiday</option><option value="Time Off">Time Off</option><option value="Un-Paid">Un-Paid</option><option value="Other">Other</option></select></label>
+          <section class="clock-full-day" data-full-day-fields hidden aria-label="Full day details"><p>Whole day details</p><div class="clock-full-day-grid"><label>Start<input name="day_start" type="time" disabled></label><label>Lunch start<input name="day_lunch_start" type="time" disabled></label><label>Lunch end<input name="day_lunch_end" type="time" disabled></label><label>Finish<input name="day_finish" type="time" disabled></label></div></section>
+          <details class="clock-note-details"><summary>Add a note (optional)</summary><label>Note<textarea name="clock_note" rows="2" maxlength="1000" placeholder="Add a note for accounts, if needed."></textarea></label></details>
+          <button type="submit" data-clock-submit>Submit clock in</button><p class="small-text clock-status" aria-live="polite"></p>
+        </form>
+    </div>
+  </section>
+<!-- widget:record-day:end -->
+
+  <!-- widget:my-work:start -->
+<section class="portal-work-section" id="dashboard-panel-work" role="tabpanel" aria-labelledby="dashboard-tab-work" hidden>
+    <div class="portal-section-heading">
+      <div><p class="eyebrow">My work</p><h2 id="portal-work-title">My work</h2></div>
+    </div>
+    <div class="portal-work-grid">
+<section class="portal-work-card portal-work-task-card" aria-labelledby="portal-task-board-title">
+          <div class="portal-updates-task-heading">
+            <p class="eyebrow">GMT work board</p>
+            <h2 id="portal-task-board-title">Task Board</h2>
+            <p>Submitted tasks, ownership and progress in one view.</p>
+          </div>
+          <div class="portal-updates-task-content">
+            <p id="portal-task-board-status" class="portal-updates-task-status" role="status" aria-live="polite">Loading submitted tasks…</p>
+            <div id="portal-task-board" class="portal-task-board" aria-live="polite"></div>
+            <button type="button" class="secondary" data-dashboard-retry="tasks" hidden>Retry task history</button>
+            <a class="portal-updates-task-link" href="../tasks/">Open task tools <span aria-hidden="true">→</span></a>
+          </div>
+        </section>
+<section class="portal-work-card portal-work-notifications" aria-labelledby="portal-updates-feed-title">
+          <p class="eyebrow">GMT updates</p>
+          <h2 id="portal-updates-feed-title">Updates and notifications</h2>
+          <p>Important operational notices and approved shared information will appear here.</p>
+          <section data-request-approval-queue hidden aria-labelledby="request-approval-title">
+            <h3 id="request-approval-title">Time-off requests awaiting review</h3>
+            <p class="small-text" data-request-approval-status role="status" aria-live="polite">Loading requests…</p>
+            <div data-request-approval-list></div>
+            <button type="button" class="secondary" data-request-approval-more hidden>Load more requests</button>
+            <button type="button" class="secondary" data-request-approval-refresh>Refresh requests</button>
+          </section>
+          <p id="portal-notification-status" class="portal-notification-status" role="status" aria-live="polite">Loading notifications…</p>
+          <div id="portal-notifications" class="portal-notifications" aria-label="Recent notifications">
+            <div class="portal-notification-empty"><span aria-hidden="true">✓</span><div><strong>Loading notifications…</strong><small>Checking recent protected submissions.</small></div></div>
+          </div>
+          <button type="button" class="secondary" data-dashboard-retry="notifications" hidden>Retry notifications</button>
+        </section>
+    </div>
+  </section>
+<!-- widget:my-work:end -->
+
+  <!-- widget:statistics:start -->
+<section class="portal-statistics-section" id="dashboard-panel-statistics" role="tabpanel" aria-labelledby="dashboard-tab-statistics" hidden>
+<section class="portal-statistics-panel" aria-labelledby="portal-statistics-title">
+          <div class="portal-statistics-heading">
+            <div><p class="eyebrow">Your activity</p><h2 id="portal-statistics-title">My statistics</h2><p id="portal-statistics-description">Review your recorded activity for a GMT pay month.</p></div>
+            <label for="portal-statistics-pay-month">Pay month<select id="portal-statistics-pay-month" name="statistics_pay_month" aria-describedby="portal-statistics-source-note"><option value="">Loading pay months…</option></select></label>
+            <label for="portal-statistics-employee" id="portal-statistics-employee-label" hidden>Employee<select id="portal-statistics-employee"><option value="">All employees</option></select></label>
+          </div>
+          <p id="portal-statistics-status" class="portal-statistics-status" role="status" aria-live="polite">Loading personal statistics…</p>
+          <div class="portal-statistics-grid" aria-label="Personal activity totals">
+            <a class="portal-statistics-card" data-statistics-link="worked-days" href="../tools/stats?topic=worked-days"><span>Worked days</span><strong data-statistics-value="worked-days">—</strong></a>
+            <a class="portal-statistics-card" data-statistics-link="worked-hours" href="../tools/stats?topic=worked-hours"><span>Worked hours</span><strong data-statistics-value="worked-hours">—</strong></a>
+            <a class="portal-statistics-card" data-statistics-link="holiday-days" href="../tools/stats?topic=holiday-days"><span>Holiday days recorded</span><strong data-statistics-value="holiday-days">—</strong></a>
+            <a class="portal-statistics-card" data-statistics-link="estimates-written" href="../tools/stats?topic=estimates-written"><span>Estimates written</span><strong data-statistics-value="estimates-written">—</strong></a>
+            <a class="portal-statistics-card" data-statistics-link="job-cards-raised" href="../tools/stats?topic=job-cards-raised"><span>Job cards raised</span><strong data-statistics-value="job-cards-raised">—</strong></a>
+            <a class="portal-statistics-card" data-statistics-link="tasks-completed" href="../tools/stats?topic=tasks-completed"><span>Tasks completed</span><strong data-statistics-value="tasks-completed">—</strong></a>
+          </div>
+          <p id="portal-statistics-source-note" class="portal-statistics-source-note">Loads all records for the selected pay month. Previously viewed months are cached while you browse.</p>
+          <button type="button" class="secondary" data-dashboard-retry="statistics" hidden>Retry statistics</button>
+        </section>
+  </section>
+<!-- widget:statistics:end -->
+
+  </div>
+
+  <details class="portal-quick-actions gmt-widget-tools" aria-labelledby="portal-actions-title"><summary>Tools and quick actions</summary>
+    <div class="portal-section-heading">
+      <div>
+        <p class="eyebrow">Quick actions</p>
+        <h2 id="portal-actions-title">What do you need to do?</h2>
+      </div>
+      <span class="portal-secure-chip">Signed-in GMT account</span>
+    </div>
+    <div class="portal-action-grid">
+      <a class="portal-action-card portal-action-primary" href="../timesheets/">
+        <span class="portal-action-icon" aria-hidden="true">✓</span>
+        <span><strong>Weekly timesheets</strong><small>Enter weekly hours, absence and notes</small></span>
+        <span class="portal-arrow" aria-hidden="true">→</span>
+      </a>
+      <a class="portal-action-card" href="offsite-clock.html">
+        <span class="portal-action-icon" aria-hidden="true">◷</span>
+        <span><strong>Off-site shifts</strong><small>Book and assign off-site appointments</small></span>
+        <span class="portal-arrow" aria-hidden="true">→</span>
+      </a>
+      <a class="portal-action-card" href="../tools/">
+        <span class="portal-action-icon" aria-hidden="true">◫</span>
+        <span><strong>Tools</strong><small>Tasks, calendar and shared tools</small></span>
+        <span class="portal-arrow" aria-hidden="true">→</span>
+      </a>
+      <a class="portal-action-card" href="submissions.html">
+        <span class="portal-action-icon" aria-hidden="true">▤</span>
+        <span><strong>Submitted documents</strong><small>View job cards, estimates, tasks, calendar requests and timesheets</small></span>
+        <span class="portal-arrow" aria-hidden="true">→</span>
+      </a>
+      <a class="portal-action-card portal-action-gold" href="../training/">
+        <span class="portal-action-icon" aria-hidden="true">?</span>
+        <span><strong>Training videos</strong><small>Short guided walkthroughs</small></span>
+        <span class="portal-arrow" aria-hidden="true">→</span>
+      </a>
+      <a class="portal-action-card" href="announcements.html" data-admin-announcements-link hidden aria-hidden="true"><span class="portal-action-icon" aria-hidden="true">◉</span><span><strong>Website and portal manager</strong><small>Manage announcements and appearance</small></span><span class="portal-arrow" aria-hidden="true">→</span></a>
+      <a class="portal-action-card" href="users.html" data-admin-users-link hidden aria-hidden="true"><span class="portal-action-icon" aria-hidden="true">⚿</span><span><strong>User management</strong><small>Review and change staff portal roles</small></span><span class="portal-arrow" aria-hidden="true">→</span></a>
+    </div>
+  </details>
+
+  <!-- widget:shared-calendar:start -->
+<section class="portal-dashboard-grid" data-scroll-reveal aria-label="Shared information">
+    <section class="portal-calendar-preview" aria-labelledby="portal-calendar-title">
+      <div class="portal-calendar-preview-heading">
+        <div><span class="portal-card-kicker">Shared information</span><h2 id="portal-calendar-title">Calendar</h2></div>
+        <a class="portal-text-link" href="submissions.html?tab=calendar">Open timesheet calendar <span aria-hidden="true">→</span></a>
+      </div>
+      <p id="portal-calendar-status" class="small-text" role="status">Loading published shared calendar…</p>
+      <button type="button" class="secondary" data-portal-calendar-retry>Reload calendar</button>
+      <div class="portal-calendar-toolbar"><button type="button" class="icon-button" data-portal-calendar-prev aria-label="Previous month">&lt;</button><button type="button" class="portal-calendar-month-picker" data-portal-calendar-picker aria-haspopup="dialog" aria-controls="portal-calendar-month-input"><span data-portal-calendar-title></span></button><input id="portal-calendar-month-input" class="sr-only" data-portal-calendar-input type="month" tabindex="-1" aria-label="Choose calendar month"><button type="button" class="icon-button" data-portal-calendar-next aria-label="Next month">&gt;</button></div>
+      <details class="gmt-calendar-filter-disclosure"><summary>Calendar filters</summary><fieldset class="calendar-filters" data-calendar-filters><legend>Show</legend><label><input type="checkbox" data-calendar-filter="timesheets" checked> Timesheets</label><label><input type="checkbox" data-calendar-filter="jobcards" checked> Job cards</label><label><input type="checkbox" data-calendar-filter="estimates" checked> Estimates</label><label><input type="checkbox" data-calendar-filter="tasks" checked> Tasks</label><label><input type="checkbox" data-calendar-filter="enquiries" checked> Enquiries</label><label><input type="checkbox" data-calendar-filter="invoices" checked> Invoices</label><label><input type="checkbox" data-calendar-filter="calendar" checked> Calendar events</label><label><input type="checkbox" data-calendar-filter="other" checked> Other</label></fieldset></details>
+      <div class="portal-calendar-month" data-portal-calendar aria-label="Current month calendar"></div>
+    </section>
+  </section>
+<!-- widget:shared-calendar:end -->
+  </div>
+  <footer class="gmt-widget-footer"><a href="../tools/">Tools</a><div class="gmt-widget-footer-info"><time data-widget-date></time><time data-widget-time></time><span data-widget-location>Work setting: In office</span><span data-widget-account>Signed in: GMT staff</span></div><a href="../training/">Training videos</a></footer>
+</main>
+<script defer src="widgets/dashboard-footer.js?v=20261221"></script>
+<script defer src="../portal-api.js?v=manager-requests-20261221"></script>
+<script defer src="widgets/dashboard-appearance.js?v=preview-20261221"></script>
+<script defer src="../lazy-xlsx.js"></script>
+<script defer src="../timesheet-clock-transport.js?v=clock-delivery-confirmation-20261027"></script>
+<script defer src="../pay-periods.js?v=weekly-timesheet-cycle-labels-20261017"></script>
+<script defer src="../timesheet-coverage.js?v=pay-month-start-20261016"></script>
+<script defer src="offsite-dashboard.js?v=20261203"></script><script defer src="../timesheet-clock-progressive-20261214.js"></script>
+<script defer src="calendar-data.js?v=secure-history-probe-20261028"></script>
+<script defer src="calendar-actions.js?v=timeoff-approvals-20261221"></script>
+<script defer src="offsite-calendar.js?v=20261203"></script><script defer src="calendar-preview.js?v=offsite-appointments-20261203"></script>
+<script defer src="widgets/dashboard-tabs.js?v=20261221"></script>
+<script defer src="pay-month-workbook.js?v=holiday-total-20261120"></script>
+<script defer src="statistics-data.js?v=statistics-20261028"></script>
+<script defer src="dashboard-updates.js?v=task-active-20261221"></script>
+<script defer src="request-approvals.js?v=timeoff-approvals-20261221"></script>
+</body>
+</html>
