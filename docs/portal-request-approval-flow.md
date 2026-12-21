@@ -37,8 +37,8 @@ recommended Power Automate Outlook connection owner.
   requests to protected history with `Pending approval`, then attempts the
   structured FormSubmit submission. A hidden form submission is not proof that
   email was delivered or processed.
-- Calendar requests and updates include `accounts@gmt-services.co.uk` and
-  `fpbathome@aol.com` as copies, alongside the existing legacy Accounts copy.
+- Calendar requests and updates include `accounts@gmt-services.co.uk` as a copy,
+  alongside the existing legacy Accounts copy.
   Provider acceptance and delivery to each mailbox require separate verification.
 - The client-side portal does not approve requests or move task statuses.
   Accounts performs those actions in Microsoft Lists, Power Apps or an approved
