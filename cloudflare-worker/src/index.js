@@ -1103,7 +1103,7 @@ function normaliseInput(body, identity, existing = null, env = null, payPeriods 
   if (kind === 'tasks' && Object.hasOwn(payload, 'assigneeUpn')) {
     if (existing) throw Object.assign(new Error('Use the task assignment control'), { status: 400 });
     const upn = text(payload.assigneeUpn, '', 320).toLowerCase();
-    const person = upn && (staffDirectory(env || {}).find(entry => entry.upn === upn) || (upn === String(identity?.upn || '').toLowerCase() ? { name: identity.name || upn, upn } : null));
+    const person = upn && (taskStaffDirectory(env || {}).find(entry => entry.upn === upn) || (upn === String(identity?.upn || '').toLowerCase() ? { name: identity.name || upn, upn } : null));
     if (upn && !person) throw Object.assign(new Error('Choose an assignee from the staff directory'), { status: 400 });
     payload.assigneeUpn = upn;
     payload.assignee = person ? person.name : '';
@@ -2441,6 +2441,20 @@ function staffDirectory(env) {
   } catch (_) {
     return [];
   }
+}
+
+// Task assignment can include office staff without altering the attendance
+// roster or its scheduled-workday and payroll reporting semantics.
+function taskStaffDirectory(env) {
+  const roster = staffDirectory(env);
+  const additions = staffDirectory({ STAFF_DIRECTORY_JSON: env?.TASK_STAFF_DIRECTORY_EXTRA_JSON });
+  const seen = new Set(roster.map(person => person.upn).filter(Boolean));
+  for (const person of additions) {
+    if (!person.upn || seen.has(person.upn)) continue;
+    seen.add(person.upn);
+    roster.push(person);
+  }
+  return roster;
 }
 
 // Historical identities have verified mailboxes but are not part of the
@@ -5655,7 +5669,7 @@ async function handle(request, env, ctx) {
   if (appointmentResponse) return json(appointmentResponse.body, appointmentResponse.status, origin || '');
   const requestApprovalResponse = await requestApprovalsEndpoint(request, env, identity, readJson);
   if (requestApprovalResponse) return json(requestApprovalResponse.body, requestApprovalResponse.status, origin || '');
-  const taskResponse = await portalTaskManagementEndpoint(request, env, identity, readJson, staffDirectory(env));
+  const taskResponse = await portalTaskManagementEndpoint(request, env, identity, readJson, taskStaffDirectory(env));
   if (taskResponse) return json(taskResponse.body, taskResponse.status, origin || '');
   const offsiteClockResponse = await offsiteClockEndpoint(request, env, identity, readJson);
   if (offsiteClockResponse) return json(offsiteClockResponse.body, offsiteClockResponse.status, origin || '');
