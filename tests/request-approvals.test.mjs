@@ -153,6 +153,8 @@ try {
   assert.equal((await call('other', '/api/portal-tasks/task-assigned-test/progress', 'POST', { version:task.task_version, progress:'in_progress' })).status, 200);
   assert.equal(db.prepare('SELECT status FROM records WHERE record_id=?').get('task-assigned-test').status, 'In progress');
   assert.equal((await call('other', '/api/portal-tasks/task-assigned-test/progress', 'POST', { version:task.task_version, progress:'completed' })).status, 409, 'stale progress changes are rejected');
+  assert.equal((await call('employee', '/api/portal-tasks/task-assigned-test/assignment', 'POST', { version:task.task_version + 1, assigneeUpn:'' })).status, 400, 'assignment cannot be cleared to reveal a stale free-text name');
+  assert.equal(db.prepare('SELECT assignee_upn FROM portal_task_management WHERE record_id=?').get('task-assigned-test').assignee_upn, 'other@example.test');
   assert.equal((await call('employee', '/api/portal-tasks/task-assigned-test/assignment', 'POST', { version:task.task_version + 1, assigneeUpn:'reviewer@example.test' })).status, 200);
   assert.equal((await call('other', '/api/portal-tasks')).body.tasks.some(item => item.source_record_id === 'task-assigned-test'), false, 'reassignment immediately revokes the former assignee');
   assert.equal((await call('reviewer', '/api/portal-tasks/task-assigned-test/progress', 'POST', { version:task.task_version + 2, progress:'completed' })).status, 200);
