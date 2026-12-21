@@ -10,6 +10,14 @@ supports idempotent retries. Review notes survive paging and queue refresh. The
 requester can view the recorded decision and note in the dashboard, but this
 does not send an email. Decisions change only protected portal records.
 
+The local test suite covers the authenticated Worker routes, requesters and
+reviewers, stale versions, repeated decisions, complete details, dashboard
+rendering, pagination and note preservation. `tests/request-approvals-workerd.mjs`
+additionally runs the decision transaction and immutable audit against an
+isolated local workerd/D1 database when `GMT_LOCAL_WRANGLER` points to an installed
+Wrangler executable. Its identities are synthetic; it does not establish hosted
+authorization, Outlook publication or Microsoft 365 integration.
+
 The decision endpoint is disabled unless `REQUEST_APPROVAL_AUTHORITY=portal`
 is explicitly configured. That variable is intentionally absent from the
 production configuration. No Outlook publication, Microsoft List update, or
