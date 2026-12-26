@@ -24,9 +24,14 @@ for (const item of expected) {
   const card = cards.map((match) => match[0]).find((value) => value.includes(`data-training-key="${item.key}"`));
   assert.ok(card, `training card ${item.key} must be listed`);
   assert.match(card, /data-training-audience="all-staff"/, `${item.key} audience must be explicit`);
-  assert.match(card, new RegExp(`poster="media/${item.poster}"`), `${item.key} poster must resolve`);
-  assert.match(card, new RegExp(`<source src="media/${item.video}" type="video/mp4">`), `${item.key} MP4 must resolve`);
-  assert.match(card, /<video\b[^>]*controls\b/, `${item.key} video must expose playback controls`);
+  if (item.key === 'task-request') {
+    assert.doesNotMatch(card, /<video\b|pending until Accounts approves/i, 'outdated task approval walkthrough must not be shown');
+    assert.match(card, /without an approval step/i, 'task guidance must describe the current workflow');
+  } else {
+    assert.match(card, new RegExp(`poster="media/${item.poster}"`), `${item.key} poster must resolve`);
+    assert.match(card, new RegExp(`<source src="media/${item.video}" type="video/mp4">`), `${item.key} MP4 must resolve`);
+    assert.match(card, /<video\b[^>]*controls\b/, `${item.key} video must expose playback controls`);
+  }
   assert.match(card, /<details\b[^>]*class="training-transcript"[\s\S]*?<\/details>/, `${item.key} must provide an accessible transcript`);
 
   const videoPath = resolve(repoRoot, 'training/media', item.video);
