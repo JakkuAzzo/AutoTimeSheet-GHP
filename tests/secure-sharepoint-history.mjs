@@ -36,6 +36,28 @@ try {
  } finally {globalThis.fetch=old}
 }
 {
+ const old=globalThis.fetch; let calls=0, mode='own';
+ try {
+  globalThis.fetch=async(url)=>{
+   if(String(url).includes('login.microsoftonline.com'))return Response.json({access_token:'fake',expires_in:3600});
+   calls++;
+   if(mode==='missing')return new Response('',{status:404});
+   if(mode==='wrong')return Response.json(row('2','alex@example.test','Alex','2026-08-10'));
+   if(mode==='many')return Response.json({value:[], '@odata.nextLink':`https://graph.microsoft.com/v1.0/sites/site-test/lists/list-test/items?$skiptoken=${calls}`});
+   return Response.json(row('1',mode==='other'?'blair@example.test':'alex@example.test',mode==='other'?'Blair':'Alex','2026-08-10'));
+  };
+  const testEnv={...env,ENTRA_TENANT_ID:'exact-item-tenant'};
+  const actor={upn:'alex@example.test',name:'Alex'};
+  const result=await worker.readSharePointHistory(testEnv,actor,{itemId:'1'});
+  assert.equal(result.records[0].task_source_id,'sharepoint-item-1');assert.equal(calls,1);
+  mode='other';assert.deepEqual((await worker.readSharePointHistory(testEnv,actor,{itemId:'1'})).records,[]);
+  mode='missing';assert.deepEqual((await worker.readSharePointHistory(testEnv,actor,{itemId:'1'})).records,[]);
+  mode='wrong';await assert.rejects(()=>worker.readSharePointHistory(testEnv,actor,{itemId:'1'}),/invalid/i);
+  await assert.rejects(()=>worker.readSharePointHistory(testEnv,actor,{itemId:'../1'}),/invalid/i);
+  mode='many';calls=0;await assert.rejects(()=>worker.readSharePointHistory(testEnv,actor,{maxPages:3}),/pagination is incomplete/i);assert.equal(calls,3);
+ } finally {globalThis.fetch=old}
+}
+{
  const old=globalThis.fetch;
  try {
   globalThis.fetch=async(url)=>String(url).includes('login.microsoftonline.com') ? Response.json({access_token:'fake',expires_in:3600}) : Response.json({value:[row('ambiguous','','Alex','2026-08-11'),{id:'conflict',fields:{EmployeeName:'Alex',Employee_x0020_Email:'alex@example.test',Source_x0020_Record_x0020_ID:'conflict',Issue:JSON.stringify({rows:[{date:'2026-08-12',start:'09:00',finish:'17:00',employeeEmail:'blair@example.test'}]})}}]});

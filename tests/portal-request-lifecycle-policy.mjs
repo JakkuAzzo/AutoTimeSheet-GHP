@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import portalWorker, { canAccessRecord, normaliseInput, validatePortalRequestDeletion, validatePortalRequestMutation } from '../cloudflare-worker/src/index.js';
+import portalWorker, { canAccessRecord, normaliseInput, validatePortalRequestDeletion, validatePortalRequestMutation, upgradeLegacyTaskCreation } from '../cloudflare-worker/src/index.js';
 
 const employee = {
   oid: 'employee-oid',
@@ -19,8 +19,9 @@ assert.doesNotThrow(() => validatePortalRequestMutation({
 assert.doesNotThrow(() => validatePortalRequestMutation({
   kind: 'tasks', action: 'update_request', payload: { title: 'Repair pump' }
 }, { kind: 'tasks', status: 'Pending approval' }));
-assert.doesNotThrow(() => validatePortalRequestMutation({ kind: 'tasks', action: 'create_request', status: 'Active' }));
-assert.doesNotThrow(() => validatePortalRequestMutation({ kind: 'tasks', action: 'create_request', status: 'Pending approval' }), 'old cached clients can still create tasks');
+assert.doesNotThrow(() => validatePortalRequestMutation(upgradeLegacyTaskCreation({kind:'tasks',action:'create_request',status:'Active',payload:{title:'Repair pump'}},employee,{})));
+assert.doesNotThrow(() => validatePortalRequestMutation(upgradeLegacyTaskCreation({kind:'tasks',action:'create_request',status:'Pending approval',payload:{title:'Repair pump'}},employee,{})), 'old cached clients can still create unassigned tasks');
+assert.throws(() => upgradeLegacyTaskCreation({kind:'tasks',action:'create_request',payload:{assignee:'Unknown name'}},employee,{}),/choose an assignee/,'unknown cached free-text assignments cannot impersonate a user');
 assert.doesNotThrow(() => validatePortalRequestMutation({ kind: 'tasks', action: 'update_request', status: 'Active' }, { kind: 'tasks', status: 'Active' }));
 assert.throws(() => validatePortalRequestMutation({ kind: 'tasks', action: 'update_request', status: 'Pending approval' }, { kind: 'tasks', status: 'Active' }), (error) => error.status === 403, 'an active task cannot be reset to approval pending');
 for (const status of ['Active', 'Pending approval']) {
@@ -75,7 +76,7 @@ assert.equal(legacyPending.status, 'Saved', 'an edit with no status preserves th
 
 const worker = readFileSync(new URL('../cloudflare-worker/src/index.js', import.meta.url), 'utf8');
 assert.equal((worker.match(/validatePortalRequestMutation\(body, existing, identity\)/g) || []).length, 2, 'upsert and PATCH routes call the request lifecycle policy with the signed-in identity');
-assert.match(worker, /async function deleteRecord\(env, existing, identity\) \{\s*validatePortalRequestDeletion\(existing\);/, 'the DELETE helper applies request deletion policy before soft delete');
+assert.match(worker, /async function deleteRecord\(env, existing, identity\) \{\s*validatePortalRequestDeletion\(existing, identity\);/, 'the DELETE helper applies request deletion policy before soft delete');
 
 const raceDb = new DatabaseSync(':memory:');
 raceDb.exec(`

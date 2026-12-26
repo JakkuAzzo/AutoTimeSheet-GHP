@@ -393,12 +393,11 @@
             if (!tokenResult || tokenResult.__gmtOptionalTokenFailure) return "";
             // AuthenticationResult includes an ID token even when no API
             // access token is issued for the requested OIDC-only scopes. Use
-            // that signed identity token for the first-party Worker; resource
-            // access tokens remain preferred for any configured API scopes.
-            var token = oidcOnly
-              ? (tokenResult.idToken || tokenResult.accessToken)
-              : (tokenResult.accessToken || tokenResult.idToken);
-            return token || initialIdToken || "";
+            // that signed identity token for the first-party Worker.
+            // An identity token is valid for the portal's OIDC-only path,
+            // but it is not a resource access token for Graph or Flow.
+            if (oidcOnly) return tokenResult.idToken || tokenResult.accessToken || initialIdToken || "";
+            return tokenResult.accessToken || "";
           });
       }
     };

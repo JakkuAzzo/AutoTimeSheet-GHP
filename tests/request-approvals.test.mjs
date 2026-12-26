@@ -9,6 +9,7 @@ db.exec(await readFile(new URL('../cloudflare-worker/schema.sql', import.meta.ur
 db.exec(await readFile(new URL('../cloudflare-worker/migrations/0012_pay_month_start_settings.sql', import.meta.url), 'utf8'));
 db.exec(await readFile(new URL('../cloudflare-worker/migrations/0025_request_decisions.sql', import.meta.url), 'utf8'));
 db.exec(await readFile(new URL('../cloudflare-worker/migrations/0032_portal_task_management.sql', import.meta.url), 'utf8'));
+db.exec(await readFile(new URL('../cloudflare-worker/migrations/0061_task_sync_outbox.sql', import.meta.url), 'utf8'));
 const d1 = {
   beforeBatch: null,
   prepare(sql) {
@@ -42,7 +43,7 @@ async function token(upn, oid) {
 const tokens = { admin: await token('admin@example.test', 'admin-oid'), accounts: await token('accounts@example.test', 'accounts-oid'), reviewer: await token('reviewer@example.test', 'reviewer-oid'), employee: await token('employee@example.test', 'employee-oid'), other: await token('other@example.test', 'other-oid') };
 const oldFetch = globalThis.fetch;
 globalThis.fetch = async url => String(url).includes('/discovery/v2.0/keys') ? new Response(JSON.stringify({ keys: [jwk] })) : oldFetch(url);
-const env = { DB: d1, ENTRA_TENANT_ID: tenant, ENTRA_AUDIENCES: audience, ADMIN_UPNS: 'admin@example.test', SUBMISSIONS_ADMIN_UPNS: 'accounts@example.test', REQUEST_APPROVER_UPNS: 'reviewer@example.test' };
+const env = { DB: d1, ENTRA_TENANT_ID: tenant, ENTRA_AUDIENCES: audience, ADMIN_UPNS: 'admin@example.test', SUBMISSIONS_ADMIN_UPNS: 'accounts@example.test', REQUEST_APPROVER_UPNS: 'reviewer@example.test', TASK_STAFF_UPNS:'employee@example.test,other@example.test' };
 env.STAFF_DIRECTORY_JSON = JSON.stringify([{name:'Employee',upn:'employee@example.test'}, {name:'Other',upn:'other@example.test'}]);
 env.TASK_STAFF_DIRECTORY_EXTRA_JSON = JSON.stringify([{name:'Reviewer',upn:'reviewer@example.test'}, {name:'Duplicate',upn:'OTHER@example.test'}]);
 async function call(who, path, method = 'GET', body) {
@@ -143,14 +144,16 @@ try {
     const row = db.prepare('SELECT status, payload_json FROM records WHERE record_id=?').get(id);
     assert.equal(row.status, 'Active');
     assert.equal(JSON.parse(row.payload_json).status, 'Active');
-    assert.equal((await call('other', '/api/records/' + id)).status, 403, 'activation does not broaden task access');
+    assert.equal((await call('other', '/api/records/' + id)).status, 200, 'staff can view active tasks');
+    assert.equal((await call('other', '/api/records/' + id, 'PATCH', {kind:'tasks',action:'update_request',payload:{title:'Unauthorised change'}})).status,403,'viewing a task does not grant edit access');
     assert.equal((await call('employee', '/api/records/' + id, 'PATCH', { kind:'tasks', action:'update_request', status:'Pending approval', payload:{ title:'Synthetic task' } })).status, 403, 'an active task cannot be put back into approval');
   }
-  const assigned = await call('employee', '/api/records', 'POST', { recordId:'task-assigned-test', kind:'tasks', action:'create_request', status:'Active', payload:{ title:'Assigned task', assigneeUpn:'other@example.test', assignee:'Forged name' } });
-  assert.equal(assigned.status, 201, JSON.stringify(assigned.body));
-  assert.equal(JSON.parse(db.prepare('SELECT payload_json FROM records WHERE record_id=?').get('task-assigned-test').payload_json).assignee, 'Other', 'assignment names come from the configured directory');
+  insert.run('task-assigned-test', 'employee-oid', 'employee@example.test', 'Employee', 'tasks', 'create_request', 'Active', '2099-01-01', timestamp, timestamp, JSON.stringify({title:'Assigned task',assigneeUpn:'other@example.test',assignee:'Other'}));
   const mine = await call('other', '/api/portal-tasks');
   const task = mine.body.tasks.find(item => item.source_record_id === 'task-assigned-test');
+  const accountsTask = (await call('accounts', '/api/portal-tasks')).body.tasks.find(item => item.source_record_id === 'task-assigned-test');
+  assert.equal(accountsTask.can_manage_task, false, 'submission review alone does not grant task editing');
+  assert.equal((await call('accounts', '/api/portal-tasks/task-assigned-test/progress', 'POST', {version:task.task_version,progress:'completed'})).status,404);
   assert.equal(task.assigned_to_me, true); assert.equal(task.can_manage_task, true);
   assert.equal((await call('reviewer', '/api/portal-tasks')).body.tasks.some(item => item.source_record_id === 'task-assigned-test'), false, 'unrelated staff cannot see an assigned task');
   assert.equal((await call('reviewer', '/api/portal-tasks/task-assigned-test/progress', 'POST', { version:task.task_version, progress:'completed' })).status, 404);

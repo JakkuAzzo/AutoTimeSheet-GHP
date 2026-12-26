@@ -47,6 +47,16 @@
       if (!requiredUpstreamToken) throw new Error("Flow Service access token unavailable");
       headers["X-GMT-Upstream-Authorization"] = "Bearer " + requiredUpstreamToken;
     }
+    if (settings.sharePointCheck && Array.isArray(config.taskSharePointScopes) && config.taskSharePointScopes.length) {
+      var sharePointAuth = await authContext();
+      if (sharePointAuth && typeof sharePointAuth.acquireToken === "function") {
+        var sharePointToken = await sharePointAuth.acquireToken(config.taskSharePointScopes, { optional: true });
+        if (sharePointToken) headers["X-GMT-SharePoint-Authorization"] = "Bearer " + sharePointToken;
+      }
+    }
+    if (settings.sharePointRequired && !headers["X-GMT-SharePoint-Authorization"]) {
+      throw new Error("Microsoft 365 timesheet access is not connected. Ask an administrator to configure access, then sign in again");
+    }
     var fetchOptions = {
       method: settings.method || "GET",
       headers: headers,
@@ -81,6 +91,89 @@
     return request('/api/access', { method: 'GET' });
   }
 
+  function enquiryQueueStatus() {
+    return request('/api/enquiries/intake/queue', { method: 'GET' });
+  }
+
+  function retryEnquiryQueue() {
+    return request('/api/enquiries/intake/queue/retry', { method: 'POST' });
+  }
+
+  function taskSharePointTimesheet(recordId) {
+    return request('/api/tasks/timesheet-history/' + encodeURIComponent(recordId), { method:'GET', sharePointCheck:true, sharePointRequired:true });
+  }
+
+  async function connectTaskSharePoint() {
+    var allowed=Array.isArray(config.taskSharePointScopes) ? config.taskSharePointScopes.filter(Boolean) : [];
+    if (!allowed.length) throw new Error('Microsoft 365 timesheet access has not been configured');
+    var auth=await authContext();
+    if (!auth || typeof auth.acquireToken !== 'function') throw new Error('Microsoft 365 sign-in context is unavailable');
+    var token=await auth.acquireToken(allowed);
+    if (!token) throw new Error('Microsoft 365 connection was not confirmed');
+    return true;
+  }
+
+  function taskEstimateIndexRecord(recordId) {
+    return request('/api/tasks/estimate-index/' + encodeURIComponent(recordId), { method:'GET' });
+  }
+
+  function taskLinkCandidates(kind, page, cursor) {
+    return request('/api/tasks/link-candidates?kind=' + encodeURIComponent(kind) + '&page=' + encodeURIComponent(page) + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''), { method: 'GET', sharePointCheck:kind==='timesheets-sharepoint', sharePointRequired:kind==='timesheets-sharepoint' });
+  }
+
+  function taskLinkAdd(recordId, ref) {
+    return request('/api/tasks/' + encodeURIComponent(recordId) + '/links', { method: 'POST', body: ref, sharePointCheck:ref?.kind==='timesheets-sharepoint', sharePointRequired:ref?.kind==='timesheets-sharepoint' });
+  }
+
+  function taskLinkList(recordId) {
+    return request('/api/tasks/' + encodeURIComponent(recordId) + '/links', { method: 'GET', sharePointCheck:true });
+  }
+
+  function taskAttachmentList(recordId) {
+    return request('/api/tasks/' + encodeURIComponent(recordId) + '/attachments', { method: 'GET' });
+  }
+
+  async function taskAttachmentDownload(recordId, attachmentId) {
+    var endpoint = baseUrl();
+    if (!endpoint) throw new Error('Protected task attachments are unavailable');
+    var headers = {};
+    var requestedScopes = scopes();
+    if (requestedScopes.length) {
+      var auth = await authContext();
+      if (!auth || typeof auth.acquireToken !== 'function') throw new Error('Sign-in context unavailable');
+      var token = await auth.acquireToken(requestedScopes);
+      if (!token) throw new Error('Protected portal access token unavailable');
+      headers.Authorization = 'Bearer ' + token;
+    }
+    var path = '/api/tasks/' + encodeURIComponent(recordId) + '/attachments/' + encodeURIComponent(attachmentId) + '/content';
+    var result = await fetch(endpoint + path, { method: 'GET', headers: headers, credentials: 'include', cache: 'no-store' });
+    if (!result.ok) { var message = 'Task attachment could not be downloaded'; try { var body = await result.json(); if (body && body.error) message = body.error; } catch (_) {} throw new Error(message); }
+    return result.blob();
+  }
+
+  function taskAttachmentStart(recordId, metadata) {
+    return request('/api/tasks/' + encodeURIComponent(recordId) + '/attachments', { method: 'POST', body: metadata });
+  }
+
+  function taskAttachmentCancel(recordId, attachmentId) {
+    return request('/api/tasks/' + encodeURIComponent(recordId) + '/attachments/' + encodeURIComponent(attachmentId), { method: 'DELETE' });
+  }
+
+  function taskAttachmentUpload(recordId, attachmentId, file) {
+    return request('/api/tasks/' + encodeURIComponent(recordId) + '/attachments/' + encodeURIComponent(attachmentId) + '/content', { method: 'PUT', rawBody: file, contentType: 'application/octet-stream' });
+  }
+
+  function taskAssignment(recordId, assigneeUpn, expectedAssigneeUpn) {
+    return request('/api/tasks/' + encodeURIComponent(recordId) + '/assignment', { method: 'POST', body: { assigneeUpn: assigneeUpn, expectedAssigneeUpn: expectedAssigneeUpn } });
+  }
+
+  function taskProgress(recordId, progress, expectedProgress) {
+    return request('/api/tasks/' + encodeURIComponent(recordId) + '/progress', { method: 'POST', body: { progress: progress, expectedProgress: expectedProgress } });
+  }
+
+  function taskStaff() {
+    return request('/api/tasks/staff', { method: 'GET' });
+  }
   function requestApprovals(cursor) {
     var path = '/api/request-approvals';
     if (cursor && cursor.updatedAt && cursor.recordId) path += '?after=' + encodeURIComponent(cursor.updatedAt) + '&afterId=' + encodeURIComponent(cursor.recordId);
@@ -164,6 +257,10 @@
     return request(path, { method: "DELETE" });
   }
 
+  function deleteTask(recordId, expectedTaskRevision) {
+    return request('/api/records/' + encodeURIComponent(recordId) + '?expectedTaskRevision=' + encodeURIComponent(expectedTaskRevision), { method: 'DELETE' });
+  }
+
   function history(kind, options) {
     var value = String(kind || "all").trim() || "all";
     var path = "/api/history?kind=" + encodeURIComponent(value);
@@ -175,6 +272,8 @@
       }
     }
     var optionsValue = options || {};
+    if (value === 'tasks' && optionsValue.taskCreatedOrder === true) path += '&task_order=created';
+    if (value === 'tasks' && Array.isArray(optionsValue.taskAfter)) path += '&task_after=' + encodeURIComponent(JSON.stringify(optionsValue.taskAfter));
     if (value === "job-cards" && optionsValue.excludeArchiveImports === true) path += "&excludeArchiveImports=1";
     if (optionsValue.source === "sharepoint-check") path += "&source=sharepoint-check";
     if (optionsValue.offset !== undefined && optionsValue.offset !== null && optionsValue.offset !== "") {
@@ -193,6 +292,11 @@
   function createOffsiteAppointment(body) { return request('/api/offsite-appointments', { method: 'POST', body: body || {} }); }
   function assignOffsiteAppointment(id, body) { return request('/api/offsite-appointments/' + encodeURIComponent(id) + '/assignment', { method: 'POST', body: body || {} }); }
   function recordOffsiteAttendance(id, body) { return request('/api/offsite-appointments/' + encodeURIComponent(id) + '/attendance', { method: 'POST', body: body || {} }); }
+
+  function offsiteRecord(kind, recordId) {
+    if (kind !== 'offsite-clock' && kind !== 'offsite-bookings') throw new Error('Unsupported off-site record type');
+    return request('/api/' + kind + '/' + encodeURIComponent(String(recordId || '')), { method: 'GET' });
+  }
 
   function offsiteClockMine() {
     return request('/api/offsite-clock/mine', { method: 'GET' });
@@ -637,6 +741,8 @@
     enabled: enabled,
     request: request,
     access: access,
+    enquiryQueueStatus: enquiryQueueStatus,
+    retryEnquiryQueue: retryEnquiryQueue,
     requestApprovals: requestApprovals,
     decideRequest: decideRequest,
     requestOutcome: requestOutcome,
@@ -658,16 +764,32 @@
     updateUserAccess: updateUserAccess,
     payMonthStarts: payMonthStarts,
     setPayMonthStart: setPayMonthStart,
+    taskStaff: taskStaff,
+    taskLinkCandidates: taskLinkCandidates,
+    connectTaskSharePoint: connectTaskSharePoint,
+    taskEstimateIndexRecord: taskEstimateIndexRecord,
+    taskSharePointTimesheet: taskSharePointTimesheet,
+    taskLinkAdd: taskLinkAdd,
+    taskLinkList: taskLinkList,
+    taskProgress: taskProgress,
+    taskAssignment: taskAssignment,
+    taskAttachmentList: taskAttachmentList,
+    taskAttachmentDownload: taskAttachmentDownload,
+    taskAttachmentStart: taskAttachmentStart,
+    taskAttachmentUpload: taskAttachmentUpload,
+    taskAttachmentCancel: taskAttachmentCancel,
     saveRecord: saveRecord,
     updateRecord: updateRecord,
     queueAttachments: queueAttachments,
     getRecord: getRecord,
     deleteRecord: deleteRecord,
+    deleteTask: deleteTask,
     history: history,
     offsiteAppointments: offsiteAppointments,
     createOffsiteAppointment: createOffsiteAppointment,
     assignOffsiteAppointment: assignOffsiteAppointment,
     recordOffsiteAttendance: recordOffsiteAttendance,
+    offsiteRecord: offsiteRecord,
     offsiteClockMine: offsiteClockMine,
     offsiteClockPending: offsiteClockPending,
     offsiteClockIn: offsiteClockIn,

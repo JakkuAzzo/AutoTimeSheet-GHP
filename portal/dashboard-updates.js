@@ -3,6 +3,7 @@
 
   var board = document.getElementById("portal-task-board");
   var status = document.getElementById("portal-task-board-status");
+  var assignedCount = document.getElementById("portal-assigned-task-count");
   var taskRetry = document.querySelector('[data-dashboard-retry="tasks"]');
   var notificationStatus = document.getElementById("portal-notification-status");
   var notificationList = document.getElementById("portal-notifications");
@@ -16,6 +17,8 @@
   var statisticsRetry = document.querySelector('[data-dashboard-retry="statistics"]');
   var notificationRecords = [];
   var notificationDialog = null;
+  var taskLoadGeneration = 0;
+  var notificationLoadGeneration = 0;
   var personalHistoryRecords = null;
   var statisticsSelectionInitialized = false;
   var statisticsMonthCache = Object.create(null);
@@ -23,6 +26,8 @@
   var statisticsMonthLoads = Object.create(null);
   var statisticsEmployees = Object.create(null);
   var statisticsLoadSequence = 0;
+  var identityEpoch = 0;
+  var identityUnavailable = false;
 
   function safe(value) {
     return String(value == null ? "" : value).replace(/[&<>"']/g, function (character) {
@@ -42,6 +47,12 @@
       return {};
     }
   }
+  function hasIdentity(identity) { return Boolean(identity && (identity.upn || identity.oid)); }
+  function sameIdentity(left, right) {
+    if (!hasIdentity(left) || !hasIdentity(right)) return false;
+    return left.oid && right.oid ? left.oid === right.oid : Boolean(left.upn && left.upn === right.upn);
+  }
+  var originalIdentity = profileIdentity();
 
   function currentPayMonthKey() {
     var parts = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
@@ -263,6 +274,11 @@
       return loadStatisticsMonth(month);
     }
     var records = statisticsMonthCache[month];
+    if (!statisticsAdmin) {
+      var identity = profileIdentity();
+      if (!identity.upn && !identity.oid) { setStatisticsUnavailable("Personal statistics are unavailable."); return; }
+      records = records.filter(function (record) { return recordOwnerMatches(record, identity); });
+    }
     personalHistoryRecords = records;
     if (statisticsAdmin && statisticsEmployee && statisticsEmployee.value) records = records.filter(function (record) { return employeeKey(record) === statisticsEmployee.value; });
     var result = calculateStatistics(records, month);
@@ -274,7 +290,7 @@
     });
     statisticsStatus.textContent = statisticsMonthIncomplete[month]
       ? "Some history is unavailable; these totals may be incomplete."
-      : (result.hasRecords ? "Activity totals for " + monthLabel(month) + " · " + statisticsMonthCache[month].length + " records loaded."
+      : (result.hasRecords ? "Activity totals for " + monthLabel(month) + " · " + records.length + " records loaded."
       : (statisticsAdmin ? "No records are available for this pay month." : "No personal records are available for this pay month."));
     if (result.provisionalHours || result.missingDaily) statisticsStatus.textContent += " Some hours are provisional or daily detail is missing.";
   }
@@ -333,6 +349,7 @@
     if (Object.prototype.hasOwnProperty.call(statisticsMonthCache, month)) { renderStatisticsForMonth(); return; }
     if (statisticsMonthLoads[month]) return statisticsMonthLoads[month];
     var sequence = ++statisticsLoadSequence;
+    var epoch = identityEpoch;
     var load = (async function () {
       var collected = [];
       var offset = 0;
@@ -341,6 +358,7 @@
       var incomplete = false;
       while (keepLoading) {
         var body = await window.GMTPortalApi.history("all", { limit: limit, offset: offset, payMonth: month });
+        if (epoch !== identityEpoch) return;
         if (!body || !Array.isArray(body.records)) throw new Error("History response was not valid");
         collected = collected.concat(body.records);
         if (body.meta && body.meta.upstream && body.meta.upstream !== "ok") incomplete = true;
@@ -361,6 +379,7 @@
     statisticsMonthLoads[month] = load;
     try { await load; }
     catch (error) {
+      if (epoch !== identityEpoch) return;
       delete statisticsMonthLoads[month];
       if (statisticsMonth.value === month) {
         statisticsStatus.textContent = error && error.message ? error.message : "Records for this pay month could not be loaded.";
@@ -399,7 +418,7 @@
     var kind = notificationKind(record, payload);
     var parts = [];
     if (kind === "Timesheet change") parts.push((payload.editNotification && payload.editNotification.message) || payload.editNote || "Timesheet updated", record.record_date || record.start_date || "");
-    if (kind === "Task") parts.push(payload.jobReference || record.job_reference || "Task");
+    if (kind === "Task") parts.push("Progress: " + taskProgress(record, payload).label, "Assigned: " + truncate(taskAssignee(record, payload), 45), "Priority: " + (record.priority || payload.priority || "Normal"));
     if (kind === "Enquiry") parts.push(payload.requestType || record.request_type || "General enquiry", payload.message || record.message || "");
     if (kind === "Calendar") parts.push(payload.type || record.event_type || "Calendar request", payload.date || record.event_date || record.record_date || "");
     if (canReviewRequests && kind === "Calendar") parts.push(record.employee_name || payload.owner || "");
@@ -444,9 +463,11 @@
     var details = notificationDetails(record, payload);
     var full = Object.keys(payload).map(function (key) { return '<dt>' + safe(key.replace(/([A-Z])/g, " $1")) + '</dt><dd>' + safe(typeof payload[key] === "object" ? JSON.stringify(payload[key]) : payload[key]) + '</dd>'; }).join("");
     var recordId = String(record.source_record_id || record.record_id || "");
+    var destination = kind === "Task" ? "/tasks/" : "/portal/submissions.html?record=" + encodeURIComponent(recordId);
+    var destinationLabel = kind === "Task" ? "Open task board" : "Open in Submitted documents";
     if (body) {
       body.dataset.notificationRecordId = recordId;
-      body.innerHTML = '<p class="portal-card-kicker">' + safe(kind) + '</p><h3>' + safe(title) + '</h3><p class="small-text">' + safe(details) + '</p><dl class="portal-notification-details"><dt>Status</dt><dd>' + safe(record.status || payload.status || "Submitted") + '</dd><dt>Submitted</dt><dd>' + safe(record.submitted_at || payload.submittedAt || "Not recorded") + '</dd><dt>Updated</dt><dd>' + safe(record.updated_at || payload.updatedAt || "Not recorded") + '</dd>' + full + '</dl><div data-notification-outcome></div><p><a class="portal-text-link" href="/portal/submissions.html?record=' + encodeURIComponent(recordId) + '">Open in Submitted documents →</a></p>';
+      body.innerHTML = '<p class="portal-card-kicker">' + safe(kind) + '</p><h3>' + safe(title) + '</h3><p class="small-text">' + safe(details) + '</p><dl class="portal-notification-details"><dt>Status</dt><dd>' + safe(record.status || payload.status || "Submitted") + '</dd><dt>Submitted</dt><dd>' + safe(record.submitted_at || payload.submittedAt || "Not recorded") + '</dd><dt>Updated</dt><dd>' + safe(record.updated_at || payload.updatedAt || "Not recorded") + '</dd>' + full + '</dl><div data-notification-outcome></div><p><a class="portal-text-link" href="' + safe(destination) + '">' + safe(destinationLabel) + ' →</a></p>';
       if (recordId && kind === "Calendar" && /^(approved|rejected)$/i.test(String(record.status || "").trim()) && typeof window.GMTPortalApi.requestOutcome === "function") {
         window.GMTPortalApi.requestOutcome(recordId).then(function (result) {
           if (body.dataset.notificationRecordId !== recordId || !result || !result.outcome) return;
@@ -458,7 +479,7 @@
     if (typeof dialog.showModal === "function") dialog.showModal(); else dialog.setAttribute("open", "");
   }
 
-  function renderNotifications(records) {
+  function renderNotifications(records, incomplete) {
     if (!notificationList) return;
     // Timesheets remain visible in the dedicated history/calendar views. The
     // dashboard updates feed is reserved for operational updates such as
@@ -487,9 +508,12 @@
       } else {
         notificationStatus.textContent = "Showing " + availableNotifications.length + " recent update" + (availableNotifications.length === 1 ? "." : "s.");
       }
+      if (incomplete) notificationStatus.textContent = "Updates may be incomplete: some history is unavailable or not shown. " + notificationStatus.textContent.replace("No new notifications.", "");
     }
     if (!notificationRecords.length) {
-      notificationList.innerHTML = '<div class="portal-notification-empty"><span aria-hidden="true">✓</span><div><strong>You\'re all caught up</strong><small>There are no new notifications right now.</small></div></div>';
+      notificationList.innerHTML = incomplete
+        ? '<div class="portal-notification-empty"><span aria-hidden="true">!</span><div><strong>Updates may be incomplete</strong><small>Some history could not be loaded or is not shown.</small></div></div>'
+        : '<div class="portal-notification-empty"><span aria-hidden="true">✓</span><div><strong>You\'re all caught up</strong><small>There are no new notifications right now.</small></div></div>';
       return;
     }
     notificationList.innerHTML = notificationRecords.map(function (record, index) {
@@ -507,7 +531,7 @@
   }
 
   function taskAssignee(record, payload) {
-    return record.assignee || record.task_assignee || payload.assignee || payload.assignedTo || "Unassigned";
+    return record.assignee || record.task_assignee || payload.assignee || payload.assignedTo || record.assignee_upn || payload.assigneeUpn || "Unassigned";
   }
 
   function taskCreator(record, payload) {
@@ -517,16 +541,20 @@
   function taskProgress(record, payload) {
     var raw = record.progress;
     if (raw === undefined || raw === null || raw === "") raw = record.task_progress;
-    if (raw === undefined || raw === null || raw === "") raw = payload.progress;
+    if (raw === undefined || raw === null || raw === "") raw = payload.taskProgress || payload.progress;
+    var managedProgress = String(raw || "").trim().toLowerCase();
+    if (managedProgress === "to_do") return { value: 0, label: "0% · To do" };
+    if (managedProgress === "in_progress") return { value: 50, label: "50% · In progress" };
+    if (managedProgress === "completed") return { value: 100, label: "100% · Completed" };
     var numeric = Number(raw);
     if (raw !== undefined && raw !== null && raw !== "" && Number.isFinite(numeric)) {
       var bounded = Math.max(0, Math.min(100, numeric));
       return { value: bounded, label: bounded + "%" };
     }
-    var taskStatus = String(raw || record.status || payload.status || "Submitted").trim();
+    var taskStatus = String(record.status || payload.status || "Submitted").trim();
     if (/complete|done/i.test(taskStatus)) return { value: 100, label: "100% · Completed" };
-    if (/in[ _-]?progress|working/i.test(taskStatus)) return { value: 50, label: "50% · In progress" };
-    if (/active|assigned|to[ _-]?do|pending|submitted|saved|received/i.test(taskStatus)) return { value: 0, label: "0% · " + (taskStatus === "to_do" ? "To do" : taskStatus) };
+    if (/in[ -]?progress|working/i.test(taskStatus)) return { value: 50, label: "50% · In progress" };
+    if (/active|assigned|to[ -]?do|pending|submitted|saved|received/i.test(taskStatus)) return { value: 0, label: "0% · " + taskStatus };
     return { value: null, label: taskStatus || "Not started" };
   }
 
@@ -542,13 +570,16 @@
     var title = taskTitle(record, payload);
     var assignee = taskAssignee(record, payload);
     var creator = taskCreator(record, payload);
-    var taskStatus = String(record.status || payload.status || "Submitted");
+    var taskStatus = record.task_visibility ? progress.label.replace(/^\d+% · /, "") : String(record.status || payload.status || "Submitted");
     var due = record.due_date || payload.due || "No due date";
     var job = record.job_reference || payload.jobReference || "No job reference";
+    var priority = record.priority || payload.priority || "Normal";
     var bar = progress.value === null ? "" : '<span class="portal-task-progress-bar" style="width:' + progress.value + '%"></span>';
-    return '<article class="portal-task-card">' +
+    return '<article class="portal-task-card' + (record.assigned_to_me === true ? ' is-assigned' : '') + '">' +
       '<div class="portal-task-card-heading"><h3>' + safe(title) + '</h3><span class="portal-task-status">' + safe(taskStatus) + '</span></div>' +
+      (record.assigned_to_me === true ? '<p class="portal-assigned-label">Assigned to you</p>' : '') +
       '<p class="portal-task-card-reference">' + safe(job) + ' · Due ' + safe(due) + '</p>' +
+      '<p class="portal-task-card-reference">Priority: ' + safe(priority) + '</p>' +
       '<dl class="portal-task-card-meta">' +
         '<div><dt>Assigned to</dt><dd>' + safe(assignee) + '</dd></div>' +
         '<div><dt>Created by</dt><dd>' + safe(creator) + '</dd></div>' +
@@ -568,39 +599,78 @@
   }
 
   async function loadTasks() {
+    if (identityUnavailable) return;
     if (!board || !status) return;
+    var generation = ++taskLoadGeneration;
     if (taskRetry) {
       taskRetry.hidden = true;
       taskRetry.disabled = true;
     }
     status.textContent = "Loading submitted tasks…";
+    if (assignedCount) assignedCount.textContent = '—';
+    board.innerHTML = '<p class="portal-task-board-empty">Loading tasks…</p>';
     if (!window.GMTPortalApi || typeof window.GMTPortalApi.enabled !== "function" || !window.GMTPortalApi.enabled()) {
       status.textContent = "Protected task history is not connected.";
-      renderTasks([]);
+      board.innerHTML = '<p class="portal-task-board-empty">Task history is unavailable.</p>';
       if (taskRetry) taskRetry.disabled = false;
       return;
     }
     try {
-      var body = await window.GMTPortalApi.portalTasks();
-      var records = taskRecords({ records: body.tasks });
+      var records = [], offset = 0, cursor = null, seenCursors = Object.create(null), seenRecords = Object.create(null), pages = 0, more = true;
+      while (more) {
+        if (++pages > 100) throw new Error("Task history is too large to load completely. Please retry or open task tools.");
+        var options = { limit: 1000, taskCreatedOrder: true };
+        if (cursor) options.taskAfter = cursor;
+        else if (offset) options.offset = offset;
+        var body = await window.GMTPortalApi.history("tasks", options);
+        if (generation !== taskLoadGeneration) return;
+        if (!body || typeof body !== "object" || !Array.isArray(body.records)) throw new Error("Task history response was invalid.");
+        taskRecords(body).forEach(function (record) {
+          var id = record.source_record_id || record.record_id;
+          if (id && seenRecords[id]) return;
+          if (id) seenRecords[id] = true;
+          records.push(record);
+        });
+        var pagination = body.meta && body.meta.history_pagination;
+        more = Boolean(pagination && pagination.has_more === true);
+        if (more) {
+          var nextCursor = pagination.next_task_cursor;
+          if (nextCursor != null) {
+            if (!Array.isArray(nextCursor) || nextCursor.length !== 2 || typeof nextCursor[0] !== "string" || typeof nextCursor[1] !== "string" || !nextCursor[1] || seenCursors[JSON.stringify(nextCursor)]) throw new Error("Task history pagination was invalid.");
+            seenCursors[JSON.stringify(nextCursor)] = true;
+            cursor = nextCursor;
+          } else {
+            var next = Number(pagination.next_offset);
+            if (cursor || !Number.isSafeInteger(next) || next <= offset) throw new Error("Task history pagination was invalid.");
+            offset = next;
+          }
+        }
+      }
       status.textContent = records.length ? records.length + " submitted task" + (records.length === 1 ? "" : "s") + "." : "No submitted tasks yet.";
+      if (assignedCount) assignedCount.textContent = String(records.filter(function (record) { return record.assigned_to_me === true && taskProgress(record, payloadFor(record)).value !== 100; }).length);
       renderTasks(records);
     } catch (error) {
+      if (generation !== taskLoadGeneration) return;
       status.textContent = error && error.message ? error.message : "Submitted tasks could not be loaded.";
-      renderTasks([]);
+      board.innerHTML = '<p class="portal-task-board-empty">Task history is unavailable.</p>';
       if (taskRetry) taskRetry.hidden = false;
     } finally {
-      if (taskRetry) taskRetry.disabled = false;
+      if (generation === taskLoadGeneration && taskRetry) taskRetry.disabled = false;
     }
   }
 
   async function loadNotifications() {
+    if (identityUnavailable) return;
     if (!notificationList && !statisticsStatus) return;
+    var generation = ++notificationLoadGeneration;
     if (notificationRetry) {
       notificationRetry.hidden = true;
       notificationRetry.disabled = true;
     }
     if (notificationStatus) notificationStatus.textContent = "Loading notifications…";
+    notificationRecords = [];
+    if (notificationDialog && notificationDialog.open) notificationDialog.close();
+    if (notificationList) notificationList.innerHTML = '<div class="portal-notification-empty"><div><strong>Loading notifications…</strong></div></div>';
     if (statisticsStatus) statisticsStatus.textContent = "Loading personal statistics…";
     if (statisticsMonth) statisticsMonth.disabled = true;
     if (statisticsRetry) {
@@ -616,28 +686,104 @@
     }
     try {
       var access = typeof window.GMTPortalApi.access === 'function' ? await window.GMTPortalApi.access().catch(function () { return null; }) : null;
+      if (generation !== notificationLoadGeneration) return;
+      var usersLink = document.querySelector('[data-admin-users-link]');
+      if (usersLink) { usersLink.hidden = !(access && access.isAdmin); usersLink.setAttribute('aria-hidden', usersLink.hidden ? 'true' : 'false'); }
       statisticsAdmin = Boolean(access && (access.isAdmin || access.canManageSubmissions));
       canReviewRequests = Boolean(access && (access.canReviewRequests || access.isAdmin || access.canManageSubmissions));
       var body = await window.GMTPortalApi.history("all", { limit: 500 });
+      if (generation !== notificationLoadGeneration) return;
       if (!body || typeof body !== "object" || !Array.isArray(body.records)) throw new Error("History response was not valid");
-      renderNotifications(body.records);
+      var incomplete = Boolean(body.meta && ((body.meta.upstream && body.meta.upstream !== "ok") || (body.meta.history_pagination && body.meta.history_pagination.has_more === true)));
+      renderNotifications(body.records, incomplete);
       if (window.GMTPayPeriods && window.GMTPayPeriods.ready) {
         await Promise.resolve(window.GMTPayPeriods.ready).catch(function () {});
       }
+      if (generation !== notificationLoadGeneration) return;
       await renderPersonalStatistics([]);
     } catch (_) {
+      if (generation !== notificationLoadGeneration) return;
       if (notificationStatus) notificationStatus.textContent = "Notifications could not be loaded.";
       if (notificationList) notificationList.innerHTML = '<div class="portal-notification-empty"><span aria-hidden="true">!</span><div><strong>Notifications unavailable</strong><small>The Task Board status is shown separately.</small></div></div>';
       setStatisticsUnavailable("Personal statistics are unavailable.");
       if (notificationRetry) notificationRetry.hidden = false;
     } finally {
-      if (notificationRetry) notificationRetry.disabled = false;
-      if (statisticsRetry) statisticsRetry.disabled = false;
+      if (generation === notificationLoadGeneration && notificationRetry) notificationRetry.disabled = false;
+      if (generation === notificationLoadGeneration && statisticsRetry) statisticsRetry.disabled = false;
     }
   }
 
   if (taskRetry) taskRetry.addEventListener("click", loadTasks);
   if (notificationRetry) notificationRetry.addEventListener("click", loadNotifications);
+  var dashboardRefresh = document.querySelector('[data-dashboard-refresh]');
+  var dashboardRefreshActive = false;
+  var dashboardRefreshPending = false;
+  async function refreshDashboardUpdates() {
+    if (identityUnavailable) return;
+    if (dashboardRefreshActive) { dashboardRefreshPending = true; return; }
+    dashboardRefreshActive = true;
+    if (dashboardRefresh) dashboardRefresh.disabled = true;
+    try { await Promise.allSettled([loadTasks(), loadNotifications()]); }
+    finally {
+      dashboardRefreshActive = false;
+      if (dashboardRefresh) dashboardRefresh.disabled = false;
+      if (dashboardRefreshPending) { dashboardRefreshPending = false; refreshDashboardUpdates(); }
+    }
+  }
+  if (dashboardRefresh) dashboardRefresh.addEventListener("click", refreshDashboardUpdates);
+  function clearIdentityData() {
+    identityEpoch += 1;
+    taskLoadGeneration += 1;
+    notificationLoadGeneration += 1;
+    statisticsLoadSequence += 1;
+    statisticsAdmin = false;
+    statisticsSelectionInitialized = false;
+    statisticsMonthCache = Object.create(null);
+    statisticsMonthIncomplete = Object.create(null);
+    statisticsMonthLoads = Object.create(null);
+    statisticsEmployees = Object.create(null);
+    notificationRecords = [];
+    if (notificationDialog) { if (notificationDialog.open) notificationDialog.close(); notificationDialog.remove(); notificationDialog = null; }
+    if (board) board.textContent = "";
+    if (assignedCount) assignedCount.textContent = '—';
+    if (notificationList) notificationList.textContent = "";
+    if (status) status.textContent = "";
+    if (notificationStatus) notificationStatus.textContent = "";
+    if (statisticsEmployee) statisticsEmployee.replaceChildren();
+    if (statisticsEmployeeLabel) statisticsEmployeeLabel.hidden = true;
+    var statisticsTitle = document.getElementById('portal-statistics-title');
+    var statisticsDescription = document.getElementById('portal-statistics-description');
+    if (statisticsTitle) statisticsTitle.textContent = 'My statistics';
+    if (statisticsDescription) statisticsDescription.textContent = 'Review your recorded activity for a GMT pay month.';
+    document.querySelectorAll('[data-statistics-link]').forEach(function (link) { link.href = '../tools/stats?topic=' + encodeURIComponent(link.getAttribute('data-statistics-link')); });
+    var userManagement = document.querySelector('[data-admin-users-link]');
+    if (userManagement) { userManagement.hidden = true; userManagement.setAttribute('aria-hidden', 'true'); }
+    setStatisticsUnavailable("Personal statistics are unavailable.");
+  }
+  function onIdentityChanged() {
+    var next = profileIdentity();
+    if (!hasIdentity(originalIdentity) && hasIdentity(next)) {
+      originalIdentity = next;
+      identityUnavailable = false;
+      clearIdentityData();
+      loadTasks(); loadNotifications();
+      return;
+    }
+    if (!sameIdentity(originalIdentity, next)) {
+      if (!identityUnavailable) {
+        identityUnavailable = true; clearIdentityData();
+        if (status) status.textContent = 'Account changed. Return to the original account or sign in again.';
+        if (notificationStatus) notificationStatus.textContent = 'Account changed. Return to the original account or sign in again.';
+      }
+      return;
+    }
+    if (identityUnavailable) { identityUnavailable = false; clearIdentityData(); loadTasks(); loadNotifications(); }
+  }
+  document.addEventListener("gmtportalidentity", onIdentityChanged);
+  document.addEventListener("gmtportalsignout", function () { identityUnavailable = true; clearIdentityData(); });
+  window.addEventListener("storage", function (event) { if (event.key === "gmt.portal.profile.v1" || event.key === null) onIdentityChanged(); });
+  window.addEventListener("focus", function () { if (document.visibilityState === "visible") refreshDashboardUpdates(); });
+  document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible") refreshDashboardUpdates(); });
   if (statisticsRetry) statisticsRetry.addEventListener("click", function () {
     if (statisticsMonth) loadStatisticsMonth(statisticsMonth.value || currentPayMonthKey(), true);
     else loadNotifications();
@@ -649,7 +795,9 @@
   if (statisticsEmployee) statisticsEmployee.addEventListener("change", renderStatisticsForMonth);
   if (statisticsMonth) populateStatisticsMonths([]);
   if (window.GMTPortalApi && typeof window.GMTPortalApi.access === "function") {
+    var accessEpoch = identityEpoch;
     window.GMTPortalApi.access().then(function (access) {
+      if (accessEpoch !== identityEpoch) return;
       var announcementLink = document.querySelector("[data-admin-announcements-link]");
       if (announcementLink && access && access.isAdmin) { announcementLink.hidden = false; announcementLink.removeAttribute("aria-hidden"); }
       var userManagement = document.querySelector("[data-admin-users-link]");
@@ -659,5 +807,5 @@
       }
     }).catch(function () {});
   }
-  window.GMT_PORTAL_DASHBOARD_READY = Promise.allSettled([loadTasks(), loadNotifications()]);
+  window.GMT_PORTAL_DASHBOARD_READY = refreshDashboardUpdates();
 }());

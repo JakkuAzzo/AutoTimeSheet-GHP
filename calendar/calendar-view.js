@@ -5,6 +5,7 @@
   const outlookUrl = 'https://outlook.cloud.microsoft/calendar/Amanda.BB@gmt-services.co.uk/view/month';
   let viewDate = new Date();
   let publishedEvents = [];
+  let requestedAppointment = '';
 
   const $ = (selector) => document.querySelector(selector);
   const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => ({
@@ -164,7 +165,10 @@
   }
 
   async function loadProtectedEvents() {
-    if (!window.GMTPortalApi || typeof window.GMTPortalApi.enabled !== 'function' || !window.GMTPortalApi.enabled()) return;
+    if (!window.GMTPortalApi || typeof window.GMTPortalApi.enabled !== 'function' || !window.GMTPortalApi.enabled()) {
+      if (requestedAppointment && $('#calendar-sync-status')) $('#calendar-sync-status').textContent = 'The linked appointment is unavailable to this account.';
+      return;
+    }
     try {
       // Use the same all-records interpretation as the dashboard and
       // Submitted documents calendar. This includes dated timesheet rows,
@@ -200,8 +204,15 @@
       const status = $('#calendar-sync-status');
       if (status) status.textContent = 'Portal history could not be loaded completely. Showing available calendar events only.';
     }
-    try { publishedEvents = mergeEvents(publishedEvents, await window.GMTOffsiteCalendar.events()); renderMonth(); }
-    catch (_) { const status = $('#calendar-sync-status'); if (status) status.textContent = 'Off-site appointments could not be loaded. Other available entries are shown.'; }
+    try {
+      publishedEvents = mergeEvents(publishedEvents, await window.GMTOffsiteCalendar.events()); renderMonth();
+      if (requestedAppointment) {
+        const target = [...document.querySelectorAll('[data-calendar-record-kind="Off-site appointment"]')].find(node => node.dataset.calendarRecordId === requestedAppointment);
+        requestedAppointment = '';
+        if (target) target.click();
+        else if ($('#calendar-sync-status')) $('#calendar-sync-status').textContent = 'The linked appointment is unavailable to this account.';
+      }
+    } catch (_) { const status = $('#calendar-sync-status'); if (status) status.textContent = requestedAppointment ? 'The linked appointment is unavailable to this account.' : 'Off-site appointments could not be loaded. Other available entries are shown.'; requestedAppointment = ''; }
   }
 
   document.addEventListener('gmtoffsiteassignment', event => {
@@ -215,6 +226,13 @@
     const outlook = $('#open-outlook-calendar');
     if (outlook) outlook.href = outlookUrl;
     const params = new URLSearchParams(window.location.search || '');
+    const requestedDate = params.get('date') || '';
+    requestedAppointment = params.get('appointment') || '';
+    if (requestedAppointment && /^\d{4}-\d{2}-\d{2}$/.test(requestedDate)) {
+      const parts = requestedDate.split('-').map(Number);
+      const selected = new Date(parts[0], parts[1] - 1, parts[2]);
+      if (selected.getFullYear() === parts[0] && selected.getMonth() === parts[1] - 1 && selected.getDate() === parts[2]) viewDate = selected;
+    }
     if (params.get('request') === 'time-off') {
       const title = $('#calendar-title');
       const type = $('#calendar-type');

@@ -1,0 +1,154 @@
+{
+  "displayName": "GMT Portal Managed Tasks",
+  "description": "Portal-managed task detail records; task attachments and linked records remain in the portal.",
+  "list": {
+    "template": "genericList"
+  },
+  "columns": [
+    {
+      "name": "GMTTaskId",
+      "displayName": "GMTTaskId",
+      "text": {
+        "allowMultipleLines": false,
+        "maxLength": 255
+      },
+      "required": true,
+      "indexed": true,
+      "enforceUniqueValues": true
+    },
+    {
+      "name": "GMTActionId",
+      "displayName": "GMTActionId",
+      "text": {
+        "allowMultipleLines": false,
+        "maxLength": 255
+      }
+    },
+    {
+      "name": "GMTTitle",
+      "displayName": "GMTTitle",
+      "text": {
+        "allowMultipleLines": true,
+        "appendChangesToExistingText": false,
+        "linesForEditing": 6,
+        "textType": "plain"
+      }
+    },
+    {
+      "name": "GMTBody",
+      "displayName": "GMTBody",
+      "text": {
+        "allowMultipleLines": true,
+        "appendChangesToExistingText": false,
+        "linesForEditing": 6,
+        "textType": "plain"
+      }
+    },
+    {
+      "name": "GMTBody2",
+      "displayName": "GMTBody2",
+      "text": {
+        "allowMultipleLines": true,
+        "appendChangesToExistingText": false,
+        "linesForEditing": 6,
+        "textType": "plain"
+      }
+    },
+    {
+      "name": "GMTBody3",
+      "displayName": "GMTBody3",
+      "text": {
+        "allowMultipleLines": true,
+        "appendChangesToExistingText": false,
+        "linesForEditing": 6,
+        "textType": "plain"
+      }
+    },
+    {
+      "name": "GMTBody4",
+      "displayName": "GMTBody4",
+      "text": {
+        "allowMultipleLines": true,
+        "appendChangesToExistingText": false,
+        "linesForEditing": 6,
+        "textType": "plain"
+      }
+    },
+    {
+      "name": "GMTVisibility",
+      "displayName": "GMTVisibility",
+      "text": {
+        "allowMultipleLines": false,
+        "maxLength": 255
+      }
+    },
+    {
+      "name": "GMTCreatorOid",
+      "displayName": "GMTCreatorOid",
+      "text": {
+        "allowMultipleLines": false,
+        "maxLength": 255
+      }
+    },
+    {
+      "name": "GMTCreatorUpn",
+      "displayName": "GMTCreatorUpn",
+      "text": {
+        "allowMultipleLines": true,
+        "appendChangesToExistingText": false,
+        "linesForEditing": 6,
+        "textType": "plain"
+      }
+    },
+    {
+      "name": "GMTAssigneeUpn",
+      "displayName": "GMTAssigneeUpn",
+      "text": {
+        "allowMultipleLines": true,
+        "appendChangesToExistingText": false,
+        "linesForEditing": 6,
+        "textType": "plain"
+      }
+    },
+    {
+      "name": "GMTJobReference",
+      "displayName": "GMTJobReference",
+      "text": {
+        "allowMultipleLines": false,
+        "maxLength": 255
+      }
+    },
+    {
+      "name": "GMTDueDate",
+      "displayName": "GMTDueDate",
+      "text": {
+        "allowMultipleLines": false,
+        "maxLength": 255
+      }
+    },
+    {
+      "name": "GMTPriority",
+      "displayName": "GMTPriority",
+      "text": {
+        "allowMultipleLines": false,
+        "maxLength": 255
+      }
+    },
+    {
+      "name": "GMTProgress",
+      "displayName": "GMTProgress",
+      "text": {
+        "allowMultipleLines": false,
+        "maxLength": 255
+      }
+    },
+    {
+      "name": "GMTGroup",
+      "displayName": "GMTGroup",
+      "text": {
+        "allowMultipleLines": false,
+        "maxLength": 255
+      }
+    }
+  ]
+}

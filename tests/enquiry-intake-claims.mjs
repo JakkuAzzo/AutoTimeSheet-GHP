@@ -1,0 +1,18 @@
+import assert from 'node:assert/strict';
+import { ingestFlowEnquiry } from '../cloudflare-worker/src/enquiry-flow-intake.js';
+const env={ENQUIRY_INTAKE_OIDS:'flow-user',ENQUIRY_INTAKE_MAILBOXES:'intake@example.test',ENQUIRY_INTAKE_AUDIENCES:'api-synthetic',ENQUIRY_INTAKE_CLIENT_IDS:'flow-client',ENQUIRY_INTAKE_SCOPE:'intake.write'};
+const actor={oid:'flow-user',upn:'staff@example.test',taskStaffUpns:['staff@example.test'],aud:'api-synthetic',clientId:'flow-client',scopes:['intake.write']};
+const stop=async()=>{throw new Error('Reached request body');};
+const invoke=(who,settings=env)=>ingestFlowEnquiry(null,settings,who,stop);
+await assert.rejects(invoke(actor),/Reached request body/,'valid delegated claims reach payload validation');
+await assert.rejects(invoke({...actor,scopes:[]}),e=>e.status===403,'ID token or missing scope is rejected');
+await assert.rejects(invoke({...actor,scopes:['different']}),e=>e.status===403,'wrong scope is rejected');
+await assert.rejects(invoke({...actor,clientId:'other-client'}),e=>e.status===403,'unapproved client is rejected');
+await assert.rejects(invoke({...actor,aud:'other-api'}),e=>e.status===403,'wrong API audience is rejected');
+await assert.rejects(invoke({...actor,oid:'other-user'}),e=>e.status===403,'a different delegated user is rejected even with the right scope');
+await assert.rejects(invoke({...actor,upn:'former-staff@example.test'}),e=>e.status===403,'the delegated identity must remain on the task staff roster');
+await assert.rejects(invoke({...actor,taskStaffUpns:[]}),e=>e.status===403,'an unavailable roster fails closed');
+await assert.rejects(invoke(actor,{...env,ENQUIRY_INTAKE_SCOPE:''}),e=>e.status===503,'missing scope configuration fails closed');
+await assert.rejects(invoke(actor,{...env,ENQUIRY_INTAKE_CLIENT_IDS:''}),e=>e.status===503,'missing client configuration fails closed');
+await assert.rejects(invoke(actor,{...env,ENQUIRY_INTAKE_MAILBOXES:''}),e=>e.status===503,'missing mailbox configuration fails closed');
+console.log('Enquiry intake delegated claims: PASS');

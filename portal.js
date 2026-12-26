@@ -34,6 +34,20 @@
     }
   };
   const GMT_JOB_CARD_CC = 'gmtelectricalservices+jobcards@outlook.com';
+  let taskStaffOptions = [];
+  let taskStaffReady = false;
+  const taskFileDrafts = new Map();
+  const expandedTaskOptions = new Set();
+  let taskHistoryRequestId = 0;
+  let taskHistoryNextOffset = null;
+  let taskHistoryNextCursor = null;
+  let taskHistoryLoading = false;
+  const taskHistoryIds = new Set();
+  let taskIdentityLocked = false;
+  let taskIdentityEpoch = 0;
+  function requireTaskEpoch(epoch) {
+    if (taskIdentityLocked || epoch !== taskIdentityEpoch) throw new Error('The account changed; return to the original account and retry');
+  }
   const calendarIndex = new Map();
   const jobCardIndex = new Map();
   let jobCardRevisionSource = null;
@@ -487,6 +501,7 @@
     try {
       const body = await window.GMTPortalApi.getJobCardArchiveRecord(selected);
       if (requestId !== jobCardArchiveRequestId) return;
+      if (!body?.record || body.record.record_id !== selected) throw new Error('The scanned job card could not be verified.');
       if (selectedJobCardArchiveContentUrl) URL.revokeObjectURL(selectedJobCardArchiveContentUrl);
       selectedJobCardArchiveContentUrl = '';
       renderJobCardArchiveDetail(body?.record || {});
@@ -534,10 +549,10 @@
       jobCardArchiveCursor = result?.nextCursor || null;
       if (more) more.hidden = !jobCardArchiveCursor;
       if (status) status.textContent = `${list.querySelectorAll('[data-job-archive-select]').length} scanned records loaded${jobCardArchiveCursor ? '. More results are available.' : '.'}`;
-      if (!append && rows.length) {
+      if (!append && !options.requestedRecord && rows.length) {
         const selected = rows.some((row) => row.record_id === selectedJobCardArchiveId) ? selectedJobCardArchiveId : rows[0].record_id;
         await selectJobCardArchive(selected);
-      } else if (!append && !rows.length) {
+      } else if (!append && !options.requestedRecord && !rows.length) {
         selectedJobCardArchiveId = '';
         if (selectedJobCardArchiveContentUrl) URL.revokeObjectURL(selectedJobCardArchiveContentUrl);
         selectedJobCardArchiveContentUrl = '';
@@ -551,6 +566,8 @@
       if (status) status.textContent = error?.message || 'The scanned job-card archive could not be searched.';
       if (more) more.hidden = true;
       if (!append && list) list.innerHTML = '<p class="small-text">The scanned job-card archive is unavailable. Check your connection and try again.</p>';
+    } finally {
+      if (!append && options.requestedRecord && requestId === jobCardArchiveSearchRequestId) await selectJobCardArchive(options.requestedRecord);
     }
   }
 
@@ -685,38 +702,77 @@
     updateJobPreviewToggle(selectedType);
   }
 
-  let managedTasks = [];
-  let taskStaff = [];
   function renderTasks(remoteTasks = []) {
+    if (taskIdentityLocked) return;
     const tasks = Array.isArray(remoteTasks) ? remoteTasks : [];
-    managedTasks = tasks;
     const board = $('#task-board');
     if (!board) return;
-    board.innerHTML = tasks.length ? tasks.map(renderTask).join('') : '<p class="small-text">No tasks are available for this account.</p>';
+    board.innerHTML = tasks.length ? tasks.map(renderTask).join('') : '<p class="small-text">No task requests are available.</p>';
+    populateTaskAssignmentControls(board);
+    reflectTaskFileDrafts(board);
   }
 
-  function renderTask(task, index) {
-    const values = [['to_do', 'To do'], ['in_progress', 'In progress'], ['completed', 'Completed']];
-    const progress = task.progress || 'to_do';
-    const priority = ['low', 'normal', 'high', 'urgent'].includes(String(task.priority).toLowerCase()) ? String(task.priority).toLowerCase() : 'normal';
-    const options = values.map(([value, label]) => `<option value="${value}"${value === progress ? ' selected' : ''}>${label}</option>`).join('');
-    const priorities = ['Low', 'Normal', 'High', 'Urgent'].map(value => `<option${value === task.priority ? ' selected' : ''}>${value}</option>`).join('');
-    const missingAssignee = task.assigneeUpn && !taskStaff.some(person => person.upn === task.assigneeUpn)
-      ? `<option value="${safe(task.assigneeUpn)}" selected disabled>${safe(task.assignee || task.assigneeUpn)} (not in directory)</option>` : '';
-    const people = `<option value="" disabled${task.assigneeUpn ? '' : ' selected'}>Choose a staff member</option>` + missingAssignee + taskStaff.map(person => `<option value="${safe(person.upn)}"${person.upn === task.assigneeUpn ? ' selected' : ''}>${safe(person.name)}</option>`).join('');
-    return `<article class="task-card">
+  function reflectTaskFileDrafts(board) {
+    board?.querySelectorAll('.task-file-add-form').forEach(form => {
+      const draft = taskFileDrafts.get(form.dataset.taskId);
+      const status = form.querySelector('[role="status"]');
+      const input = form.querySelector('input[type="file"]');
+      const button = form.querySelector('button');
+      input.disabled = !!draft?.busy;
+      button.disabled = !!draft?.busy;
+      status.textContent = draft ? (draft.message || `Selected: ${draft.files.map(file => file.name).join(', ')}`) : '';
+    });
+  }
+
+  function populateTaskAssignmentControls(board) {
+    board?.querySelectorAll('.task-assignment-form').forEach(form => {
+      const select = form.querySelector('select');
+      const current = form.dataset.expectedAssignee || '';
+      select.replaceChildren(new Option('Unassigned', ''));
+      taskStaffOptions.forEach(person => select.add(new Option(person.name, person.upn)));
+      if (current && !taskStaffOptions.some(person => person.upn === current)) {
+        const unavailable = new Option(form.dataset.currentLabel || current, current);
+        unavailable.disabled = true;
+        select.add(unavailable);
+      }
+      select.value = current;
+      select.disabled = !taskStaffReady;
+      form.querySelector('button').disabled = !taskStaffReady;
+    });
+  }
+
+  function renderTask(task) {
+    const priorityClass = ['normal', 'high', 'urgent', 'low'].includes(String(task.priority || '').toLowerCase()) ? String(task.priority).toLowerCase() : 'normal';
+    const progressLabels = { to_do: 'To do', in_progress: 'In progress', completed: 'Completed' };
+    const progress = Object.hasOwn(progressLabels, task.progress) ? task.progress : 'to_do';
+    const visibilityLabel = ['private', 'all_staff'].includes(task.visibility) ? 'All staff' : '';
+    const group = ['engineer','admin','general'].includes(task.group) ? task.group : 'general';
+    const groupLabel = {engineer:'Engineer', admin:'Admin', general:'General'}[group];
+    const syncMessage = ({confirmed:'Task details were last confirmed in Microsoft 365. Files and linked records stay in the portal.',pending:'Task details are queued for Microsoft 365.',dispatching:'Task details are being sent to Microsoft 365.',unknown:'Microsoft 365 sync needs administrator review.',failed:'Microsoft 365 sync needs administrator review.',untracked:'This older task has not been reconciled with Microsoft 365.'})[task.syncStatus] || 'Microsoft 365 task sync is not connected.';
+    return `<article class="task-card task-group-${group}${task.assignedToMe ? ' is-assigned-to-me' : ''}">
       <h4>${safe(task.title)}</h4>
+      ${task.assignedToMe ? '<p class="task-assigned-label">Assigned to you</p>' : ''}
+      ${task.body ? `<p data-task-body tabindex="0" aria-label="Task body">${safe(task.body)}</p>` : ''}
+      ${task.bodyTruncated && task.recordId ? `<button type="button" data-task-body-full="${safe(task.recordId)}">Show full task body</button><p data-task-body-status role="status" aria-live="polite"></p>` : ''}
+      <p class="task-group-label">${safe(groupLabel)} task</p>
       <p class="portal-item-meta">${safe(task.jobRef || 'No job ref')} · ${safe(task.assignee || 'Unassigned')}</p>
-      <p class="portal-item-meta">Due: ${safe(task.due || 'No due date')} · Priority: <span class="portal-status ${priority}">${safe(task.priority)}</span></p>
-      ${task.canManage ? `<label>Progress <select data-task-progress>${options}</select></label><button type="button" data-task-save-progress="${index}">Save progress</button>
-      <label>Assigned to <select data-task-assignment>${people}</select></label><button type="button" class="secondary" data-task-save-assignment="${index}">Save assignee</button>
-      <details><summary>Edit task</summary><label>Task title <input data-task-edit-title maxlength="500" value="${safe(task.title)}"></label>
-      <label>Job reference <input data-task-edit-job maxlength="180" value="${safe(task.jobRef)}"></label>
-      <label>Due date <input data-task-edit-due type="date" value="${safe(task.due)}"></label>
-      <label>Priority <select data-task-edit-priority>${priorities}</select></label>
-      <button type="button" class="secondary" data-task-save-details="${index}">Save details</button>
-      <button type="button" class="secondary danger" data-task-delete="${index}">Delete task</button></details>` : `<p><strong>Progress:</strong> ${safe((values.find(item => item[0] === progress) || values[0])[1])}</p>`}
-      <p class="small-text" role="status" data-task-feedback></p>
+      <p class="portal-item-meta">Due: ${safe(task.due || 'No due date')} · Priority: <span class="portal-status ${priorityClass}">${safe(task.priority)}</span></p>
+      ${!visibilityLabel ? `<p class="portal-item-meta"><strong>Status:</strong> ${safe(task.status || 'Unknown')}</p>` : ''}
+      ${visibilityLabel ? `<p class="portal-item-meta"><strong>Visibility:</strong> ${safe(visibilityLabel)}</p>
+        <p class="portal-item-meta"><strong>Progress:</strong> ${safe(progressLabels[progress])}</p>` : ''}
+      ${visibilityLabel && task.canManageTask && task.recordId ? `<div class="task-card-actions"><button type="button" class="secondary" data-task-edit="${safe(task.recordId)}">Edit task</button><button type="button" class="secondary danger" data-task-delete="${safe(task.recordId)}">Delete task</button></div><div data-task-edit-area></div><p data-task-edit-feedback role="status" aria-live="polite"></p>` : ''}
+      ${visibilityLabel && task.canUpdateProgress && task.recordId ? `<form class="task-progress-form" data-task-id="${safe(task.recordId)}" data-expected-progress="${safe(progress)}">
+        <label>Task progress <select aria-label="Task progress" name="progress">${Object.entries(progressLabels).map(([value, label]) => `<option value="${value}"${value === progress ? ' selected' : ''}>${label}</option>`).join('')}</select></label>
+        <button type="submit">Update progress</button><p role="status" aria-live="polite"></p></form>` : ''}
+      ${visibilityLabel && task.recordId ? `<details class="task-more" data-task-options="${safe(task.recordId)}"${expandedTaskOptions.has(task.recordId) ? ' open' : ''}><summary>More task options</summary>` : ''}
+      ${visibilityLabel && task.canUpdateAssignment && task.recordId ? `<form class="task-assignment-form" data-task-id="${safe(task.recordId)}" data-expected-assignee="${safe(task.assigneeUpn || '')}" data-current-label="${safe(task.assignee || task.assigneeUpn || '')}">
+        <label>Change assignee <select aria-label="Change assignee" disabled><option>Loading staff…</option></select></label>
+        <button type="submit" disabled>Update assignee</button><p role="status" aria-live="polite"></p></form>` : ''}
+      ${visibilityLabel && task.canUpdateAssignment && task.recordId ? `<form class="task-file-add-form" data-task-id="${safe(task.recordId)}"><label>Add files to task <input type="file" multiple></label><button type="submit">Upload files</button><p role="status" aria-live="polite"></p></form>` : ''}
+      ${visibilityLabel && task.recordId ? `<div class="task-links" data-task-record="${safe(task.recordId)}"><button type="button" data-task-links-show>Show linked records</button><div data-task-links-list role="status" aria-live="polite"></div>${task.canUpdateAssignment ? `<label>Record type to add <select aria-label="Record type to add" data-task-link-kind>${$('#task-link-kind')?.innerHTML || ''}</select></label><button type="button" data-task-link-browse>Browse records for task</button><div data-task-link-candidates role="status" aria-live="polite"></div><button type="button" data-task-link-more hidden>More records for task</button>` : ''}</div>` : ''}
+      ${visibilityLabel && task.recordId ? `<div class="task-attachments" data-task-record="${safe(task.recordId)}"><button type="button" data-task-files-show>Show attachments</button><div data-task-files-list role="status" aria-live="polite"></div></div>` : ''}
+      ${visibilityLabel && task.recordId ? '</details>' : ''}
+      <p class="small-text">${visibilityLabel ? safe(syncMessage) : 'Saved in the portal.'}</p>
     </article>`;
   }
 
@@ -919,33 +975,79 @@
   }
 
   async function loadProtectedTasks() {
+    if (taskIdentityLocked) return;
     const board = $('#task-board');
     if (!board) return;
+    const requestId = ++taskHistoryRequestId;
     if (!portalApiEnabled()) {
       board.innerHTML = '<p class="small-text" role="status">Protected task history is unavailable in this session.</p>';
       return;
     }
+    taskHistoryNextOffset = 0;
+    taskHistoryNextCursor = null;
+    taskHistoryIds.clear();
     board.innerHTML = '<p class="small-text" role="status">Loading protected task requests…</p>';
+    await loadMoreProtectedTasks(requestId, true);
+  }
+
+  async function loadMoreProtectedTasks(requestId = taskHistoryRequestId, initial = false) {
+    const board = $('#task-board');
+    if (!board || taskIdentityLocked || taskHistoryNextOffset === null || (taskHistoryLoading && !initial)) return;
+    const offset = taskHistoryNextOffset;
+    taskHistoryLoading = true;
+    const moreButton = board.querySelector('[data-task-history-more]');
+    if (moreButton) { moreButton.disabled = true; moreButton.textContent = 'Loading tasks…'; }
     try {
-      const body = await window.GMTPortalApi.portalTasks();
-      const remoteTasks = (body && Array.isArray(body.tasks) ? body.tasks : []).map((record) => ({
+      const body = await window.GMTPortalApi.history('tasks', {limit:30, taskCreatedOrder:true, ...(taskHistoryNextCursor ? {taskAfter:taskHistoryNextCursor} : {offset})});
+      if (requestId !== taskHistoryRequestId) return;
+      if (!body || typeof body !== 'object' || !Array.isArray(body.records)) throw new Error('Invalid task history');
+      const pagination = body.meta && body.meta.history_pagination;
+      const more = Boolean(pagination && pagination.has_more === true);
+      const next = more ? Number(pagination.next_offset) : null;
+      const cursor = more && pagination.next_task_cursor != null ? pagination.next_task_cursor : null;
+      if (cursor && (!Array.isArray(cursor) || cursor.length !== 2 || typeof cursor[0] !== 'string' || typeof cursor[1] !== 'string' || !cursor[1] || (taskHistoryNextCursor && JSON.stringify(cursor) === JSON.stringify(taskHistoryNextCursor)))) throw new Error('Invalid task history cursor');
+      if (more && !cursor && (!Number.isSafeInteger(next) || next <= offset)) throw new Error('Invalid task history pagination');
+      const remoteTasks = body.records.filter(record => {
+        const id = String(record?.source_record_id || '');
+        if (!id || taskHistoryIds.has(id)) return false;
+        taskHistoryIds.add(id); return true;
+      }).map((record) => ({
         id: record.source_record_id,
         title: record.task_title || 'Untitled task',
+        body: record.task_body || '',
+        bodyTruncated: record.task_body_truncated === true,
+        visibility: record.task_visibility || '',
+        progress: record.task_progress || 'to_do',
+        canUpdateProgress: record.can_update_progress === true,
+        canUpdateAssignment: record.can_update_assignment === true,
+        canManageTask: record.can_manage_task === true,
+        assignedToMe: record.assigned_to_me === true,
+        syncStatus: record.task_sync_status || '',
+        group: record.task_group || 'general',
+        assigneeUpn: record.assignee_upn || '',
         jobRef: record.job_reference || '',
-        assignee: record.assignee || '',
+        assignee: record.assignee || record.assignee_upn || '',
         due: record.due_date || record.record_date || '',
         priority: record.priority || 'Normal',
         status: record.status || 'Active',
-        progress: record.task_progress || 'to_do', version: record.task_version, recordVersion: record.task_record_version,
-        assigneeUpn: record.assignee_upn || '', canManage: record.can_manage_task === true,
         recordId: record.source_record_id,
         employeeName: record.employee_name || ''
       }));
-      renderTasks(remoteTasks);
+      const fragment = document.createRange().createContextualFragment(remoteTasks.map(renderTask).join(''));
+      populateTaskAssignmentControls(fragment);
+      reflectTaskFileDrafts(fragment);
+      if (initial) board.replaceChildren();
+      else moreButton?.remove();
+      board.appendChild(fragment);
+      taskHistoryNextOffset = next;
+      taskHistoryNextCursor = cursor;
+      if (more) board.insertAdjacentHTML('beforeend','<button type="button" data-task-history-more>Load older tasks</button>');
+      else if (!taskHistoryIds.size) board.insertAdjacentHTML('beforeend','<p class="small-text">No task requests are available.</p>');
     } catch (_) {
-      const board = $('#task-board');
-      if (board) board.innerHTML = '<p class="small-text" role="status">Task requests are unavailable because protected history could not be loaded.</p>';
-    }
+      if (requestId !== taskHistoryRequestId) return;
+      if (initial) board.innerHTML = '<p class="small-text" role="status">Task requests are unavailable because protected history could not be loaded.</p><button type="button" data-task-history-retry>Retry task history</button>';
+      else if (moreButton) { moreButton.disabled = false; moreButton.textContent = 'Could not load older tasks. Retry'; }
+    } finally { if (requestId === taskHistoryRequestId) taskHistoryLoading = false; }
   }
 
   async function loadProtectedCalendar() {
@@ -1417,103 +1519,700 @@
   }
 
   function bindTasks() {
-    prefillTaskDate();
-    const formStatus = $('#task-form-status');
-    const assigneeInput = $('#task-assignee');
-    if (assigneeInput && window.GMTPortalApi && typeof window.GMTPortalApi.portalTaskStaff === 'function') {
-      window.GMTPortalApi.portalTaskStaff().then(body => {
-        if (!body || !Array.isArray(body.staff) || !body.staff.length) throw new Error('Staff directory is unavailable');
-        taskStaff = body.staff;
-        assigneeInput.innerHTML = '<option value="">Choose a staff member</option>';
-        taskStaff.forEach(person => { const option = document.createElement('option'); option.value = person.upn; option.textContent = person.name; assigneeInput.appendChild(option); });
-        const me = String(portalProfile().username || '').toLowerCase();
-        if (taskStaff.some(person => person.upn === me)) assigneeInput.value = me;
-        assigneeInput.disabled = false;
-        $('#task-create').disabled = false;
-        if (formStatus) formStatus.textContent = '';
-        if (managedTasks.length) renderTasks(managedTasks);
-      }).catch(() => { if (formStatus) formStatus.textContent = 'The staff directory could not be loaded. Refresh to try again.'; });
-    }
-    $('#task-board')?.addEventListener('click', async (event) => {
-      const button = event.target.closest('[data-task-save-progress], [data-task-save-assignment], [data-task-save-details], [data-task-delete]');
-      if (!button) return;
-      const progressAction = button.hasAttribute('data-task-save-progress');
-      const assignmentAction = button.hasAttribute('data-task-save-assignment');
-      const detailsAction = button.hasAttribute('data-task-save-details');
-      const task = managedTasks[Number(progressAction ? button.dataset.taskSaveProgress : assignmentAction ? button.dataset.taskSaveAssignment : detailsAction ? button.dataset.taskSaveDetails : button.dataset.taskDelete)];
-      const card = button.closest('.task-card'), feedback = card.querySelector('[data-task-feedback]');
-      if (!task || !task.canManage) return;
-      if (!progressAction && !assignmentAction && !detailsAction && !window.confirm(`Delete “${task.title}”?`)) return;
-      const buttons = card.querySelectorAll('button'); buttons.forEach(item => { item.disabled = true; });
-      feedback.textContent = 'Saving…';
+    const form = $('#task-form');
+    if (!form) return;
+    const board = $('#task-board');
+    const enquiryQueue = $('#task-enquiry-queue');
+    const enquiryQueueStatus = $('#task-enquiry-queue-status');
+    const enquiryQueueRefresh = $('#task-enquiry-queue-refresh');
+    const enquiryQueueRetry = $('#task-enquiry-queue-retry');
+    board?.addEventListener('toggle', event => {
+      const details = event.target;
+      if (!details.matches?.('[data-task-options]')) return;
+      if (details.open) expandedTaskOptions.add(details.dataset.taskOptions);
+      else expandedTaskOptions.delete(details.dataset.taskOptions);
+    }, true);
+    let enquiryQueuePending = null;
+    const refreshEnquiryQueue = async () => {
+      if (taskIdentityLocked) return;
+      const epoch = taskIdentityEpoch;
+      enquiryQueueRefresh.disabled = true;
+      enquiryQueueStatus.textContent = 'Checking customer enquiries…';
       try {
-        if (progressAction) await window.GMTPortalApi.portalTaskProgress(task.recordId, task.version, card.querySelector('[data-task-progress]').value);
-        else if (assignmentAction) {
-          const assignee = card.querySelector('[data-task-assignment]').value;
-          if (!assignee) throw new Error('Choose a staff member.');
-          await window.GMTPortalApi.portalTaskAssignment(task.recordId, task.version, assignee);
-        }
-        else if (detailsAction) await window.GMTPortalApi.portalTaskDetails(task.recordId, { version:task.version, recordVersion:task.recordVersion, title:card.querySelector('[data-task-edit-title]').value, jobReference:card.querySelector('[data-task-edit-job]').value, due:card.querySelector('[data-task-edit-due]').value, priority:card.querySelector('[data-task-edit-priority]').value });
-        else await window.GMTPortalApi.portalTaskDelete(task.recordId, task.version, task.recordVersion);
-        await loadProtectedTasks();
-        if (formStatus) formStatus.textContent = 'Task change saved.';
-        document.dispatchEvent(new CustomEvent('gmt:history-record-updated', { detail: { refreshDashboard: true } }));
-      } catch (error) { feedback.textContent = error.message || 'Could not save. Refresh and try again.'; }
-      finally { buttons.forEach(item => { item.disabled = false; }); }
-    });
-    $('#task-form')?.addEventListener('submit', async (event) => {
-      event.preventDefault();
-      const taskId = `task-${id()}`;
-      const submittedAt = new Date().toISOString();
-      const assigneeUpn = $('#task-assignee').value;
-      const selected = taskStaff.find(person => person.upn === assigneeUpn);
-      const task = { id: taskId, recordId: taskId, title: $('#task-title').value.trim(), jobRef: $('#task-job-ref').value.trim(), assignee: selected?.name || '', assigneeUpn, due: $('#task-due').value, priority: $('#task-priority').value, status: 'Active', requestedBy: portalProfileName() };
-      if (!task.title || !selected) return;
-      const protectedRecord = {
-        recordId: task.recordId,
-        kind: 'tasks',
-        action: 'create_request',
-        status: task.status,
-        submittedAt,
-        employeeName: task.requestedBy,
-        employeeEmail: portalProfile().username || '',
-        recordDate: task.due,
-        payload: { title: task.title, jobReference: task.jobRef, assignee: task.assignee, assigneeUpn: task.assigneeUpn, due: task.due, priority: task.priority }
-      };
-      let protectedSaved = false;
-      const createButton = $('#task-create');
-      if (createButton.disabled) return;
-      createButton.disabled = true;
-      try { protectedSaved = await saveProtectedRecord(protectedRecord); } catch (error) {
-        logNotification('Task', `Task could not be saved to protected history: ${error.message || 'service unavailable'}.`);
-        if (formStatus) formStatus.textContent = `Task could not be saved: ${error.message || 'service unavailable'}.`;
-        createButton.disabled = false;
+        const result = await window.GMTPortalApi.enquiryQueueStatus();
+        if (epoch !== taskIdentityEpoch) return;
+        const pending = Number(result?.counts?.pending);
+        if (!result || typeof result.configured !== 'boolean' || !Number.isSafeInteger(pending) || pending < 0) throw new Error('Invalid status response');
+        enquiryQueuePending = pending;
+        const message = pending === 0 ? 'No customer enquiries are waiting to become tasks.' : `${pending} customer ${pending === 1 ? 'enquiry is' : 'enquiries are'} waiting to become ${pending === 1 ? 'a task' : 'tasks'}.`;
+        const pendingItems = Array.isArray(result.pending) ? result.pending : [];
+        // Older Workers may only return a sample; newer ones aggregate the
+        // entire queue so later failures are not hidden by the 50-row limit.
+        const oversized = Number(result.attention?.oversized) > 0 || pendingItems.some(item => item?.last_error === 'Message exceeds task body limit');
+        const failed = Number(result.attention?.failed) > 0 || pendingItems.some(item => typeof item?.last_error === 'string' && item.last_error);
+        const attention = oversized ? ' A message exceeds the task body limit and needs administrator review.' : (failed ? ' Some enquiries need administrator review.' : '');
+        enquiryQueueStatus.textContent = (result.configured ? message : `Customer enquiry task conversion needs setup. ${message}`) + attention;
+        enquiryQueueRetry.hidden = !(result.configured && pending > 0 && window.GMTPortalApi?.retryEnquiryQueue);
+      } catch (_) {
+        if (epoch !== taskIdentityEpoch) return;
+        enquiryQueuePending = null;
+        enquiryQueueStatus.textContent = 'Customer enquiry status could not be checked. Please refresh or contact the portal administrator.';
+        enquiryQueueRetry.hidden = true;
+      } finally { enquiryQueueRefresh.disabled = false; }
+    };
+    if (enquiryQueue && enquiryQueueStatus && enquiryQueueRefresh && enquiryQueueRetry && window.GMTPortalApi?.access && window.GMTPortalApi?.enquiryQueueStatus) {
+      enquiryQueueRefresh.addEventListener('click', refreshEnquiryQueue);
+      enquiryQueueRetry.addEventListener('click', async () => {
+        enquiryQueueRetry.disabled = true; enquiryQueueRefresh.disabled = true;
+        enquiryQueueStatus.textContent = 'Retrying customer enquiries…';
+        try {
+          const result = await window.GMTPortalApi.retryEnquiryQueue();
+          if (!result || result.ok !== true || !Number.isSafeInteger(result.failed) || result.failed < 0) throw new Error('Invalid retry response');
+          await refreshEnquiryQueue();
+          if (result.failed && enquiryQueuePending > 0) enquiryQueueStatus.textContent += ' Some enquiries still need attention; please contact the portal administrator.';
+        } catch (_) { enquiryQueueStatus.textContent = 'The retry could not be confirmed. Refresh the status before trying again.'; }
+        finally { enquiryQueueRetry.disabled = false; enquiryQueueRefresh.disabled = false; }
+      });
+      const accessEpoch = taskIdentityEpoch;
+      window.GMTPortalApi.access().then(access => {
+        if (accessEpoch !== taskIdentityEpoch || taskIdentityLocked) return;
+        if (access?.isAdmin === true || access?.canManageSubmissions === true) { enquiryQueue.hidden = false; return refreshEnquiryQueue(); }
+      }).catch(() => {});
+    }
+    board?.addEventListener('change', event => {
+      const recordKind = event.target.closest('[data-task-link-kind]');
+      if (recordKind && board.contains(recordKind)) {
+        const host = recordKind.closest('.task-links');
+        host.querySelector('[data-task-link-candidates]').replaceChildren();
+        host.querySelector('[data-task-link-more]').hidden = true;
+        delete host.dataset.linkPage;
+        host._linkRequest = (host._linkRequest || 0) + 1;
         return;
       }
-      createButton.disabled = false;
-      if (formStatus) formStatus.textContent = protectedSaved ? 'Task saved.' : 'Task was not saved to protected history.';
-      event.target.reset();
-      prefillPortalIdentity();
-      const sent = sendPortalFormSubmit('Task', {
-        task_title: task.title,
-        task_id: task.recordId,
-        job_reference: task.jobRef,
-        assigned_to: task.assignee,
-        due_date: task.due,
-        priority: task.priority,
-        status: task.status,
-        requested_by: task.requestedBy,
-        requested_by_upn: portalProfile().username || '',
-        submitted_at: submittedAt
+      const input = event.target.closest('.task-file-add-form input[type="file"]');
+      if (!input || !board.contains(input)) return;
+      const uploadForm = input.closest('.task-file-add-form');
+      const files = [...input.files];
+      if (files.length) taskFileDrafts.set(uploadForm.dataset.taskId, { files, busy:false, message:'' });
+      else taskFileDrafts.delete(uploadForm.dataset.taskId);
+      reflectTaskFileDrafts(board);
+    });
+    board?.addEventListener('submit', async event => {
+      const uploadForm = event.target.closest('.task-file-add-form');
+      if (!uploadForm || !board.contains(uploadForm)) return;
+      event.preventDefault();
+      const recordId = uploadForm.dataset.taskId;
+      const epoch = taskIdentityEpoch;
+      const draft = taskFileDrafts.get(recordId);
+      if (!draft || !draft.files.length || draft.busy) return;
+      if (draft.files.length > 10 || draft.files.some(file => !file.size || file.size > 20 * 1024 * 1024) || draft.files.reduce((sum,file) => sum + file.size,0) > 100 * 1024 * 1024) {
+        draft.message = 'Choose up to 10 non-empty files, no larger than 20 MiB each or 100 MiB total.';
+        reflectTaskFileDrafts(board); return;
+      }
+      draft.busy = true;
+      try {
+        if (!portalApiEnabled() || !window.GMTPortalApi?.taskAttachmentStart || !window.GMTPortalApi?.taskAttachmentUpload) throw new Error('Protected file upload is unavailable');
+        for (let index = 0; index < draft.files.length; index++) {
+          const file = draft.files[index];
+          draft.message = `Uploading file ${index + 1} of ${draft.files.length}…`;
+          reflectTaskFileDrafts(board);
+          const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+          requireTaskEpoch(epoch);
+          const sha256 = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2,'0')).join('');
+          const reservation = await window.GMTPortalApi.taskAttachmentStart(recordId, { fileName:file.name, sizeBytes:file.size, sha256 });
+          if (!reservation || typeof reservation.attachmentId !== 'string' || typeof reservation.complete !== 'boolean') throw new Error('The service did not return a valid file reservation');
+          requireTaskEpoch(epoch);
+          if (!reservation.complete) {
+            const receipt = await window.GMTPortalApi.taskAttachmentUpload(recordId, reservation.attachmentId, file);
+            if (!receipt || receipt.ok !== true || receipt.attachment?.attachment_id !== reservation.attachmentId) throw new Error('The service did not return a matching file receipt');
+            requireTaskEpoch(epoch);
+          }
+        }
+        taskFileDrafts.delete(recordId);
+        await loadProtectedTasks();
+      } catch (error) {
+        draft.message = `File upload could not be confirmed: ${error.message || 'service unavailable'}. The files remain selected; retry the upload.`;
+      } finally {
+        draft.busy = false;
+        reflectTaskFileDrafts(board);
+      }
+    });
+    board?.addEventListener('click', async event => {
+      const editControl = event.target.closest('[data-task-edit]');
+      const deleteControl = event.target.closest('[data-task-delete]');
+      const cancelEdit = event.target.closest('[data-task-edit-cancel]');
+      if (cancelEdit && board.contains(cancelEdit)) { cancelEdit.closest('[data-task-edit-area]').replaceChildren(); return; }
+      if ((editControl || deleteControl) && board.contains(editControl || deleteControl)) {
+        const control = editControl || deleteControl;
+        const card = control.closest('.task-card');
+        const recordId = editControl ? control.dataset.taskEdit : control.dataset.taskDelete;
+        const feedback = card.querySelector('[data-task-edit-feedback]');
+        const epoch = taskIdentityEpoch;
+        control.disabled = true;
+        try {
+          if (!window.GMTPortalApi?.getRecord) throw new Error('Task details are unavailable');
+          const detail = await window.GMTPortalApi.getRecord(recordId);
+          requireTaskEpoch(epoch);
+          if (!card.isConnected || detail?.record?.source_record_id !== recordId || detail.record.can_edit_record !== true || !/^[a-f0-9]{64}$/.test(detail.record.task_revision || '')) throw new Error('Task access or revision could not be confirmed');
+          if (deleteControl) {
+            if (!window.confirm('Delete this task? The portal will queue the Microsoft 365 deletion.')) return;
+            if (!window.GMTPortalApi?.deleteTask) throw new Error('Task deletion is unavailable');
+            const receipt = await window.GMTPortalApi.deleteTask(recordId, detail.record.task_revision);
+            requireTaskEpoch(epoch);
+            if (!receipt || receipt.ok !== true || receipt.record_id !== recordId || receipt.deleted !== true || receipt.sync_status !== 'pending') throw new Error('The service did not confirm the deletion');
+            const summary = $('#task-board-status');
+            await loadProtectedTasks();
+            if (summary && epoch === taskIdentityEpoch) summary.textContent = 'Task deleted in the portal; Microsoft 365 deletion is pending.';
+            return;
+          }
+          const payload = detail.payload || {};
+          const due = String(payload.due || detail.record.record_date || '');
+          if (due && !/^\d{4}-\d{2}-\d{2}$/.test(due)) throw new Error('The task date needs review before editing');
+          const priorities = ['Normal', 'High', 'Urgent', 'Low'];
+          if (payload.priority && !priorities.includes(payload.priority)) throw new Error('The task priority needs review before editing');
+          const area = card.querySelector('[data-task-edit-area]');
+          area.innerHTML = `<form class="task-edit-form"><h5>Edit task</h5><label>Title<input name="title" maxlength="500" required value="${safe(payload.title || '')}"></label><label>Details<textarea name="taskBody" rows="4" maxlength="202000">${safe(payload.taskBody || '')}</textarea></label><label>Job reference<input name="jobReference" maxlength="180" value="${safe(payload.jobReference || '')}"></label><label>Due date<input name="due" type="date" value="${safe(due)}"></label><label>Task group<select name="taskGroup">${['general','engineer','admin'].map(value => `<option value="${value}"${value === (payload.taskGroup || 'general') ? ' selected' : ''}>${safe({general:'General',engineer:'Engineer',admin:'Admin'}[value])}</option>`).join('')}</select></label><label>Priority<select name="priority">${priorities.map(value => `<option${value === (payload.priority || 'Normal') ? ' selected' : ''}>${safe(value)}</option>`).join('')}</select></label><p>Visible to all staff.</p><input name="taskVisibility" type="hidden" value="all_staff"><div class="task-card-actions"><button type="submit">Save changes</button><button type="button" class="secondary" data-task-edit-cancel>Cancel</button></div><p role="status" aria-live="polite"></p></form>`;
+          const editForm = area.querySelector('form');
+          editForm._taskRevision = detail.record.task_revision;
+          editForm._taskRecordId = recordId;
+          feedback.textContent = '';
+          editForm.elements.title.focus();
+        } catch (error) {
+          if (epoch === taskIdentityEpoch && card.isConnected) feedback.textContent = deleteControl ? 'Deletion could not be confirmed. Refresh the task list before trying again.' : (error.message || 'Task details could not be loaded.');
+          if (deleteControl) return;
+        } finally { if (editControl && card.isConnected) control.disabled = false; else if (deleteControl && card.isConnected && !feedback.textContent) control.disabled = false; }
+        return;
+      }
+      const moreHistory = event.target.closest('[data-task-history-more]');
+      if (moreHistory && board.contains(moreHistory)) { await loadMoreProtectedTasks(); return; }
+      const fullBody = event.target.closest('[data-task-body-full]');
+      if (fullBody && board.contains(fullBody)) {
+        const card=fullBody.closest('.task-card'), id=fullBody.dataset.taskBodyFull, epoch=taskIdentityEpoch;
+        const status=card.querySelector('[data-task-body-status]');
+        fullBody.disabled=true;
+        try {
+          if (!window.GMTPortalApi?.getRecord) throw new Error('Task details are unavailable');
+          const result=await window.GMTPortalApi.getRecord(id);
+          requireTaskEpoch(epoch);
+          if (!card.isConnected || result?.record?.source_record_id !== id || typeof result?.payload?.taskBody !== 'string') throw new Error('The task details could not be confirmed');
+          card.querySelector('[data-task-body]').textContent=result.payload.taskBody;
+          fullBody.remove(); status.textContent='Full task body loaded.';
+        } catch (error) { if (epoch === taskIdentityEpoch && card.isConnected) status.textContent='Full task body could not be loaded. Please retry.'; }
+        finally { fullBody.disabled=false; }
+        return;
+      }
+      const retry = event.target.closest('[data-task-history-retry]');
+      if (retry && board.contains(retry)) { retry.disabled = true; await loadProtectedTasks(); return; }
+      const linkBrowse = event.target.closest('[data-task-link-browse], [data-task-link-more]');
+      const linkAdd = event.target.closest('[data-task-link-add]');
+      if ((linkBrowse || linkAdd) && board.contains(linkBrowse || linkAdd)) {
+        const control = linkBrowse || linkAdd;
+        const host = control.closest('.task-links');
+        const kindSelect = host.querySelector('[data-task-link-kind]');
+        const results = host.querySelector('[data-task-link-candidates]');
+        const more = host.querySelector('[data-task-link-more]');
+        const kind = kindSelect.value;
+        const requestId = host._linkRequest = (host._linkRequest || 0) + 1;
+        control.disabled = true;
+        try {
+          if (linkAdd) {
+            const ref = linkAdd._taskReference;
+            if (!ref || ref.kind !== kind) throw new Error('Choose the record again');
+            const receipt = await window.GMTPortalApi.taskLinkAdd(host.dataset.taskRecord, ref);
+            if (!host.isConnected || host._linkRequest !== requestId) return;
+            if (!receipt || receipt.ok !== true || typeof receipt.link_id !== 'string') throw new Error('The service did not confirm the link');
+            results.textContent = 'Record linked. Show linked records to refresh the list.';
+            more.hidden = true;
+          } else {
+            if (!kind) throw new Error('Choose a record type first');
+            const page = control.hasAttribute('data-task-link-more') ? Number(host.dataset.linkPage || 1) + 1 : 1;
+            const result = await window.GMTPortalApi.taskLinkCandidates(kind, page, page > 1 && kind === 'timesheets-sharepoint' ? host._linkCursor : '');
+            if (!host.isConnected || kindSelect.value !== kind || host._linkRequest !== requestId) return;
+            if (!result || !Array.isArray(result.candidates)) throw new Error('Invalid record search response');
+            results.replaceChildren(); host.dataset.linkPage = String(page); host._linkCursor = result.next_cursor || ''; more.hidden = result.has_more !== true;
+            for (const item of result.candidates) {
+              if (item.kind !== kind || typeof item.sourceId !== 'string' || !item.sourceId || typeof item.label !== 'string') continue;
+              const add = document.createElement('button'); add.type = 'button'; add.dataset.taskLinkAdd = '';
+              add.textContent = 'Link ' + item.label;
+              add._taskReference = {kind, sourceId:item.sourceId, tenantId:String(item.tenantId || '')};
+              const row = document.createElement('p'); row.append(add); results.append(row);
+            }
+            if (!results.childNodes.length) results.textContent = result.has_more === true ? 'No available records on this page. Select More records to continue.' : 'No available records found.';
+          }
+        } catch (error) { if (host.isConnected && host._linkRequest === requestId) results.textContent = `Record could not be linked: ${error.message || 'service unavailable'}. Choose the record and retry.`; }
+        finally { control.disabled = false; }
+        return;
+      }
+      const linkShow = event.target.closest('[data-task-links-show]');
+      if (linkShow && board.contains(linkShow)) {
+        const host = linkShow.closest('.task-links');
+        const list = host.querySelector('[data-task-links-list]');
+        linkShow.disabled = true;
+        try {
+          if (!window.GMTPortalApi?.taskLinkList) throw new Error('Protected record links are unavailable');
+          const result = await window.GMTPortalApi.taskLinkList(host.dataset.taskRecord);
+          if (!result || !Array.isArray(result.links)) throw new Error('Invalid record link response');
+          list.replaceChildren();
+          for (const item of result.links) {
+            if (typeof item.href !== 'string' || !item.href.startsWith('/') || item.href.startsWith('//')) continue;
+            const url = new URL(item.href, location.origin);
+            if (url.origin !== location.origin) continue;
+            const p = document.createElement('p');
+            const a = document.createElement('a'); a.href = url.href; a.textContent = String(item.label || 'Linked record');
+            p.append(a); list.append(p);
+          }
+          if (result.some_unavailable) { const p = document.createElement('p'); p.textContent = 'Some linked records are unavailable to your account or temporarily unavailable.'; list.append(p); }
+          if (!list.childNodes.length) list.textContent = 'No linked records.';
+        } catch (error) { list.textContent = `Record links could not be loaded: ${error.message || 'service unavailable'}.`; }
+        finally { linkShow.disabled = false; }
+        return;
+      }
+      const show = event.target.closest('[data-task-files-show]');
+      const download = event.target.closest('[data-task-file-download]');
+      const cancel = event.target.closest('[data-task-file-cancel]');
+      const trigger = show || download || cancel;
+      if (!trigger || !board.contains(trigger)) return;
+      const host = trigger.closest('.task-attachments');
+      const list = host.querySelector('[data-task-files-list]');
+      const recordId = host.dataset.taskRecord;
+      const epoch = taskIdentityEpoch;
+      trigger.disabled = true;
+      try {
+        if (show) {
+          list.textContent = 'Loading attachments…';
+          if (!window.GMTPortalApi?.taskAttachmentList) throw new Error('Protected attachments are unavailable');
+          const result = await window.GMTPortalApi.taskAttachmentList(recordId);
+          requireTaskEpoch(epoch);
+          if (!result || !Array.isArray(result.attachments)) throw new Error('Attachment list could not be confirmed');
+          list.replaceChildren();
+          const pending = Array.isArray(result.pending) ? result.pending : [];
+          if (!result.attachments.length && !pending.length) list.textContent = 'No files attached.';
+          for (const item of result.attachments) {
+            if (!item?.attachment_id || !item?.file_name) continue;
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.dataset.taskFileDownload = item.attachment_id;
+            button.dataset.fileName = item.file_name;
+            button.textContent = `Download ${item.file_name}`;
+            list.appendChild(button);
+          }
+          for (const item of pending) {
+            if (!item?.attachment_id || !item?.file_name) continue;
+            const row = document.createElement('div');
+            const label = document.createElement('span');
+            label.textContent = `Pending upload: ${item.file_name}. Reselect this file to resume.`;
+            row.appendChild(label);
+            if (item.can_cancel === true) {
+              const button = document.createElement('button');
+              button.type = 'button';
+              button.dataset.taskFileCancel = item.attachment_id;
+              button.textContent = `Cancel unfinished upload: ${item.file_name}`;
+              row.appendChild(button);
+            }
+            list.appendChild(row);
+          }
+        } else if (cancel) {
+          if (!window.GMTPortalApi?.taskAttachmentCancel) throw new Error('Upload cancellation is unavailable');
+          const receipt = await window.GMTPortalApi.taskAttachmentCancel(recordId, cancel.dataset.taskFileCancel);
+          if (!receipt || receipt.ok !== true || receipt.cancelled !== true || receipt.attachmentId !== cancel.dataset.taskFileCancel) throw new Error('The service did not confirm cancellation');
+          requireTaskEpoch(epoch);
+          host.querySelector('[data-task-files-show]').click();
+        } else {
+          if (!window.GMTPortalApi?.taskAttachmentDownload) throw new Error('Protected attachments are unavailable');
+          const blob = await window.GMTPortalApi.taskAttachmentDownload(recordId, download.dataset.taskFileDownload);
+          requireTaskEpoch(epoch);
+          if (!(blob instanceof Blob)) throw new Error('Attachment content could not be confirmed');
+          const objectUrl = URL.createObjectURL(blob);
+          const link = document.createElement('a');
+          link.href = objectUrl;
+          link.download = download.dataset.fileName || 'attachment';
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+          window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+        }
+      } catch (error) {
+        list.textContent = `Attachment could not be loaded: ${error.message || 'service unavailable'}.`;
+      } finally { trigger.disabled = false; }
+    });
+    board?.addEventListener('submit', async event => {
+      const editForm = event.target.closest('.task-edit-form');
+      if (!editForm || !board.contains(editForm)) return;
+      event.preventDefault();
+      const feedback = editForm.querySelector('[role="status"]');
+      const button = editForm.querySelector('button[type="submit"]');
+      const epoch = taskIdentityEpoch;
+      button.disabled = true;
+      try {
+        const due = editForm.elements.due.value;
+        const receipt = await window.GMTPortalApi.updateRecord(editForm._taskRecordId, {
+          kind: 'tasks', action: 'update_request', expectedTaskRevision: editForm._taskRevision, recordDate: due,
+          payload: { title: editForm.elements.title.value.trim(), taskBody: editForm.elements.taskBody.value, jobReference: editForm.elements.jobReference.value.trim(), due, priority: editForm.elements.priority.value, taskGroup: editForm.elements.taskGroup.value, taskVisibility: editForm.elements.taskVisibility.value }
+        });
+        requireTaskEpoch(epoch);
+        if (!receipt || receipt.ok !== true || receipt.record_id !== editForm._taskRecordId) throw new Error('The service did not confirm the save');
+        const summary = $('#task-board-status');
+        await loadProtectedTasks();
+        if (summary && epoch === taskIdentityEpoch) summary.textContent = 'Task saved in the portal; Microsoft 365 sync is not yet confirmed.';
+      } catch (error) {
+        if (epoch === taskIdentityEpoch && editForm.isConnected) feedback.textContent = error?.status === 409 ? 'This task changed. Refresh before editing again.' : 'The save could not be confirmed. Refresh before trying again.';
+      }
+    });
+    board?.addEventListener('submit', async event => {
+      const progressForm = event.target.closest('.task-progress-form');
+      if (!progressForm || !board.contains(progressForm)) return;
+      event.preventDefault();
+      const select = progressForm.querySelector('select[name="progress"]');
+      const updateButton = progressForm.querySelector('button');
+      const updateStatus = progressForm.querySelector('[role="status"]');
+      if (updateButton.disabled) return;
+      const recordId = progressForm.dataset.taskId;
+      const requested = select.value;
+      const expected = progressForm.dataset.expectedProgress;
+      updateButton.disabled = true;
+      select.disabled = true;
+      updateStatus.textContent = 'Updating progress…';
+      try {
+        if (!portalApiEnabled() || typeof window.GMTPortalApi.taskProgress !== 'function') throw new Error('Task progress service is unavailable');
+        const receipt = await window.GMTPortalApi.taskProgress(recordId, requested, expected);
+        if (!receipt || receipt.ok !== true || receipt.record_id !== recordId || receipt.progress !== requested) throw new Error('The service did not return a matching progress receipt');
+        await loadProtectedTasks();
+      } catch (error) {
+        updateStatus.textContent = `Progress could not be confirmed: ${error.message || 'service unavailable'}. Refresh before retrying.`;
+        updateButton.disabled = false;
+        select.disabled = false;
+      }
+    });
+    board?.addEventListener('submit', async event => {
+      const assignmentForm = event.target.closest('.task-assignment-form');
+      if (!assignmentForm || !board.contains(assignmentForm)) return;
+      event.preventDefault();
+      const select = assignmentForm.querySelector('select');
+      const updateButton = assignmentForm.querySelector('button');
+      const updateStatus = assignmentForm.querySelector('[role="status"]');
+      if (updateButton.disabled || !taskStaffReady) return;
+      const recordId = assignmentForm.dataset.taskId;
+      const requested = select.value;
+      const expected = assignmentForm.dataset.expectedAssignee || '';
+      updateButton.disabled = true;
+      select.disabled = true;
+      updateStatus.textContent = 'Updating assignee…';
+      try {
+        if (!portalApiEnabled() || typeof window.GMTPortalApi.taskAssignment !== 'function') throw new Error('Task assignment service is unavailable');
+        const receipt = await window.GMTPortalApi.taskAssignment(recordId, requested, expected);
+        if (!receipt || receipt.ok !== true || receipt.record_id !== recordId || receipt.assignee_upn !== requested) throw new Error('The service did not return a matching assignment receipt');
+        await loadProtectedTasks();
+      } catch (error) {
+        updateStatus.textContent = `Assignment could not be confirmed: ${error.message || 'service unavailable'}. Refresh before retrying.`;
+        updateButton.disabled = false;
+        select.disabled = false;
+      }
+    });
+    const assignee = $('#task-assignee');
+    const visibility = $('#task-visibility');
+    const button = $('#task-submit');
+    const status = $('#task-form-status');
+    const recoveryButton = $('#task-recovery-checked');
+    const finishLaterButton = $('#task-finish-later');
+    const pendingSaveKey = 'gmt.task.pending-save.v1';
+    let reloadRecovery = false;
+    try { reloadRecovery = /^task-[a-z0-9-]+$/i.test(sessionStorage.getItem(pendingSaveKey) || ''); } catch (_) {}
+    const clearPendingSave = () => { try { sessionStorage.removeItem(pendingSaveKey); } catch (_) {} };
+    const recoveryMessage = 'A previous task save may have completed. Check the task board before creating another task; any unfinished links or files may need to be added to the saved task.';
+    if (reloadRecovery) { status.textContent = recoveryMessage; recoveryButton.hidden = false; }
+    recoveryButton.addEventListener('click', () => {
+      reloadRecovery = false; clearPendingSave(); recoveryButton.hidden = true;
+      status.textContent = ''; button.disabled = !staffLoaded;
+    });
+    let staffLoaded = false;
+    let assigneeTouched = false;
+    let busy = false;
+    let pendingTaskId = '';
+    let saveUncertain = false;
+    let pendingAttachmentWork = null;
+    let draftDirty = false;
+    window.addEventListener('beforeunload', event => {
+      if (!busy && !saveUncertain && !pendingAttachmentWork && !draftDirty) return;
+      event.preventDefault();
+      event.returnValue = '';
+    });
+    const selectedTaskLinks = new Map();
+    const linkKind = $('#task-link-kind');
+    const linkResults = $('#task-link-results');
+    const linkMore = $('#task-link-more');
+    const connectSharePoint = $('#task-sharepoint-connect');
+    if (connectSharePoint && Array.isArray(window.GMT_APP_CONFIG?.taskSharePointScopes) && window.GMT_APP_CONFIG.taskSharePointScopes.length) {
+      connectSharePoint.hidden = false;
+      connectSharePoint.addEventListener('click', async () => {
+        if (busy || saveUncertain || pendingAttachmentWork || draftDirty) { linkResults.textContent = 'Finish or clear the current task draft before connecting Microsoft 365.'; return; }
+        connectSharePoint.disabled = true;
+        try {
+          await window.GMTPortalApi.connectTaskSharePoint();
+          linkResults.textContent = 'Microsoft 365 sign-in returned. Browse your timesheets to check access.';
+        } catch (error) { linkResults.textContent = `Microsoft 365 connection could not be completed: ${error.message || 'please try again'}.`; }
+        finally { connectSharePoint.disabled = false; }
       });
-      logNotification('Task', protectedSaved
-        ? (sent
-          ? `Task saved as active. Email submission attempted; delivery is not confirmed: ${task.title}.`
-          : `Task saved as active. No email route is configured: ${task.title}.`)
-        : (sent
-          ? `Task email submission attempted, but protected history was unavailable. Delivery is not confirmed: ${task.title}.`
-          : `Task request was not saved or emailed because no protected service or email route is configured: ${task.title}.`));
+    }
+    let linkPage = 0, linkCursor = '';
+    let linkRequest = 0;
+    const identityForTasks = () => {
+      const profile = portalProfile();
+      return { subject:String(profile.subject || profile.oid || '').trim().toLowerCase(), upn:String(profile.username || profile.upn || profile.email || '').trim().toLowerCase() };
+    };
+    let originalTaskIdentity = identityForTasks();
+    const sameTaskIdentity = (a,b) => a.subject && b.subject ? a.subject === b.subject : Boolean(a.upn && a.upn === b.upn);
+    const identityNotice = document.createElement('p');
+    identityNotice.className = 'card'; identityNotice.setAttribute('role','status'); identityNotice.hidden = true;
+    identityNotice.textContent = 'The account changed. Return to the original account to continue this task draft.';
+    form.before(identityNotice);
+    let queueWasVisible = false;
+    const lockTaskIdentity = () => {
+      if (taskIdentityLocked) return;
+      taskIdentityLocked = true; taskIdentityEpoch += 1; taskHistoryRequestId += 1; linkRequest += 1;
+      expandedTaskOptions.clear();
+      queueWasVisible = Boolean(enquiryQueue && !enquiryQueue.hidden);
+      if (enquiryQueue) enquiryQueue.hidden = true;
+      if (board) board.replaceChildren();
+      form.hidden = true; form.inert = true; form.style.display = 'none'; identityNotice.hidden = false;
+    };
+    const checkTaskIdentity = () => {
+      const next = identityForTasks();
+      if (!originalTaskIdentity.subject && !originalTaskIdentity.upn && (next.subject || next.upn)) { originalTaskIdentity = next; return; }
+      if (!sameTaskIdentity(originalTaskIdentity,next)) { lockTaskIdentity(); return; }
+      if (taskIdentityLocked) {
+        taskIdentityLocked = false; taskIdentityEpoch += 1; form.hidden = false; form.inert = false; form.style.removeProperty('display'); identityNotice.hidden = true;
+        if (queueWasVisible && enquiryQueue) { enquiryQueue.hidden = false; refreshEnquiryQueue(); }
+        loadProtectedTasks();
+      }
+    };
+    document.addEventListener('gmtportalidentity', checkTaskIdentity);
+    document.addEventListener('gmtportalsignout', lockTaskIdentity);
+    window.addEventListener('storage', event => { if (event.key === 'gmt.portal.profile.v1' || event.key === null) checkTaskIdentity(); });
+    prefillTaskDate();
+    const prefillAssignee = () => {
+      const upn = String(portalProfile().username || '').trim().toLowerCase();
+      if (!assigneeTouched && staffLoaded && upn && [...assignee.options].some(option => option.value === upn)) assignee.value = upn;
+    };
+    const updatePreview = () => {
+      const selected = assignee.selectedOptions[0];
+      const values = {
+        title: $('#task-title').value.trim() || 'Untitled task',
+        body: $('#task-body').value.trim() || 'Task details will appear here.',
+        job: `Job reference: ${$('#task-job-ref').value.trim() || 'None'}`,
+        assignee: `Assigned to: ${assignee.value ? selected.textContent : 'Unassigned'}`,
+        due: `Due: ${$('#task-due').value || 'No due date'}`,
+        priority: `Priority: ${$('#task-priority').value || 'Normal'}`,
+        group: `Task group: ${{general:'General', engineer:'Engineer', admin:'Admin'}[$('#task-group').value] || 'General'}`,
+        visibility: 'Visibility: All staff',
+        records: `Linked records: ${[...selectedTaskLinks.values()].map(ref => ref.label).join(', ') || 'None'}`,
+        attachments: `Attachments: ${[...$('#task-files').files].map(file => file.name).join(', ') || 'None'}`
+      };
+      form.querySelector('#task-preview').dataset.taskGroup = $('#task-group').value;
+      Object.entries(values).forEach(([key, value]) => {
+        const target = form.querySelector(`[data-task-preview="${key}"]`);
+        if (target) target.textContent = value;
+      });
+    };
+    const renderSelectedLinks = () => {
+      const container = $('#task-link-selected'); container.replaceChildren();
+      for (const [key, ref] of selectedTaskLinks) {
+        const row = document.createElement('p'); row.append(document.createTextNode(ref.label + ' '));
+        const remove = document.createElement('button'); remove.type = 'button'; remove.textContent = 'Remove ' + ref.label;
+        remove.addEventListener('click', () => { selectedTaskLinks.delete(key); renderSelectedLinks(); updatePreview(); });
+        row.append(remove); container.append(row);
+      }
+    };
+    const browseLinks = async (page) => {
+      const kind = linkKind.value; const requestId = ++linkRequest;
+      if (!kind) { linkResults.textContent = 'Choose a record type first.'; linkMore.hidden = true; return; }
+      linkResults.textContent = 'Loading records…'; linkMore.hidden = true;
+      try {
+        if (!window.GMTPortalApi?.taskLinkCandidates) throw new Error('Protected record search is unavailable');
+        const result = await window.GMTPortalApi.taskLinkCandidates(kind, page, page > 1 && kind === 'timesheets-sharepoint' ? linkCursor : '');
+        if (requestId !== linkRequest || kind !== linkKind.value) return;
+        if (!result || !Array.isArray(result.candidates)) throw new Error('Invalid record search response');
+        linkResults.replaceChildren(); linkPage = page; linkCursor = result.next_cursor || ''; linkMore.hidden = result.has_more !== true;
+        for (const item of result.candidates) {
+          if (item.kind !== kind || typeof item.sourceId !== 'string' || !item.sourceId || typeof item.label !== 'string') continue;
+          const ref = { kind, sourceId: item.sourceId, tenantId: String(item.tenantId || ''), label: item.label };
+          const key = JSON.stringify([ref.kind,ref.tenantId,ref.sourceId]);
+          const add = document.createElement('button'); add.type = 'button'; add.textContent = 'Add ' + ref.label;
+          add.addEventListener('click', () => {
+            if (selectedTaskLinks.size >= 20 && !selectedTaskLinks.has(key)) { linkResults.textContent = 'You can link up to 20 records.'; return; }
+            selectedTaskLinks.set(key, ref); draftDirty = true; renderSelectedLinks(); updatePreview();
+          });
+          const row = document.createElement('p'); row.append(add); linkResults.append(row);
+        }
+        if (!linkResults.childNodes.length) linkResults.textContent = result.has_more === true ? 'No available records on this page. Select More records to continue.' : 'No available records found.';
+      } catch (error) { if (requestId === linkRequest) linkResults.textContent = `Records could not be loaded: ${error.message || 'service unavailable'}.`; }
+    };
+    $('#task-link-find').addEventListener('click', () => browseLinks(1));
+    linkMore.addEventListener('click', () => browseLinks(linkPage + 1));
+    linkKind.addEventListener('change', () => { ++linkRequest; linkResults.replaceChildren(); linkMore.hidden = true; });
+    form.addEventListener('input', event => { if (event.target !== linkKind) draftDirty = true; updatePreview(); });
+    form.addEventListener('change', event => { if (event.target !== linkKind) draftDirty = true; if (event.target === assignee) assigneeTouched = true; updatePreview(); });
+    const identityChanged = () => { if (!taskIdentityLocked) { prefillAssignee(); updatePreview(); } };
+    document.addEventListener('gmtportalidentity', identityChanged);
+    document.addEventListener('gmtportalprofile', identityChanged);
+    updatePreview();
+    finishLaterButton.addEventListener('click', () => {
+      if (busy || taskIdentityLocked || !pendingAttachmentWork) return;
+      pendingTaskId = '';
+      clearPendingSave();
+      pendingAttachmentWork = null;
+      form.reset();
+      form.querySelectorAll('input, select, textarea, button[type="button"]').forEach(field => { field.disabled = false; });
+      selectedTaskLinks.clear(); renderSelectedLinks(); linkResults.replaceChildren(); linkMore.hidden = true;
+      finishLaterButton.hidden = true;
+      draftDirty = false; assigneeTouched = false;
+      prefillAssignee(); updatePreview();
+      button.textContent = 'Save task';
+      button.disabled = !staffLoaded;
+      status.textContent = 'Task saved. Add any remaining links or files from the task board.';
       loadProtectedTasks();
+    });
+    (async () => {
+      try {
+        if (!portalApiEnabled() || typeof window.GMTPortalApi.taskStaff !== 'function') throw new Error('Protected task service is unavailable');
+        const result = await window.GMTPortalApi.taskStaff();
+        if (!result || !Array.isArray(result.staff) || !result.staff.length) throw new Error('Staff directory is unavailable');
+        const seen = new Set();
+        for (const person of result.staff) {
+          const upn = String(person?.upn || '').trim().toLowerCase();
+          if (!upn || seen.has(upn)) continue;
+          seen.add(upn);
+          taskStaffOptions.push({ upn, name: String(person.name || upn) });
+          const option = document.createElement('option');
+          option.value = upn;
+          option.textContent = String(person.name || upn);
+          assignee.appendChild(option);
+        }
+        if (!seen.size) throw new Error('Staff directory is unavailable');
+        staffLoaded = true;
+        taskStaffReady = true;
+        populateTaskAssignmentControls(board);
+        assignee.disabled = false;
+        button.disabled = reloadRecovery;
+        status.textContent = reloadRecovery ? recoveryMessage : '';
+        prefillAssignee();
+        updatePreview();
+      } catch (error) {
+        status.textContent = `${reloadRecovery ? recoveryMessage + ' ' : ''}Tasks cannot be saved: ${error.message || 'staff directory unavailable'}. Please retry after the service is available.`;
+      }
+    })();
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (taskIdentityLocked || !staffLoaded || busy || reloadRecovery || !portalApiEnabled()) return;
+      const epoch = taskIdentityEpoch;
+      const title = $('#task-title').value.trim();
+      if (!title) return;
+      const selectedFiles = pendingAttachmentWork ? pendingAttachmentWork.files : [...$('#task-files').files];
+      if (!pendingAttachmentWork && (selectedFiles.length > 10 || selectedFiles.some(file => !file.size || file.size > 20 * 1024 * 1024) || selectedFiles.reduce((sum,file) => sum + file.size,0) > 100 * 1024 * 1024)) {
+        status.textContent = 'Choose up to 10 non-empty files, no larger than 20 MiB each or 100 MiB in total.';
+        return;
+      }
+      const previouslyUncertain = saveUncertain;
+      busy = true;
+      finishLaterButton.hidden = true;
+      button.disabled = true;
+      const fields = [...form.querySelectorAll('input, select, textarea, button[type="button"]')];
+      fields.forEach(field => { field.disabled = true; });
+      try {
+        if (!pendingAttachmentWork) {
+          status.textContent = 'Saving task…';
+          pendingTaskId ||= `task-${id()}`;
+          try { sessionStorage.setItem(pendingSaveKey, pendingTaskId); } catch (_) {}
+          const chosen = assignee.selectedOptions[0];
+          const record = {
+            recordId: pendingTaskId, kind: 'tasks', action: 'create_request', status: 'Active',
+            submittedAt: new Date().toISOString(), employeeName: portalProfileName(),
+            employeeEmail: portalProfile().username || '', recordDate: $('#task-due').value,
+            payload: { title, taskBody: $('#task-body').value.trim(), jobReference: $('#task-job-ref').value.trim(),
+              assignee: assignee.value ? chosen.textContent : '', assigneeUpn: assignee.value,
+              taskVisibility: visibility.value, taskGroup: $('#task-group').value, due: $('#task-due').value, priority: $('#task-priority').value }
+          };
+          const receipt = await window.GMTPortalApi.saveRecord(record);
+          if (!receipt || receipt.ok !== true || receipt.record_id !== record.recordId) throw new Error('The service did not return a matching save receipt');
+          saveUncertain = false;
+          pendingAttachmentWork = { recordId: record.recordId, files: selectedFiles, next: 0, reservations: [], links: [...selectedTaskLinks.values()], linkNext: 0 };
+        }
+        requireTaskEpoch(epoch);
+        while (pendingAttachmentWork.linkNext < pendingAttachmentWork.links.length) {
+          requireTaskEpoch(epoch);
+          if (typeof window.GMTPortalApi.taskLinkAdd !== 'function') throw new Error('Protected record linking is unavailable');
+          const ref = pendingAttachmentWork.links[pendingAttachmentWork.linkNext];
+          status.textContent = `Linking record ${pendingAttachmentWork.linkNext + 1} of ${pendingAttachmentWork.links.length}…`;
+          const receipt = await window.GMTPortalApi.taskLinkAdd(pendingAttachmentWork.recordId, {kind:ref.kind,sourceId:ref.sourceId,tenantId:ref.tenantId});
+          if (!receipt || receipt.ok !== true || typeof receipt.link_id !== 'string' || !receipt.link_id) throw new Error('The service did not return a record link receipt');
+          pendingAttachmentWork.linkNext += 1;
+          requireTaskEpoch(epoch);
+        }
+        if (pendingAttachmentWork.files.length && (typeof window.GMTPortalApi.taskAttachmentStart !== 'function' || typeof window.GMTPortalApi.taskAttachmentUpload !== 'function')) throw new Error('Protected file upload is unavailable');
+        while (pendingAttachmentWork.next < pendingAttachmentWork.files.length) {
+          requireTaskEpoch(epoch);
+          const index = pendingAttachmentWork.next;
+          const file = pendingAttachmentWork.files[index];
+          status.textContent = `Uploading file ${index + 1} of ${pendingAttachmentWork.files.length}…`;
+          let reservation = pendingAttachmentWork.reservations[index];
+          if (!reservation) {
+            const bytes = await file.arrayBuffer();
+            const digest = await crypto.subtle.digest('SHA-256', bytes);
+            requireTaskEpoch(epoch);
+            const sha256 = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2,'0')).join('');
+            reservation = await window.GMTPortalApi.taskAttachmentStart(pendingAttachmentWork.recordId, {fileName:file.name,sizeBytes:file.size,sha256});
+            if (!reservation || typeof reservation.attachmentId !== 'string' || !reservation.attachmentId) throw new Error('The service did not return a file reservation');
+            pendingAttachmentWork.reservations[index] = reservation;
+          }
+          requireTaskEpoch(epoch);
+          if (!reservation.complete) {
+            const uploaded = await window.GMTPortalApi.taskAttachmentUpload(pendingAttachmentWork.recordId, reservation.attachmentId, file);
+            if (!uploaded || uploaded.ok !== true || uploaded.attachment?.attachment_id !== reservation.attachmentId) throw new Error('The service did not return a matching file receipt');
+          }
+          pendingAttachmentWork.next += 1;
+          requireTaskEpoch(epoch);
+        }
+        requireTaskEpoch(epoch);
+        pendingTaskId = '';
+        clearPendingSave();
+        pendingAttachmentWork = null;
+        finishLaterButton.hidden = true;
+        form.reset();
+        draftDirty = false;
+        selectedTaskLinks.clear(); renderSelectedLinks(); linkResults.replaceChildren(); linkMore.hidden = true;
+        assigneeTouched = false;
+        prefillAssignee();
+        updatePreview();
+        status.textContent = 'Task saved in the portal. Microsoft 365 sync has not yet been confirmed.';
+        button.textContent = 'Save task';
+        loadProtectedTasks();
+      } catch (error) {
+        if (pendingAttachmentWork) {
+          finishLaterButton.hidden = false;
+          finishLaterButton.disabled = false;
+          const linking = pendingAttachmentWork.linkNext < pendingAttachmentWork.links.length;
+          const uploading = pendingAttachmentWork.next < pendingAttachmentWork.files.length;
+          if (linking || uploading) {
+            status.textContent = `Task saved, but ${linking ? 'a record link' : 'a file upload'} could not be confirmed: ${error.message || 'service unavailable'}. Retry now, or finish links and files later from the task board.`;
+            button.textContent = linking ? 'Retry record link' : 'Retry file upload';
+          } else {
+            status.textContent = `Task saved. Finish confirming this task: ${error.message || 'service unavailable'}.`;
+            button.textContent = 'Finish saving task';
+          }
+          loadProtectedTasks();
+        } else {
+          const rejected = !previouslyUncertain && [400, 403, 413, 422].includes(Number(error?.status));
+          saveUncertain = !rejected;
+          if (rejected) { pendingTaskId = ''; clearPendingSave(); }
+          status.textContent = rejected
+            ? `Task was not saved: ${error.message || 'please check the details'}. You can edit the form and try again.`
+            : `Task save could not be confirmed: ${error.message || 'service unavailable'}. Retry the same task; its details are held fixed to prevent a duplicate.`;
+          button.textContent = rejected ? 'Save task' : 'Retry task save';
+        }
+      } finally {
+        busy = false;
+        if (!pendingAttachmentWork && !saveUncertain) fields.forEach(field => { field.disabled = false; });
+        button.disabled = false;
+      }
     });
   }
 
@@ -1707,7 +2406,11 @@
     renderJobs(); renderTasks(); renderOrg(); renderNotifications(); renderCalendar();
     prefillPortalIdentity();
     loadProtectedTasks();
-    loadProtectedJobs().finally(() => loadJobCardArchive());
+    loadProtectedJobs().finally(() => {
+      const requested = new URLSearchParams(window.location.search || '').get('archive') || '';
+      const valid = /^jobcard-[a-f0-9]{64}-\d{4,}$/i.test(requested) ? requested : '';
+      loadJobCardArchive({requestedRecord:valid});
+    });
   });
   window.addEventListener('beforeunload', () => {
     if (selectedJobCardArchiveContentUrl) URL.revokeObjectURL(selectedJobCardArchiveContentUrl);

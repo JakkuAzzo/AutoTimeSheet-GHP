@@ -3,7 +3,8 @@ import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import { webcrypto } from 'node:crypto';
-import worker, { encryptXeroSecret, xeroSettings } from '../cloudflare-worker/src/index.js';
+import worker, { encryptXeroSecret, xeroSettings, refreshXeroAccessToken, xeroAccountingRequest } from '../cloudflare-worker/src/index.js';
+import { createTaskInvoiceLookup } from '../cloudflare-worker/src/task-invoice-lookup.js';
 
 globalThis.crypto ??= webcrypto;
 
@@ -247,6 +248,39 @@ test('serializes concurrent status requests that start with the same rotating to
     'the waiting request reloads the rotated token and refreshes it after the first request completes');
   assert.ok(bodies.every((body) => body.connections[0].identity_status === 'verified'));
   assert.ok(bodies.every((body) => body.connections[0].refresh_health === 'healthy'));
+});
+
+test('task invoice lookups serialize rotation shared by different tenants', async () => {
+  const rows=[{...connection},{...connection,tenant_id:'xero-tenant-2',connection_id:'xero-connection-2'}];
+  const DB=testDb(rows), env={...settings,DB};
+  let current='refresh-token-secret', active=0, maxActive=0;
+  const used=[], invoiceCalls=[];
+  const fetchStub=async (url,init={})=>{
+    if(String(url)===settings.XERO_TOKEN_URL){
+      const supplied=new URLSearchParams(init.body).get('refresh_token');
+      active++; maxActive=Math.max(maxActive,active);
+      await new Promise(resolve=>setTimeout(resolve,20));
+      active--;
+      if(supplied!==current) return Response.json({error:'invalid_grant'},{status:400});
+      used.push(supplied); current=`rotated-${used.length}`;
+      return Response.json({access_token:`access-${used.length}`,refresh_token:current,expires_in:1800});
+    }
+    invoiceCalls.push({url:String(url),tenant:init.headers['xero-tenant-id'],auth:init.headers.Authorization});
+    return Response.json({Invoices:[{InvoiceID:String(url).split('/').at(-1)}]});
+  };
+  const getInvoice=async(config,tenant,id,options)=>{
+    const row=await DB.prepare('SELECT * FROM xero_connections WHERE tenant_id = ?').bind(tenant).first();
+    const body=await xeroAccountingRequest(config,row,`/Invoices/${id}`,{...options,fetchImpl:fetchStub});
+    return body.Invoices[0];
+  };
+  const lookup=createTaskInvoiceLookup(getInvoice,(config,row)=>refreshXeroAccessToken(config,row,fetchStub));
+  const invoices=await Promise.all([lookup(env,'xero-tenant-1','invoice-a'),lookup(env,'xero-tenant-2','invoice-b')]);
+  assert.deepEqual(invoices.map(x=>x.InvoiceID),['invoice-a','invoice-b']);
+  assert.equal(maxActive,1,'shared refresh token must not be used concurrently');
+  assert.deepEqual(used,['refresh-token-secret','rotated-1'],'the second tenant must reload the rotated token');
+  assert.deepEqual(invoiceCalls.map(x=>x.tenant).sort(),['xero-tenant-1','xero-tenant-2']);
+  assert.ok(invoiceCalls.every(x=>/^Bearer access-[12]$/.test(x.auth)));
+  assert.ok(DB.connections.every(x=>x.refresh_token_ciphertext===DB.connections[0].refresh_token_ciphertext),'both tenants retain the same final rotation');
 });
 
 test('reports reconnect required after invalid grant', async () => {

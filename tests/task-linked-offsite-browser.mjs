@@ -1,0 +1,32 @@
+import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
+import {readFileSync,existsSync} from 'node:fs';
+import {resolve,extname,join,sep} from 'node:path';
+import {createRequire} from 'node:module';
+import {fileURLToPath} from 'node:url';
+const root=resolve(fileURLToPath(new URL('..',import.meta.url)));
+const {chromium,firefox,webkit}=createRequire(new URL('../package.json',import.meta.url))('playwright');
+const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json'};
+const server=createServer((req,res)=>{let pathname=decodeURIComponent(new URL(req.url,'http://localhost').pathname); if(pathname.endsWith('/')) pathname+='index.html'; const path=resolve(join(root,pathname.replace(/^\/+/,''))); if(!path.startsWith(root+sep)||!existsSync(path)){res.writeHead(404).end();return;} res.writeHead(200,{'content-type':mime[extname(path)]||'application/octet-stream'}); res.end(readFileSync(path));});
+await new Promise(r=>server.listen(0,'127.0.0.1',r)); const origin=`http://127.0.0.1:${server.address().port}`;
+const id='f3660f98-77ac-4c62-9c1d-7e6c0714c790';
+const shim=`window.GMTPortalApi={enabled:()=>true,offsiteRecord:async(kind,id)=>{if(window.location.search.includes('deny=1')) throw new Error('denied');return kind==='offsite-clock'?{entry:{entryId:id,site:'<b>Test site</b>',ownerName:'Engineer',workDate:'2026-01-01',status:'approved',clockInAt:'10:00'}}:{booking:{bookingId:id,site:'Booking site',workDate:'2026-01-02',status:'awaiting_approval',start:'09:00',end:'10:00'}};}};`;
+let browser;
+try {
+ const chrome='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'; browser=await chromium.launch({headless:true,...(existsSync(chrome)?{executablePath:chrome}:{})});
+ const context=await browser.newContext();
+ await context.route('**/*',route=>route.request().url().startsWith(origin + '/') ? route.continue() : route.abort());
+ await context.route('**/portal-api.js*',route=>route.fulfill({status:200,contentType:'text/javascript',body:shim}));
+ await context.route('**/auth.js*',route=>route.fulfill({status:200,contentType:'text/javascript',body:"document.addEventListener('DOMContentLoaded',()=>document.querySelector('main').hidden=false)"}));
+ const page=await context.newPage();page.setDefaultTimeout(5000);
+ await page.goto(`${origin}/portal/offsite-record.html?kind=offsite-clock&record=${id}`);
+ await page.getByText('Record loaded for your account.').waitFor();
+ assert.match(await page.locator('#offsite-record-details').innerText(),/<b>Test site<\/b>/);
+ assert.equal(await page.locator('#offsite-record-details b').count(),0,'source text is not interpreted as markup');
+ await page.goto(`${origin}/portal/offsite-record.html?kind=offsite-bookings&record=${id}`);
+ await page.getByText('Booking site').waitFor();
+ await page.goto(`${origin}/portal/offsite-record.html?kind=offsite-bookings&record=${id}&deny=1`);
+ await page.getByText(/unavailable to your account/).waitFor();
+ assert.equal(await page.locator('#offsite-record-details').innerText(),'');
+ console.log('Linked off-site record browser: PASS');await context.close();
+} finally {if(browser)await browser.close();await new Promise(r=>server.close(r));}
