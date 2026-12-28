@@ -599,6 +599,13 @@ async function decideBooking(request, env, identity, readJson, bookingId) {
   return { status: 200, body: { ok: true, booking: bookingView(await currentBooking(env, bookingId)) } };
 }
 
+async function linkedOffsiteDetail(env, identity, source, id) {
+  requireIdentity(identity);
+  const row = source === 'booking' ? await currentBooking(env, id) : await currentEntry(env, id);
+  if (!row || (row.owner_oid !== identity.oid && !(identity.canReviewOffsite === true && row.status === 'awaiting_approval'))) fail(404, 'Off-site record not found.');
+  return { status: 200, body: source === 'booking' ? { booking: bookingView(row) } : { entry: entryView(row) } };
+}
+
 export async function offsiteClockEndpoint(request, env, identity, readJson) {
   const url = new URL(request.url);
   const path = url.pathname;
@@ -614,7 +621,10 @@ export async function offsiteClockEndpoint(request, env, identity, readJson) {
   const bookingDecisionMatch = path.match(/^\/api\/offsite-bookings\/([0-9a-f-]{36})\/decision$/i);
   if (bookingDecisionMatch && request.method === 'POST') return decideBooking(request, env, identity, readJson, decodeURIComponent(bookingDecisionMatch[1]));
   const bookingMatch = path.match(/^\/api\/offsite-bookings\/([0-9a-f-]{36})$/i);
+  if (bookingMatch && request.method === 'GET') return linkedOffsiteDetail(env, identity, 'booking', decodeURIComponent(bookingMatch[1]));
   if (bookingMatch && request.method === 'PATCH') return amendBooking(request, env, identity, readJson, decodeURIComponent(bookingMatch[1]));
+  const entryMatch = path.match(/^\/api\/offsite-clock\/([0-9a-f-]{36})$/i);
+  if (entryMatch && request.method === 'GET') return linkedOffsiteDetail(env, identity, 'entry', decodeURIComponent(entryMatch[1]));
   const decisionMatch = path.match(/^\/api\/offsite-clock\/([0-9a-f-]{36})\/decision$/i);
   if (decisionMatch && request.method === 'POST') return decide(request, env, identity, readJson, decodeURIComponent(decisionMatch[1]));
   if (path.startsWith('/api/offsite-clock/') || path.startsWith('/api/offsite-bookings')) {

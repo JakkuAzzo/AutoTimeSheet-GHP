@@ -57,3 +57,8 @@ XERO_TOKEN_URL = "https://identity.xero.com/connect/token"
 XERO_API_URL = "https://api.xero.com"
 XERO_REDIRECT_URI = "https://gmt-portal-api.raspy-breeze-e230.workers.dev/api/xero/callback"
 XERO_POST_CONNECT_REDIRECT = "https://gmt-services.co.uk/tools/invoices?xero=connected"
+
+# Task attachments are only served through the authenticated Worker.
+[[r2_buckets]]
+binding = "TASK_ATTACHMENTS"
+bucket_name = "gmt-task-attachments"

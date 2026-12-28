@@ -86,6 +86,35 @@
     }
     throw new Error('History limit reached');
   }
+  async function loadAssignedTasks() {
+    var records = [], offset = 0, cursor = null, seen = Object.create(null), pages = 0, more = true;
+    while (more) {
+      if (++pages > 100) throw new Error('Task history limit reached');
+      var options = { limit: 1000, taskCreatedOrder: true };
+      if (cursor) options.taskAfter = cursor; else if (offset) options.offset = offset;
+      var body = await api.history('tasks', options);
+      if (!body || !Array.isArray(body.records)) throw new Error('Task history unavailable');
+      body.records.forEach(function (task) {
+        var id = task.source_record_id || task.record_id;
+        if (id && seen[id]) return;
+        if (id) seen[id] = true;
+        if (task.assigned_to_me === true) records.push(task);
+      });
+      var p = body.meta && body.meta.history_pagination;
+      more = Boolean(p && p.has_more === true);
+      if (more && p.next_task_cursor) {
+        var key = JSON.stringify(p.next_task_cursor);
+        if (!Array.isArray(p.next_task_cursor) || p.next_task_cursor.length !== 2 || seen[key]) throw new Error('Invalid task cursor');
+        seen[key] = true; cursor = p.next_task_cursor;
+      } else if (more) {
+        var next = Number(p.next_offset);
+        if (cursor || !Number.isSafeInteger(next) || next <= offset) throw new Error('Invalid task offset');
+        offset = next;
+      }
+    }
+    records.slice(0, 8).forEach(function (task) { addItem(document.getElementById('account-tasks'), task.task_title || 'Task', [task.status, task.due_date && 'Due ' + task.due_date].filter(Boolean).join(' · '), '../tasks/'); });
+    status('account-tasks-status', records.length ? 'Showing ' + Math.min(records.length, 8) + ' of ' + records.length + ' assigned tasks.' : 'No assigned tasks.');
+  }
   async function start() {
     await Promise.resolve(window.GMT_PORTAL_PROFILE_READY);
     var who = identity();
@@ -96,12 +125,7 @@
         renderActivity(body.records, who);
         document.addEventListener('gmtnotificationpreferences', function () { renderActivity(body.records, who); });
       }),
-      api.portalTasks().then(function (body) {
-        if (!body || !Array.isArray(body.tasks)) throw new Error();
-        var tasks = body.tasks.filter(function (task) { return task.assigned_to_me === true; });
-        tasks.slice(0, 8).forEach(function (task) { addItem(document.getElementById('account-tasks'), task.task_title || 'Task', [task.status, task.due_date && 'Due ' + task.due_date].filter(Boolean).join(' · '), '../tasks/'); });
-        status('account-tasks-status', tasks.length ? 'Showing ' + Math.min(tasks.length, 8) + ' of ' + tasks.length + ' assigned tasks.' : 'No assigned tasks.');
-      }),
+      loadAssignedTasks(),
       loadStats(who)
     ]);
     if (outcomes[0].status === 'rejected') { status('account-activity-status', 'Activity could not be loaded.'); status('account-updates-status', 'Updates could not be loaded.'); }

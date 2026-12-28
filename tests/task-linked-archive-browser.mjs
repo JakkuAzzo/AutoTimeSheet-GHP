@@ -1,0 +1,36 @@
+import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
+import {readFileSync,existsSync} from 'node:fs';
+import {resolve,extname,join,sep} from 'node:path';
+import {createRequire} from 'node:module';
+import {fileURLToPath} from 'node:url';
+const root=resolve(fileURLToPath(new URL('..',import.meta.url)));
+const {chromium,firefox,webkit}=createRequire(new URL('../package.json',import.meta.url))('playwright');
+const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json'};
+const server=createServer((req,res)=>{let pathname=decodeURIComponent(new URL(req.url,'http://localhost').pathname); if(pathname.endsWith('/')) pathname+='index.html'; const path=resolve(join(root,pathname.replace(/^\/+/,''))); if(!path.startsWith(root+sep)||!existsSync(path)){res.writeHead(404).end();return;} res.writeHead(200,{'content-type':mime[extname(path)]||'application/octet-stream'}); res.end(readFileSync(path));});
+await new Promise(r=>server.listen(0,'127.0.0.1',r)); const origin=`http://127.0.0.1:${server.address().port}`;
+const wanted=`jobcard-${'a'.repeat(64)}-0099`;
+const other=`jobcard-${'b'.repeat(64)}-0001`;
+const shim=`window.__requested=[];window.GMTPortalApi={enabled:()=>true,history:async()=>({records:[],meta:{}}),jobCardArchiveSearch:async()=>{if(location.search.includes('searchFail=1'))throw new Error('Search outage');return {records:[{record_id:'${other}',card_type:'EC',source_file:'first.pdf',source_page:1,confirmed_fields:{cardNumber:'FIRST'},candidates:{}}],nextCursor:null}},getJobCardArchiveRecord:async id=>{window.__requested.push(id);if(id!=='${wanted}')throw new Error('unavailable');return {record:{record_id:location.search.includes('wrong=1')?'${other}':id,card_type:'EC',source_file:'wanted.pdf',source_page:99,confirmed_fields:{cardNumber:'WANTED'},candidates:{},review_state:'confirmed'}}},getJobCardArchiveContentUrl:async()=>URL.createObjectURL(new Blob(['test'],{type:'application/pdf'}))};`;
+let browser;
+try {
+ const chrome='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';browser=await chromium.launch({headless:true,...(existsSync(chrome)?{executablePath:chrome}:{})});
+ const context=await browser.newContext();
+ await context.route('**/*',route=>route.request().url().startsWith(origin + '/') ? route.continue() : route.abort());
+ await context.route('**/portal-api.js*',route=>route.fulfill({status:200,contentType:'text/javascript',body:shim}));
+ await context.route('**/auth.js*',route=>route.fulfill({status:200,contentType:'text/javascript',body:"document.addEventListener('DOMContentLoaded',()=>document.querySelector('main').hidden=false)"}));
+ const page=await context.newPage();page.setDefaultTimeout(5000);
+ await page.goto(`${origin}/jobs/?archive=${wanted}#job-card-scanned-archive`);
+ await page.locator('#job-card-archive-detail').getByText(/WANTED/).first().waitFor();
+ assert.deepEqual(await page.evaluate(()=>window.__requested),[wanted],'linked record is loaded directly even outside the first search page');
+ await page.goto(`${origin}/jobs/?archive=${wanted}&searchFail=1#job-card-scanned-archive`);
+ await page.locator('#job-card-archive-detail').getByText(/WANTED/).first().waitFor();
+ assert.deepEqual(await page.evaluate(()=>window.__requested),[wanted],'a search outage does not prevent direct source access');
+ await page.goto(`${origin}/jobs/?archive=${wanted}&wrong=1#job-card-scanned-archive`);
+ await page.locator('#job-card-archive-detail').getByText(/could not be verified/i).waitFor();
+ assert.equal(await page.locator('#job-card-archive-preview').count(),0,'a mismatched source receipt cannot display another record');
+ await page.goto(`${origin}/jobs/?archive=${other}#job-card-scanned-archive`);
+ await page.locator('#job-card-archive-detail').getByText(/unavailable/i).waitFor();
+ assert.deepEqual(await page.evaluate(()=>window.__requested),[other],'unavailable archive does not select a different record');
+ console.log('Linked scanned job card browser: PASS');await context.close();
+} finally {if(browser)await browser.close();await new Promise(r=>server.close(r));}

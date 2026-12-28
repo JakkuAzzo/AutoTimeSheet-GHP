@@ -19,6 +19,7 @@
     'offsite': 'Enter the visit date and estimated arrival time, location and contact. Optionally link a job card. Review before submitting; assign an engineer from the shared calendar. The example is not submitted.',
     'estimates': 'Enter the client contact, company, email and subject. Add line descriptions, quantities and unit prices. Review the client preview, VAT, total and terms before sending. Nothing is sent in the example.',
     'receivables': 'Filter by company, invoice number, due dates or currency. Use the chart to compare paid and outstanding amounts by due month and select a period. Review the matching tables and follow-up information. Check Xero before relying on balances.',
+    'tasks': 'Enter the task details, choose an assignee and task group, then save. Staff can see shared tasks; the creator, assignee or an administrator can edit, delete or update progress.',
     'invoices': 'Find invoices in the register and filter by number, customer, status or dates. To prepare an invoice, select a customer and add lines. Review the preview before saving a draft. Nothing is saved or sent in the example.'
   };
   transcripts['stats'] = 'Choose a topic and period to explore your authorised recorded activity. Switch chart views or open the table and detailed records. History gaps can make totals incomplete.';
@@ -39,8 +40,7 @@
     'invoices': 'invoices',
     'calendar': 'calendar-request',
     'timesheets': 'weekly-timesheet',
-    'job-cards': 'job-card',
-    'tasks': 'task-request'
+    'job-cards': 'job-card'
   };
 
   function showClockVideo(clip) {
@@ -95,6 +95,7 @@
     var transcriptCopy = transcripts[card.dataset.toolCard];
     transcript.hidden = !transcriptCopy;
     transcript.open = false;
+    transcript.querySelector('summary').textContent = card.dataset.toolCard === 'tasks' ? 'Read task guide' : 'Read video transcript';
     transcriptText.textContent = transcriptCopy || '';
     video.pause();
     var clip = training[card.dataset.toolCard];

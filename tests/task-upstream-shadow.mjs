@@ -1,0 +1,43 @@
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { removeShadowedUpstreamTasks, normaliseUpstreamRecord, canReadHistoryRecord } from '../cloudflare-worker/src/index.js';
+const db=new DatabaseSync(':memory:');db.exec('CREATE TABLE records(record_id TEXT PRIMARY KEY, kind TEXT)');
+db.prepare('INSERT INTO records VALUES (?,?)').run('private-task','tasks');
+const env={DB:{prepare(sql){return {bind(...args){return {async all(){return {results:db.prepare(sql).all(...args)}}}}}}}};
+const upstream=[{kind:'tasks',source:'microsoft-365',source_record_id:'private-task',title:'Unmarked copy of private data'},{kind:'tasks',source:'microsoft-365',source_record_id:'legacy-external',title:'Legacy task'},{kind:'timesheets',source_record_id:'private-task'}];
+const providerCopy=normaliseUpstreamRecord({kind:'tasks','Task ID':'private-task',employee_upn:'creator@example.test',employee_name:'Creator',title:'Synthetic provider copy'},{oid:'manager',upn:'manager@example.test',isAdmin:true},{STAFF_DIRECTORY_JSON:'[]'});
+assert.ok(providerCopy);
+assert.deepEqual(await removeShadowedUpstreamTasks(env,[providerCopy]),[],'Microsoft List Task ID shadows the matching local task');
+// Shape based on column names observed in the existing SharePoint Tasks list.
+const sharePointTask=normaliseUpstreamRecord({fields:{Task_x0020_ID:'private-task',Task_x0020_Title:'Provider task title',Requested_x0020_By_x0020_UPN:'creator@example.test',Requested_x0020_By:'Creator',Status:'To-Do',Priority:'High'}},{oid:'manager',upn:'manager@example.test',isAdmin:true},{STAFF_DIRECTORY_JSON:'[]'});
+assert.ok(sharePointTask,'SharePoint task requester identifies the record');
+assert.equal(sharePointTask.kind,'tasks');
+assert.equal(sharePointTask.title,'Provider task title');
+assert.equal(sharePointTask.employee_upn,'creator@example.test');
+assert.deepEqual(await removeShadowedUpstreamTasks(env,[sharePointTask]),[],'actual SharePoint field names cannot bypass shadowing');
+const actionRow=normaliseUpstreamRecord({fields:{Task_x0020_ID:'private-task',Task_x0020_Title:'Provider task title',Requested_x0020_By_x0020_UPN:'creator@example.test',Requested_x0020_By:'Creator',action:'create_request'}},{oid:'manager',upn:'manager@example.test',isAdmin:true},{STAFF_DIRECTORY_JSON:'[]'});
+assert.equal(actionRow.kind,'tasks','an action is not a record type');
+assert.deepEqual(await removeShadowedUpstreamTasks(env,[actionRow]),[],'task action does not bypass local privacy shadow');
+const typedAction=normaliseUpstreamRecord({fields:{Task_x0020_ID:'private-task',Task_x0020_Title:'Provider task title',Requested_x0020_By_x0020_UPN:'creator@example.test',Requested_x0020_By:'Creator',action:'create_request',gmt_type:'task'}},{oid:'manager',upn:'manager@example.test',isAdmin:true},{STAFF_DIRECTORY_JSON:'[]'});
+assert.equal(typedAction.kind,'tasks','task type remains authoritative alongside action');
+assert.deepEqual(await removeShadowedUpstreamTasks(env,[typedAction]),[]);
+const conflictingIds=normaliseUpstreamRecord({kind:'tasks',Task_x0020_ID:'private-task',gmt_record_id:'other-record',employee_upn:'creator@example.test',employee_name:'Creator',title:'Sensitive task'},{oid:'manager',upn:'manager@example.test',isAdmin:true},{STAFF_DIRECTORY_JSON:'[]'});
+assert.equal(canReadHistoryRecord({oid:'manager',upn:'manager@example.test',isAdmin:true},conflictingIds),false,'conflicting task IDs fail closed before history merging');
+const sameIds=normaliseUpstreamRecord({kind:'tasks',Task_x0020_ID:'private-task',gmt_record_id:'private-task',employee_upn:'creator@example.test',employee_name:'Creator'}, {oid:'manager',upn:'manager@example.test',isAdmin:true},{STAFF_DIRECTORY_JSON:'[]'});
+assert.deepEqual(await removeShadowedUpstreamTasks(env,[sameIds]),[],'matching identifiers still reach shadowing');
+const payloadConflict=normaliseUpstreamRecord({kind:'tasks',source_record_id:'other-record',employee_upn:'creator@example.test',employee_name:'Creator',payload:{source_record_id:'private-task'}},{oid:'manager',upn:'manager@example.test',isAdmin:true},{STAFF_DIRECTORY_JSON:'[]'});
+assert.equal(canReadHistoryRecord({oid:'manager',upn:'manager@example.test',isAdmin:true},payloadConflict),false,'a conflicting task ID in a nested provider payload fails closed');
+const payloadRecordIdConflict=normaliseUpstreamRecord({kind:'tasks',source_record_id:'other-record',employee_upn:'creator@example.test',employee_name:'Creator',payload:{recordId:'private-task'}},{oid:'manager',upn:'manager@example.test',isAdmin:true},{STAFF_DIRECTORY_JSON:'[]'});
+assert.equal(canReadHistoryRecord({oid:'manager',upn:'manager@example.test',isAdmin:true},payloadRecordIdConflict),false,'a conflicting recordId alias in a task payload fails closed');
+const overlong=normaliseUpstreamRecord({kind:'tasks',Task_x0020_ID:'x'.repeat(181),employee_upn:'creator@example.test',employee_name:'Creator'}, {oid:'manager',upn:'manager@example.test',isAdmin:true},{STAFF_DIRECTORY_JSON:'[]'});
+assert.equal(canReadHistoryRecord({oid:'manager',upn:'manager@example.test',isAdmin:true},overlong),false,'overlong task identifiers fail closed rather than truncating into another ID');
+const contradictoryType=normaliseUpstreamRecord({kind:'timesheets',employee_upn:'creator@example.test',employee_name:'Creator',fields:{kind:'tasks',Task_x0020_ID:'private-task'}},{oid:'manager',upn:'manager@example.test',isAdmin:true},{STAFF_DIRECTORY_JSON:'[]'});
+assert.equal(contradictoryType,null,'conflicting task and non-task type declarations are not projected into history');
+for (const privateMarker of [{task_visibility:'private'}, {payload:JSON.stringify({taskVisibility:'private'})}, {fields:{Task_x0020_Visibility:'private'}}, {Visibility:'private'}, {payload:{visibility:'private'}}]) {
+  const disguised=normaliseUpstreamRecord({kind:'timesheets',Task_x0020_ID:'private-task',employee_upn:'creator@example.test',employee_name:'Creator',...privateMarker},{oid:'viewer',upn:'viewer@example.test',isTimesheetViewer:true},{STAFF_DIRECTORY_JSON:'[]'});
+  assert.equal(disguised,null,'a task privacy marker cannot be projected as another record type');
+}
+assert.ok(normaliseUpstreamRecord({kind:'timesheets',source_record_id:'normal-sheet',employee_upn:'creator@example.test',employee_name:'Creator',visibility:'private'}, {oid:'creator',upn:'creator@example.test'}, {STAFF_DIRECTORY_JSON:'[]'}),'generic visibility alone does not suppress non-task records');
+const result=await removeShadowedUpstreamTasks(env,upstream);
+assert.deepEqual(result.map(row=>row.source_record_id),['legacy-external','private-task'],'a provider copy cannot bypass the authoritative local privacy filter');
+console.log('Task upstream shadow: PASS');
