@@ -341,19 +341,17 @@ const demos = {
   'task-request': {
     path: '/tasks/',
     run: async ({ page, pause, highlight, callout }) => {
-      await callout('Task request', 'Request a clear piece of work', 'Tasks remain pending until a licensed accounts user approves the operational record.');
-      await pause(2600);
-      await highlight('#task-title', 'Step 1', 'Write a concise task title', 'Use a title that makes sense without opening the task.');
-      await page.locator('#task-title').fill('Inspect extractor motor at Example Client');
-      await highlight('#task-job-ref', 'Step 2', 'Add a job reference when relevant', 'This helps connect task work to the right job card.');
-      await page.locator('#task-job-ref').fill('GMT-DEMO-001');
-      await highlight('#task-assignee', 'Step 3', 'Assign the responsible person', 'Choose the person expected to complete or manage the work.');
-      await page.locator('#task-assignee').fill('Demo Employee');
-      await highlight('#task-due', 'Step 4', 'Set due date and priority', 'Use a realistic due date. Use urgent only when the work is genuinely urgent.');
-      await page.locator('#task-due').fill('2026-10-23');
-      await page.locator('#task-priority').selectOption('High');
-      await highlight('#task-form button[type="submit"]', 'Final check', 'Send for approval', 'Review the request before submitting. The board shows approved work by status.');
-      await pause(2400);
+      await callout('Managing tasks', 'Create a clear piece of work', 'Saved tasks are available to staff without an approval step.');
+      await pause(2000);
+      await highlight('#task-title', 'Step 1', 'Write a concise title', 'Use a title that makes sense without opening the task.');
+      await page.locator('#task-title').fill('Inspect workshop motor');
+      await highlight('#task-body', 'Step 2', 'Describe the work', 'Add useful details and an optional job reference.');
+      await page.locator('#task-body').fill('Example work description.');
+      await highlight('#task-assignee', 'Step 3', 'Choose an assignee', 'Select the responsible person from the staff list.');
+      await highlight('#task-group', 'Step 4', 'Choose a task group', 'The note colour identifies the selected group.');
+      await page.locator('#task-group').selectOption('engineer');
+      await highlight('#task-form button[type="submit"]', 'Final check', 'Save the task', 'Review the task before saving. The training example does not save.');
+      await pause(2000);
     }
   },
   'calendar-request': {

@@ -749,7 +749,7 @@
     const group = ['engineer','admin','general'].includes(task.group) ? task.group : 'general';
     const groupLabel = {engineer:'Engineer', admin:'Admin', general:'General'}[group];
     const syncMessage = ({confirmed:'Task details were last confirmed in Microsoft 365. Files and linked records stay in the portal.',pending:'Task details are queued for Microsoft 365.',dispatching:'Task details are being sent to Microsoft 365.',unknown:'Microsoft 365 sync needs administrator review.',failed:'Microsoft 365 sync needs administrator review.',untracked:'This older task has not been reconciled with Microsoft 365.'})[task.syncStatus] || 'Microsoft 365 task sync is not connected.';
-    return `<article class="task-card task-group-${group}${task.assignedToMe ? ' is-assigned-to-me' : ''}">
+    return `<article class="task-card task-group-${group}${task.assignedToMe ? ' is-assigned-to-me' : ''}" tabindex="0">
       <h4>${safe(task.title)}</h4>
       ${task.assignedToMe ? '<p class="task-assigned-label">Assigned to you</p>' : ''}
       ${task.body ? `<p data-task-body tabindex="0" aria-label="Task body">${safe(task.body)}</p>` : ''}
