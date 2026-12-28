@@ -6,6 +6,7 @@ const script = fs.readFileSync(new URL('../portal/submissions.js', import.meta.u
 const dashboard = fs.readFileSync(new URL('../portal/index.html', import.meta.url), 'utf8');
 const timesheets = fs.readFileSync(new URL('../portal/timesheets.html', import.meta.url), 'utf8');
 const preview = fs.readFileSync(new URL('../portal/calendar-preview.js', import.meta.url), 'utf8');
+const calendarData = fs.readFileSync(new URL('../portal/calendar-data.js', import.meta.url), 'utf8');
 const dashboardUpdates = fs.readFileSync(new URL('../portal/dashboard-updates.js', import.meta.url), 'utf8');
 const portalCss = fs.readFileSync(new URL('../portal.css', import.meta.url), 'utf8');
 const estimateCss = fs.readFileSync(new URL('../tools/estimates.css', import.meta.url), 'utf8');
@@ -21,7 +22,7 @@ assert.match(page, /calendar-actions\.js/);
 for (const value of ['enquiries', 'job-cards', 'estimates', 'tasks', 'calendar', 'timesheets']) assert.match(page, new RegExp(`data-submission-tab="${value}"`));
 assert.match(script, /GMTPortalApi\.history\("all"\)/);
 assert.match(script, /Loading your authorised submissions/);
-assert.match(script, /connect-history=1/);
+assert.match(script, /searchParams\.set\("connect-history",\s*"1"\)/);
 assert.match(script, /record\.is_demo/);
 for (const value of ['Example only', 'enquiry-thread', 'Open inbox thread']) assert.match(script, new RegExp(value));
 assert.match(fs.readFileSync(new URL('../public-site-mapfix-20260928.js', import.meta.url), 'utf8'), /gmt_enquiry_id/);
@@ -45,7 +46,7 @@ for (const value of ['worked-days', 'holiday-days', 'estimates-written', 'job-ca
 assert.match(dashboard, /Task Board/);
 assert.match(dashboard, /data-dashboard-retry="tasks"/);
 assert.match(dashboard, /dashboard-updates\.js/);
-assert.match(dashboardUpdates, /GMTPortalApi\.history\("tasks"\)/);
+assert.match(dashboardUpdates, /GMTPortalApi\.history\("tasks",\s*\{\s*limit:/);
 assert.match(dashboardUpdates, /Assigned to/);
 assert.match(dashboardUpdates, /Created by/);
 assert.match(dashboardUpdates, /Progress/);
@@ -66,7 +67,8 @@ for (const file of ['../timesheets/index.html', '../timesheets/create.html', '..
 }
 assert.match(dashboard, /<title>GMT Dashboard<\/title>/);
 assert.match(dashboard, /<h1>Dashboard<\/h1>/);
-assert.match(preview, /api\.history\("all"\)/);
+assert.match(preview, /helper\.loadHistory\(api/);
+assert.match(calendarData, /api\.history\("all",\s*\{\s*limit:/);
 assert.match(timesheets, /timesheet-calendar-grid/);
 assert.match(timesheets, /Request time off/);
 assert.doesNotMatch(timesheets, /value="job-cards"/);

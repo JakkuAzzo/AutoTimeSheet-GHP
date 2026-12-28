@@ -546,14 +546,17 @@
     if (editorStatus) editorStatus.textContent = "Choose a customer and add at least one line. New invoices are saved as drafts in Xero.";
   }
 
-  async function openInvoice(invoiceId) {
+  async function openInvoice(invoiceId, expectedTenant) {
     if (!api.xeroInvoice) return;
     if (editorStatus) editorStatus.textContent = "Loading invoice from Xero…";
     try {
       await lookupsPromise;
-      var result = await api.xeroInvoice(invoiceId, selectedTenant());
+      if (expectedTenant && selectedTenant() !== expectedTenant) throw new Error("The selected organisation changed. Reopen the linked invoice.");
+      var result = await api.xeroInvoice(invoiceId, expectedTenant || selectedTenant());
+      if (expectedTenant && selectedTenant() !== expectedTenant) throw new Error("The selected organisation changed. Reopen the linked invoice.");
       var detail = result || {};
       var invoice = detail.invoice || {};
+      if (expectedTenant && String(invoice.invoice_id || "").toLowerCase() !== String(invoiceId).toLowerCase()) throw new Error("The linked invoice could not be verified.");
       editingInvoiceId = invoiceId;
       if (selectedPanel) { selectedPanel.hidden = false; selectedPanel.innerHTML = '<strong>Selected invoice</strong><p>' + safe(invoice.invoice_number || "—") + ' · ' + safe(invoice.display_status || invoice.status || "Not recorded") + ' · ' + safe(money(invoice.total, invoice.currency)) + '</p>'; }
       table.querySelectorAll("[data-xero-selected]").forEach(function (row) { row.classList.toggle("is-selected", row.getAttribute("data-xero-selected") === invoiceId); });
@@ -583,6 +586,26 @@
     } catch (error) { if (editorStatus) editorStatus.textContent = error && error.message ? error.message : "Invoice could not be loaded."; }
   }
 
+  async function openLinkedInvoice() {
+    var params = new URLSearchParams(window.location.search || "");
+    var invoiceId = params.get("invoice") || "";
+    var linkedTenant = params.get("tenant") || "";
+    if (!invoiceId && !linkedTenant) return false;
+    if (!invoiceId || !linkedTenant || !connectionList().some(function (connection) { return String(connection.tenant_id) === linkedTenant; })) {
+      if (editorStatus) editorStatus.textContent = "The linked invoice or organisation is unavailable to this account.";
+      return true;
+    }
+    tenantId = linkedTenant;
+    renderConnections();
+    await refreshTenantData();
+    if (selectedTenant() !== linkedTenant) {
+      if (editorStatus) editorStatus.textContent = "The selected organisation changed. Reopen the linked invoice.";
+      return true;
+    }
+    await openInvoice(invoiceId, linkedTenant);
+    return true;
+  }
+
   async function loadStatus() {
     if (!api.xeroStatus) {
       if (accessGate) accessGate.textContent = "The protected Xero service is unavailable. Invoices are restricted to authenticated Accounts administrators.";
@@ -596,8 +619,7 @@
         initViewportEffects(invoiceMain);
       }
       if (accessGate) accessGate.hidden = true;
-      renderConnections();
-      await refreshTenantData();
+      if (!await openLinkedInvoice()) { renderConnections(); await refreshTenantData(); }
     } catch (error) {
       if (invoiceMain) { invoiceMain.hidden = true; invoiceMain.setAttribute("aria-hidden", "true"); }
       if (accessGate) accessGate.textContent = error && error.status === 403

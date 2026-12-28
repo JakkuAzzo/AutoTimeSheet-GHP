@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
+import {readFileSync,existsSync} from 'node:fs';
+import {resolve,extname,join,sep} from 'node:path';
+import {createRequire} from 'node:module';
+import {fileURLToPath} from 'node:url';
+const root=resolve(fileURLToPath(new URL('..',import.meta.url)));
+const {chromium,firefox,webkit}=createRequire(new URL('../package.json',import.meta.url))('playwright');
+const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json'};
+const server=createServer((req,res)=>{let pathname=decodeURIComponent(new URL(req.url,'http://localhost').pathname); if(pathname.endsWith('/')) pathname+='index.html'; const path=resolve(join(root,pathname.replace(/^\/+/,''))); if(!path.startsWith(root+sep)||!existsSync(path)){res.writeHead(404).end();return;} res.writeHead(200,{'content-type':mime[extname(path)]||'application/octet-stream'}); res.end(readFileSync(path));});
+await new Promise(r=>server.listen(0,'127.0.0.1',r)); const origin=`http://127.0.0.1:${server.address().port}`;
+const appointment={id:'a7db8c00-b434-4dd9-a318-0592d73f5633',site:'Test Road',workDate:'2024-04-10',eta:'10:00',contact:'01234',updatedAt:'2026-12-03T12:00:00.000Z',assignedUpn:'engineer@example.test'};
+const shim=`window.GMTPortalApi={enabled:()=>true, offsiteAppointments:async()=>({appointments:window.__appointments}), createOffsiteAppointment:async b=>{window.__booking=b;return {appointment:b}}, assignOffsiteAppointment:async (id,b)=>{sessionStorage.setItem('assignment',JSON.stringify(b));return {appointment:{...window.__appointments[0],assignedUpn:b.engineerUpn}}}, recordOffsiteAttendance:async (id,b)=>{window.__attendance=b;return {attendance:b}}, history:async()=>({records:[{source_record_id:'job-123',job_ref:'EC123'}]}), access:async()=>({}), payMonthStarts:async()=>({})};`;
+let browser;
+try {
+  const chrome='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+  browser=await chromium.launch({headless:true,...(existsSync(chrome)?{executablePath:chrome}:{})});
+  const context=await browser.newContext({timezoneId:'Europe/London'});
+  await context.addInitScript(data=>{window.__appointments=[data];localStorage.setItem('gmt.portal.profile.v1',JSON.stringify({username:'engineer@example.test',name:'Engineer'}));},appointment);
+  await context.route('**/portal-api.js*',route=>route.fulfill({status:200,contentType:'text/javascript',body:shim}));
+  await context.route('**/config.js*',route=>route.fulfill({status:200,contentType:'text/javascript',body:'window.GMT_APP_CONFIG={entraSpaAuth:{enabled:false}};'}));
+  const page=await context.newPage(); page.setDefaultTimeout(4000);
+  await page.goto(`${origin}/calendar/?date=${appointment.workDate}&appointment=${appointment.id}`,{waitUntil:'load'});
+  await page.evaluate(()=>document.querySelector('main').hidden=false);
+  await page.locator('dialog[open]').getByText('Test Road').waitFor();
+  assert.match(await page.locator('#calendar-view-heading').innerText(),/April 2024/);
+  assert.equal(await page.locator('dialog[open] input[name=engineer]').inputValue(),'engineer@example.test');
+  await page.goto(`${origin}/calendar/?date=${appointment.workDate}&appointment=missing`,{waitUntil:'load'});
+  await page.locator('#calendar-sync-status').getByText(/linked appointment.*unavailable/i).waitFor();
+  assert.equal(await page.locator('dialog[open]').count(),0,'missing appointment must not open a different record');
+  console.log('Linked off-site appointment: PASS');
+  await context.close();
+} finally {if(browser) await browser.close(); await new Promise(r=>server.close(r));}

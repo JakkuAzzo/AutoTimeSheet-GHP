@@ -1,0 +1,34 @@
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { resolveTaskLinkedSource } from '../cloudflare-worker/src/index.js';
+const db=new DatabaseSync(':memory:');db.exec(`CREATE TABLE records(record_id TEXT,kind TEXT,owner_oid TEXT,owner_upn TEXT,status TEXT,action TEXT,record_date TEXT,start_date TEXT,payload_json TEXT);
+CREATE TABLE archive_messages(id TEXT PRIMARY KEY,estimate_number TEXT,subject TEXT,received_at TEXT);
+CREATE TABLE offsite_appointments(id TEXT,work_date TEXT,site TEXT);
+CREATE TABLE offsite_clock_entries(entry_id TEXT,owner_oid TEXT,status TEXT,work_date TEXT,site TEXT);
+CREATE TABLE offsite_bookings(booking_id TEXT,owner_oid TEXT,status TEXT,work_date TEXT,site TEXT);`);
+const add=db.prepare('INSERT INTO records VALUES (?,?,?,?,?,?,?,?,?)');
+add.run('job-1','job-cards','owner','owner@example.test','Submitted','submission','2026-12-01','','{"jobReference":"JC-1"}');
+add.run('estimate-1','estimates','owner','owner@example.test','Submitted','submission','2026-12-01','','{"number":"EST-1"}');
+add.run('timesheet-1','timesheets','owner','owner@example.test','Submitted','submission','2026-12-01','','{}');
+db.exec("INSERT INTO offsite_appointments VALUES ('appointment-1','2026-12-01','Site'); INSERT INTO offsite_clock_entries VALUES ('shift-1','owner','approved','2026-12-01','Site'); INSERT INTO offsite_bookings VALUES ('booking-1','owner','awaiting_approval','2026-12-01','Site');");
+const env={DB:{prepare(sql){return {bind(...args){return {async first(){return db.prepare(sql).get(...args)||null}}}}}}};
+db.exec("INSERT INTO archive_messages VALUES ('archive-1','EST-123','Synthetic','2026-01-01')");
+const owner={oid:'owner',upn:'owner@example.test'};const other={oid:'other',upn:'other@example.test'};const manager={...other,canReviewOffsite:true};
+const ref=(kind,sourceId,tenantId='')=>({kind,sourceId,tenantId});
+for(const [kind,id] of [['job-cards','job-1'],['estimates','estimate-1'],['timesheets','timesheet-1'],['offsite-appointments','appointment-1'],['offsite-clock','shift-1'],['offsite-bookings','booking-1']]) {
+ const result=await resolveTaskLinkedSource(env,owner,ref(kind,id));assert.ok(result.label && result.href.startsWith('/'),kind);
+}
+assert.equal((await resolveTaskLinkedSource(env,owner,ref('job-cards','job-1'))).href,'/portal/submissions.html?linked=1&tab=all&record=job-1');
+assert.equal((await resolveTaskLinkedSource(env,owner,ref('offsite-clock','shift-1'))).href,'/portal/offsite-record.html?kind=offsite-clock&record=shift-1');
+await assert.rejects(resolveTaskLinkedSource(env,other,ref('timesheets','timesheet-1')),e=>e.status===403);
+await assert.rejects(resolveTaskLinkedSource(env,manager,ref('offsite-clock','shift-1')),e=>e.status===403,'manager cannot read another completed shift');
+assert.match((await resolveTaskLinkedSource(env,manager,ref('offsite-bookings','booking-1'))).label,/Off-site booking/,'manager can see pending booking');
+await assert.rejects(resolveTaskLinkedSource(env,owner,ref('estimates-archive','archive-1')),e=>e.status===403,'archive remains administrator-only');
+const archived=await resolveTaskLinkedSource(env,{...owner,isAdmin:true},ref('estimates-archive','archive-1'));
+assert.match(archived.label,/EST-123/);assert.match(archived.href,/archive=archive-1/);
+let invoiceCalls=0;const invoiceLookup=async(_env,tenant,id)=>{invoiceCalls++;return {connection:{tenant_id:tenant},invoice:{InvoiceID:id,InvoiceNumber:'INV-1'}}};
+await assert.rejects(resolveTaskLinkedSource(env,owner,ref('invoices','invoice-1','tenant-1'),invoiceLookup),e=>e.status===403);
+assert.equal(invoiceCalls,0,'unauthorized invoice lookup never calls provider');
+assert.match((await resolveTaskLinkedSource(env,{...owner,isXeroAdmin:true},ref('invoices','invoice-1','tenant-1'),invoiceLookup)).label,/INV-1/);
+await assert.rejects(resolveTaskLinkedSource(env,{...owner,isXeroAdmin:true},ref('invoices','invoice-1','tenant-1'),async()=>({connection:{tenant_id:'other'},invoice:{InvoiceID:'invoice-1'}})),e=>e.status===404,'invoice must belong to chosen organisation');
+console.log('Task source resolver: PASS');db.close();

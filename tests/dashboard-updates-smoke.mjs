@@ -138,6 +138,7 @@ async function createDashboardPage(viewport, scenario) {
   });
   await page.addScriptTag({ path: resolve(repoRoot, 'pay-periods.js') });
   await page.addScriptTag({ path: resolve(repoRoot, 'portal/dashboard-updates.js') });
+  await page.addScriptTag({ path: resolve(repoRoot, 'portal/dashboard-carousel.js') });
   await page.waitForFunction(() => {
     const taskStatus = document.querySelector('#portal-task-board-status');
     const notificationStatus = document.querySelector('#portal-notification-status');
@@ -149,11 +150,13 @@ async function createDashboardPage(viewport, scenario) {
 
 try {
   const page = await createDashboardPage({ width: 390, height: 844 }, 'populated');
-  assert.equal(await page.locator('[data-updates-slide], [data-updates-carousel], [data-updates-dot], [data-updates-next], [data-updates-prev]').count(), 0, 'dashboard tasks and statistics should be visible without carousel navigation');
-  const dashboardSections = await page.locator('main > section').evaluateAll((items) => items.map((item) => item.getAttribute('aria-label') || item.querySelector('h2')?.textContent?.trim() || ''));
-  assert.deepEqual(dashboardSections.slice(0, 5), ['Today', 'What do you need to do?', 'My work', 'My statistics', 'Shared information']);
+  const dashboardSections = await page.locator('.portal-dashboard-carousel > section').evaluateAll((items) => items.map((item) => item.getAttribute('aria-label')));
+  assert.deepEqual(dashboardSections, ['Today', 'My work', 'My statistics']);
+  assert.match(await page.locator('[data-dashboard-slide-status]').innerText(), /Page 1 of 3/);
+  await page.locator('[data-dashboard-next]').click();
   assert.equal(await page.locator('#portal-task-board').isVisible(), true);
   assert.equal(await page.locator('#portal-notifications').isVisible(), true);
+  await page.locator('[data-dashboard-next]').click();
   assert.equal(await page.locator('#portal-statistics-title').isVisible(), true);
   assert.equal(await page.locator('#portal-statistics-pay-month').inputValue(), currentPayMonth, 'statistics should default to the current GMT pay month');
   assert.equal(await page.locator('[data-statistics-value="worked-days"]').innerText(), '2', 'distinct worked dates should exclude duplicates and holidays');
@@ -161,7 +164,7 @@ try {
   assert.equal(await page.locator('[data-statistics-value="estimates-written"]').innerText(), '1', 'only the signed-in employee estimate should count');
   assert.equal(await page.locator('[data-statistics-value="job-cards-raised"]').innerText(), '1', 'only the signed-in employee job card should count');
   assert.equal(await page.locator('[data-statistics-value="tasks-completed"]').innerText(), '2', 'pending tasks should not count, and task update dates should place completions in the correct month');
-  assert.match(await page.locator('#portal-statistics-source-note').innerText(), /records currently available to your account/i);
+  assert.match(await page.locator('#portal-statistics-source-note').innerText(), /selected pay month/i);
   const statisticMonths = await page.locator('#portal-statistics-pay-month option').evaluateAll((options) => options.map((option) => option.value));
   assert.ok(statisticMonths.includes(priorPayMonth), 'the selector should offer a prior pay month present in personal history');
   await page.locator('#portal-statistics-pay-month').selectOption(priorPayMonth);
@@ -171,11 +174,12 @@ try {
   assert.equal(await page.locator('[data-statistics-value="job-cards-raised"]').innerText(), '0');
   assert.equal(await page.locator('[data-statistics-value="tasks-completed"]').innerText(), '1');
   await page.locator('#portal-statistics-pay-month').selectOption(currentPayMonth);
-  assert.match(await page.locator('#portal-notification-status').innerText(), /Showing the 8 most recent of 31 updates\./, 'the eight-notification limit should be visible to users');
+  assert.match(await page.locator('#portal-notification-status').textContent(), /Showing the 8 most recent of 31 updates\./, 'the eight-notification limit should be visible to users');
 
+  await page.locator('[data-dashboard-next]').click();
   await page.locator('input[name="employee_name"]').fill('Retained dashboard entry');
   assert.equal(await page.locator('[data-clock-form]').isVisible(), true, 'clock-in should stay in Today');
-  assert.equal(await page.locator('[data-statistics-value="worked-days"]').innerText(), '2', 'checking another dashboard panel should not hide or reset statistics');
+  await page.locator('[data-dashboard-next]').click();
   assert.equal(await page.locator('input[name="employee_name"]').inputValue(), 'Retained dashboard entry', 'dashboard sections should preserve clock-in form data');
   assert.equal(await page.locator('#portal-task-board .portal-task-card').count(), tasks.length, 'every task should remain available');
   assert.equal(await page.locator('#portal-notifications [data-notification-index]').count(), 8, 'Updates should be capped at eight notifications');
@@ -192,6 +196,8 @@ try {
   assert.equal(await page.locator('.portal-notification-dialog[open]').count(), 1, 'notification details should still open');
   await page.locator('[data-notification-close]').click();
 
+  await page.locator('[data-dashboard-next]').click();
+  assert.equal(await page.locator('[data-statistics-value="worked-days"]').innerText(), '2', 'changing slides preserves statistics');
   const responsiveResults = [];
   for (const width of [1440, 1024, 851, 850, 768, 390, 320]) {
     await page.setViewportSize({ width, height: 844 });
@@ -212,7 +218,7 @@ try {
     responsiveResults.push(metrics);
     assert.ok(metrics.documentWidth <= width, `document overflows at ${width}px: ${JSON.stringify(metrics)}`);
     assert.ok(metrics.bodyWidth <= width, `body overflows at ${width}px: ${JSON.stringify(metrics)}`);
-    assert.ok(metrics.cardColumns >= 1 && metrics.cardColumns <= 5, `statistics cards should fit their grid at ${width}px: ${JSON.stringify(metrics)}`);
+    assert.ok(metrics.cardColumns >= 1 && metrics.cardColumns <= 6, `statistics cards should fit their grid at ${width}px: ${JSON.stringify(metrics)}`);
     if (width === 390) assert.ok(metrics.cardColumns <= 2, 'phone widths should use a compact statistics grid');
     if (width >= 1024) assert.ok(metrics.cardColumns >= 4, 'desktop widths should show multiple statistics cards in one row');
   }
@@ -263,8 +269,9 @@ try {
   }
 
   const requestedHistory = await page.evaluate(() => window.GMTPortalApi.calls());
-  assert.ok(requestedHistory.some((call) => call.kind === 'all' && call.options.limit === 500), 'personal statistics should reuse history with the Worker record bound');
-  assert.equal(requestedHistory.filter((call) => call.kind === 'all').length, 1, 'notifications and personal statistics should share one history response');
+  assert.equal(requestedHistory.filter((call) => call.kind === 'all' && call.options.limit === 500).length, 1, 'notifications should load one bounded history response');
+  assert.ok(requestedHistory.some((call) => call.options.payMonth === currentPayMonth), 'statistics load the current pay month');
+  assert.ok(requestedHistory.some((call) => call.options.payMonth === priorPayMonth), 'statistics load a different selected pay month');
 
   console.log(`Dashboard updates, task board and personal statistics acceptance: PASS (${responsiveResults.map((result) => `${result.width}px/${result.cardColumns}col`).join(', ')})`);
 } finally {

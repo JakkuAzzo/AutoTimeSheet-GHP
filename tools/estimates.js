@@ -240,7 +240,7 @@
     } finally { button.disabled = false; }
   }
 
-  function renderArchiveRecords(records, append) {
+  function renderArchiveRecords(records, append, skipAutoSelect = false) {
     if (!append) archiveList.replaceChildren();
     if (!records.length && !append) {
       archiveList.innerHTML = '<p class="small-text portal-history-empty">No archived email records match this search.</p>';
@@ -253,10 +253,10 @@
       button.dataset.bound = 'true';
       button.addEventListener('click', () => selectArchiveMessage(button.dataset.archiveId));
     });
-    if (startIndex === 0 && records[0]) selectArchiveMessage(records[0].id);
+    if (!skipAutoSelect && startIndex === 0 && records[0]) selectArchiveMessage(records[0].id);
   }
 
-  async function loadArchive(reset) {
+  async function loadArchive(reset, skipAutoSelect = false) {
     if (!portalApiEnabled() || typeof window.GMTPortalApi.searchEstimateArchive !== 'function') {
       archiveStatus.textContent = 'Shared archive access is not configured for this portal.';
       return;
@@ -269,7 +269,7 @@
     try {
       const response = await window.GMTPortalApi.searchEstimateArchive({ ...archiveFilters, limit: 50, cursor: archiveCursor });
       const records = Array.isArray(response?.records) ? response.records : [];
-      renderArchiveRecords(records, !reset);
+      renderArchiveRecords(records, !reset, skipAutoSelect);
       archiveCursor = response?.nextCursor || '';
       archiveMore.hidden = !archiveCursor;
       archiveStatus.textContent = `${archiveList.querySelectorAll('[data-archive-id]').length} archived message${archiveList.querySelectorAll('[data-archive-id]').length === 1 ? '' : 's'} loaded${archiveCursor ? '; more results are available.' : '.'}`;
@@ -282,12 +282,19 @@
     }
   }
 
+  let selectedArchiveMessageId = '';
+  let archiveSelectionRevision = 0;
   async function selectArchiveMessage(archiveId) {
+    const revision = ++archiveSelectionRevision;
+    selectedArchiveMessageId = '';
     archiveList.querySelectorAll('[data-archive-id]').forEach((button) => button.setAttribute('aria-current', String(button.dataset.archiveId === archiveId)));
     archiveDetail.innerHTML = '<p class="small-text">Loading message and conversation details…</p>';
     try {
       const detail = await window.GMTPortalApi.getEstimateArchiveRecord(archiveId);
+      if (revision !== archiveSelectionRevision) return;
       const message = detail?.message || {};
+      if (message.id !== archiveId) throw new Error('The archived estimate could not be verified.');
+      selectedArchiveMessageId = archiveId;
       const conversation = Array.isArray(detail?.conversation) ? detail.conversation : [];
       const attachments = Array.isArray(detail?.attachments) ? detail.attachments : [];
       const associations = Array.isArray(detail?.associations) ? detail.associations : [];
@@ -304,6 +311,7 @@
       const conversationButton = `<button type="button" class="secondary" data-view-conversation>View conversation in browser (${conversation.length})</button>`;
       archiveDetail.innerHTML = `<header><p class="portal-card-kicker">${esc(message.classification_state || 'Archive record')}</p><h3>${esc(message.estimate_number || message.subject || 'Estimate email')}</h3><p><strong>${esc(message.customer || message.customer_email || 'Customer unavailable')}</strong></p><p>${esc(message.sender_email || '')} · ${esc(archiveDate(message.sent_at || message.received_at))}</p><p class="small-text">Archived mailbox copies: ${esc(mailboxLabels)}</p>${conversationButton}${emlButton}</header><section class="estimate-archive-files"><h4>Attachments</h4>${files}</section><section><h4>Email conversation (${conversation.length})</h4><div class="estimate-archive-files">${thread}</div></section><section class="estimate-archive-associations"><h4>Related GMT records</h4><ul>${related}</ul></section>`;
     } catch (error) {
+      if (revision !== archiveSelectionRevision) return;
       archiveDetail.innerHTML = `<p class="small-text">Message details could not be loaded: ${esc(error?.message || 'Please try again.')}</p>`;
     }
   }
@@ -319,7 +327,7 @@
   archiveMore?.addEventListener('click', () => loadArchive(false));
   archiveDetail?.addEventListener('click', async (event) => {
     if (event.target.closest('[data-view-conversation]')) {
-      const selectedId = archiveList.querySelector('[data-archive-id][aria-current="true"]')?.dataset.archiveId;
+      const selectedId = selectedArchiveMessageId;
       if (selectedId) {
         try {
           const detail = await window.GMTPortalApi.getEstimateArchiveRecord(selectedId);
@@ -351,7 +359,9 @@
   $('download-estimate-word').addEventListener('click', wordDownload);
   $('print-estimate').addEventListener('click', () => { render(); window.print(); });
   $('send-estimate').addEventListener('click', sendToClient);
-  loadArchive(true);
+  const linkedArchive = new URLSearchParams(window.location.search || '').get('archive') || '';
+  const validLinkedArchive = linkedArchive.length > 0 && linkedArchive.length <= 220 && !/[\x00-\x1f\x7f]/.test(linkedArchive) && linkedArchive === linkedArchive.trim();
+  loadArchive(true, validLinkedArchive).finally(() => { if (validLinkedArchive) selectArchiveMessage(linkedArchive); });
   $('clear-estimate').addEventListener('click', () => { if (confirm('Clear this estimate?')) { lines.innerHTML = ''; addLine(); status.textContent = 'Estimate cleared.'; } });
   document.querySelectorAll('#estimate-form input, #estimate-form textarea').forEach((input) => input.addEventListener('input', render));
   addLine({ description:'', quantity:1, unit:0 });

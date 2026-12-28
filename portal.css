@@ -180,6 +180,10 @@ html[data-viewport-effects-ready="true"] [data-scroll-reveal]:focus-within {
 .portal-statistics-card strong { color: var(--green); font-size: clamp(1.65rem, 4vw, 2.25rem); line-height: 1; }
 .portal-statistics-source-note { margin: .8rem 0 .6rem !important; color: var(--muted) !important; font-size: .76rem; }
 .portal-task-board { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: .65rem; min-width: 0; }
+.portal-assigned-count { display: inline-flex; align-items: center; gap: .4rem; margin: .5rem 0; padding: .35rem .65rem; border-radius: 999px; background: #fff3b8; color: #173d28; font-size: .85rem; font-weight: 750; }
+.portal-assigned-count strong { font-size: 1.05rem; }
+.portal-task-card.is-assigned { outline: 2px solid #f4cf58; outline-offset: 2px; }
+.portal-assigned-label { color: #fff3b8; font-weight: 800; margin: .3rem 0; }
 .portal-notification-status { margin: .55rem 0 !important; color: #e7f2e5 !important; font-size: .82rem; }
 .portal-task-progress-label span { color: #d9ecd5; text-align: right; }
 .portal-task-progress-track { height: .4rem; margin-top: .25rem; overflow: hidden; background: rgba(255,255,255,.25); border-radius: 999px; }
@@ -998,6 +1002,12 @@ button.timesheet-calendar-label:hover, button.timesheet-calendar-label:focus-vis
   margin: 0 0 .3rem;
   color: var(--green);
 }
+.task-card [data-task-body] {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 20rem;
+  overflow-y: auto;
+}
 .portal-check-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
@@ -1625,3 +1635,17 @@ html[data-portal-viewport-shell="true"] .portal-dashboard-grid {
 .portal-statistics-card { text-decoration: none; transition: border-color .15s, transform .15s; }
 .portal-statistics-card:hover { border-color: #367349; transform: translateY(-2px); }
 .portal-statistics-card:focus-visible { outline: 3px solid #bf9b24; outline-offset: 3px; }
+
+/* Task request composer */
+.task-composer { display: grid; grid-template-columns: minmax(0, 1fr) minmax(16rem, 1fr); gap: 2rem; align-items: start; }
+.task-fields { display: grid; gap: 1rem; }
+.task-fields label { display: grid; gap: .35rem; }
+.task-preview-wrap { position: sticky; top: 1rem; min-width: 0; }
+.task-note { background: #fff2ae; color: #292717; padding: 1.4rem; min-height: 14rem; box-shadow: 0 5px 14px #0002; overflow-wrap: anywhere; }
+.task-note h4 { margin: 0 0 .8rem; font-size: 1.15rem; }
+.task-note p { white-space: pre-wrap; margin: .6rem 0; }
+@media (max-width: 700px) { .task-composer { grid-template-columns: 1fr; } .task-preview-wrap { position: static; } }
+
+.task-progress-form, .task-assignment-form, .task-file-add-form { display: flex; align-items: end; flex-wrap: wrap; gap: .5rem; margin-top: .75rem; }
+.task-progress-form label, .task-assignment-form label, .task-file-add-form label { display: grid; gap: .3rem; }
+.task-progress-form [role="status"]:empty, .task-assignment-form [role="status"]:empty, .task-file-add-form [role="status"]:empty { display: none; }

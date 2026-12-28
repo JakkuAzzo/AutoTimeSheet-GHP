@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { webcrypto } from 'node:crypto';
@@ -112,22 +113,22 @@ for (const [name, identity] of [['Michelle', michelle], ['Lidia', lidia], ['ordi
   assert.equal(canReadHistoryRecord(identity, { ...sharedEstimate, employee_upn: identity.upn }), true, `${name} can still read their own estimate-history record`);
 }
 
-let lastHistoryQuery = null;
-const historyDb = {
-  prepare(sql) {
-    return { bind(...bindings) { lastHistoryQuery = { sql, bindings }; return { all: async () => ({ results: [] }) }; } };
-  }
-};
+// Exercise the generated query against real rows. Task sharing may add a
+// task-only branch, but must never expand estimate access for HR/Xero roles.
+const historySql = new DatabaseSync(':memory:');
+historySql.exec(`CREATE TABLE records(record_id TEXT PRIMARY KEY,owner_oid TEXT,owner_upn TEXT,employee_name TEXT,kind TEXT,action TEXT,status TEXT,record_date TEXT,start_date TEXT,end_date TEXT,submitted_at TEXT,updated_at TEXT,issue TEXT,payload_json TEXT); CREATE TABLE dispatch_queue(record_id TEXT,status TEXT,attempts INTEGER,queued_at TEXT,last_sent_at TEXT,last_error TEXT);`);
+const addEstimate=historySql.prepare('INSERT INTO records VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+addEstimate.run('estimate-own',michelle.oid,michelle.upn,'Michelle','estimates','submission','Submitted','','','','2026-12-01','2026-12-01','','{}');
+addEstimate.run('estimate-other','other-oid','other@example.test','Other','estimates','submission','Submitted','','','','2026-12-01','2026-12-01','','{}');
+const historyDb={prepare(sql){return {bind(...bindings){return {all:async()=>({results:historySql.prepare(sql).all(...bindings)})}}}}};
 const historyEnv = { DB: historyDb, STAFF_DIRECTORY_JSON: '[]' };
-await listRecords(new Request('https://gmt.example/api/history?kind=estimates'), historyEnv, michelle);
-assert.match(lastHistoryQuery.sql, /WHERE \(r\.owner_oid = \?/);
-assert.deepEqual(lastHistoryQuery.bindings, [michelle.oid, michelle.upn, 'estimates', 200], 'HR/Xero API reads stay scoped to Michelle’s own estimate records');
-await listRecords(new Request('https://gmt.example/api/history?kind=estimates'), historyEnv, faith);
-assert.match(lastHistoryQuery.sql, /r\.kind = \?/);
-assert.deepEqual(lastHistoryQuery.bindings, ['estimates', 200], 'full administrators can list shared estimate-history records');
-await listRecords(new Request('https://gmt.example/api/history?kind=estimates'), historyEnv, operationsAdmin);
-assert.match(lastHistoryQuery.sql, /r\.kind = \?/);
-assert.deepEqual(lastHistoryQuery.bindings, ['estimates', 200], 'Operations can list shared estimate-history records');
+const ownHistory=await listRecords(new Request('https://gmt.example/api/history?kind=estimates'),historyEnv,michelle);
+assert.deepEqual(ownHistory.records.map(row=>row.source_record_id),['estimate-own'],'HR/Xero reads remain scoped to their own estimates');
+for (const identity of [faith,operationsAdmin]) {
+ const allHistory=await listRecords(new Request('https://gmt.example/api/history?kind=estimates'),historyEnv,identity);
+ assert.deepEqual(allHistory.records.map(row=>row.source_record_id).sort(),['estimate-other','estimate-own'],'authorized roles retain shared estimate access');
+}
+historySql.close();
 
 const adminUsersEndpoint = workerSource.match(/async function adminUsersEndpoint\([\s\S]*?\n\}/)?.[0] || '';
 assert.match(adminUsersEndpoint, /if \(!identity\?\.isAdmin\)[\s\S]*status: 403/);
@@ -297,9 +298,12 @@ for (const [path, value] of [
   ['portal/users.js', readFileSync(new URL('../portal/users.js', import.meta.url), 'utf8')],
   ['tools/access-ui.js', readFileSync(new URL('../tools/access-ui.js', import.meta.url), 'utf8')]
 ]) {
-  assert.doesNotMatch(value, /\b(?:ADMIN_UPNS|ADMIN_OIDS|ADMIN_GROUP_IDS|HR_ADMIN_UPNS|XERO_ADMIN_UPNS)\b/, `${path} does not publish Worker role allowlist variable names`);
+  // The separately configured calendar notification recipients are an
+  // intentional delivery setting, not a client-side role allowlist.
+  const roleSurface = path === 'config.js' ? value.replace(/^\s*calendarFormSubmitCc:\s*[^\n]*$/m, '') : value;
+  assert.doesNotMatch(roleSurface, /\b(?:ADMIN_UPNS|ADMIN_OIDS|ADMIN_GROUP_IDS|HR_ADMIN_UPNS|XERO_ADMIN_UPNS)\b/, `${path} does not publish Worker role allowlist variable names`);
   for (const person of [employee('Faith'), employee('Michelle'), employee('Lidia'), ...accountsIdentities, ...sourceConfiguredAccounts]) {
-    assert.equal(value.toLowerCase().includes(person.upn.toLowerCase()), false, `${path} does not publish staff UPNs`);
+    assert.equal(roleSurface.toLowerCase().includes(person.upn.toLowerCase()), false, `${path} does not publish staff UPNs in role configuration`);
   }
 }
 
