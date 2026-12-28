@@ -12,7 +12,7 @@ const expected = [
   { key: 'clock-record', route: '/portal/', video: 'gmt-training-clock-record.mp4', poster: 'clock-record.png' },
   { key: 'weekly-timesheet', route: '/timesheets/create.html', video: 'gmt-training-weekly-timesheet.mp4', poster: 'weekly-timesheet.png' },
   { key: 'job-card', route: '/jobs/', video: 'gmt-training-job-card.mp4', poster: 'job-card.png' },
-  { key: 'task-request', route: '/tasks/', video: 'gmt-training-task-request.mp4', poster: 'task-request.png' },
+  { key: 'task-request', route: '/tasks/', video: 'gmt-training-task-guide.mp4', poster: 'task-guide.png' },
   { key: 'calendar-request', route: '/portal/', video: 'gmt-training-calendar-request.mp4', poster: 'calendar-request.png' },
   { key: 'timesheet-audit', route: '/audit/', video: 'gmt-training-timesheet-audit.mp4', poster: 'timesheet-audit.png' },
 ];
@@ -25,7 +25,9 @@ for (const item of expected) {
   assert.ok(card, `training card ${item.key} must be listed`);
   assert.match(card, /data-training-audience="all-staff"/, `${item.key} audience must be explicit`);
   if (item.key === 'task-request') {
-    assert.doesNotMatch(card, /<video\b|pending until Accounts approves/i, 'outdated task approval walkthrough must not be shown');
+    assert.doesNotMatch(card, /gmt-training-task-request|pending until Accounts approves/i, 'outdated task approval walkthrough must not be shown');
+    assert.match(card, /gmt-training-task-guide\.mp4/, 'current task guide must be available');
+    assert.match(card, /<video\b[^>]*controls\b/, 'task guide must expose playback controls');
     assert.match(card, /without an approval step/i, 'task guidance must describe the current workflow');
   } else {
     assert.match(card, new RegExp(`poster="media/${item.poster}"`), `${item.key} poster must resolve`);
