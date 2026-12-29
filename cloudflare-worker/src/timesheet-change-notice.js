@@ -129,8 +129,9 @@ export async function changeNoticeStatuses(env,records,identity){
   const byId=new Map(result.results.map(row=>[row.record_id,row]));
   // Limit each response to the queue page. Source bytes never leave the Worker.
   if(identity?.isAdmin){
-    // Handoff may advance both revision counters. Preserve the audit outcome
-    // for the original guarded generation without ever issuing a send action.
+    // Handoff or a later clock entry can advance the owner revision even
+    // before workbook dispatch. Keep exact-source history read-only here.
+    // Only the current-generation checks below may authorize a send.
     const history=await env.DB.prepare(`SELECT n.record_id,n.state,n.attempts,n.updated_at,
       n.manual_fingerprint,r.owner_oid,r.owner_upn,r.payload_json
       FROM timesheet_change_notices n JOIN records r ON r.record_id=n.record_id
@@ -141,7 +142,6 @@ export async function changeNoticeStatuses(env,records,identity){
         AND a.content_base64=g.source_base64
       WHERE n.manual_fingerprint IS NOT NULL AND n.attempts>0 AND r.status<>'Deleted'
         AND r.kind='timesheets' AND r.action='pay_month_correction'
-        AND (q.attempts>0 OR q.last_sent_at IS NOT NULL)
         AND n.record_id IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(ids)).all();
     for(const row of history.results){
       if(byId.has(row.record_id))continue;

@@ -25,7 +25,7 @@ try {
     window.GMTPortalApi = {
       enabled: () => true,
       saveRecord: async (record) => { window.__savedCorrection = record; return { ok: true }; },
-      queueAttachments: async (recordId, attachments) => { window.__queuedCorrection = { recordId, attachments }; return { queued: true }; },
+      queueAttachments: async (recordId, attachments) => { window.__queuedCorrection = { recordId, attachments }; return { queued: true, recordId, providerStatus: 'queued' }; },
       updateRecord: async () => { throw new Error('Original source records must not be overwritten'); },
       history: async () => ({
         meta: { is_admin: true, reviewed_change_notices:window.__managedNotice===true, can_view_all_timesheets: true, timesheet_revision_consistent: true, timesheet_owner_revisions: {'casey@example.test':0}, editable_pay_months: ['2026-09', '2026-10'], completion: { employees: [
@@ -150,7 +150,8 @@ try {
   await page.locator('#submissions-refresh').click();
   await page.locator('[data-sheet-index]').filter({ hasText: 'Casey' }).click();
   assert.equal(await page.locator('[data-pay-month-edit-form] [data-sheet-row]').count(), 3);
-  for (const scenario of ['transport', 'empty', 'invalid-json', 'reject', 'http', 'string-success', 'review','registered','lost-registration']) {
+  const held=['queue-error','missing-status','provider-hold','skipped','wrong-record','unknown','review','registered','lost-registration'];
+  for (const scenario of ['transport', 'empty', 'invalid-json', 'reject', 'http', 'string-success', ...held]) {
     await page.evaluate(scenario => {
       window.__calls = [];
       window.GMTPortalApi.saveRecord = async input => {
@@ -160,10 +161,16 @@ try {
         if(scenario==='lost-registration')return {ok:true,changeNotice:'unconfirmed'};
         return {ok:true};
       };
-      window.GMTPortalApi.queueAttachments = async () => {
+      window.GMTPortalApi.queueAttachments = async recordId => {
         window.__calls.push('queue');
         window.__managedNotice=['review','registered','lost-registration'].includes(scenario);
-        return {queued:true, providerStatus:scenario === 'review' ? 'awaiting-source-review' : 'queued'};
+        if (scenario==='queue-error') throw new Error('Queue outcome unknown');
+        if (scenario==='missing-status') return {queued:true,recordId};
+        if (scenario==='provider-hold') return {queued:true,recordId,providerStatus:'awaiting-provider'};
+        if (scenario==='skipped') return {queued:true,recordId,providerStatus:'queued',skipped:true};
+        if (scenario==='wrong-record') return {queued:true,recordId:'different',providerStatus:'queued'};
+        if (scenario==='unknown') return {queued:true,recordId,providerStatus:'unrecognized'};
+        return {queued:true, recordId, providerStatus:scenario === 'review' ? 'awaiting-source-review' : 'queued'};
       };
       window.fetch = async () => {
         window.__calls.push('email');
@@ -179,10 +186,14 @@ try {
     await page.getByRole('button', { name: /Save changes/i }).click();
     await page.waitForFunction(() => document.querySelector('#submissions-status')?.textContent.includes('Saved in the portal.'), null, {timeout:5000});
     const outcome = await page.locator('#submissions-status').innerText();
-    assert.deepEqual(await page.evaluate(() => window.__calls), ['registered','lost-registration','review'].includes(scenario) ? ['save','queue'] : ['save','queue','email'], scenario);
+    assert.deepEqual(await page.evaluate(() => window.__calls), held.includes(scenario) ? ['save','queue'] : ['save','queue','email'], scenario);
     if (scenario === 'registered') assert.match(outcome, /No confirmation has been sent/i);
     else if (scenario === 'lost-registration') assert.match(outcome, /Notification setup could not be confirmed/i);
     else if (scenario === 'review') assert.match(outcome, /independent source review.*no confirmation has been sent/i);
+    else if (held.includes(scenario)) {
+      assert.match(outcome, /No confirmation has been sent/i, scenario);
+      assert.doesNotMatch(outcome,/email service accepted|workbook filed/i,scenario);
+    }
     else if (scenario === 'string-success') assert.match(outcome, /email service accepted/i);
     else {
       assert.match(outcome, /queued.*Email acceptance is unconfirmed.*check this correction/i, scenario);

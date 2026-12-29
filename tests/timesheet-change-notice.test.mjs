@@ -189,6 +189,26 @@ test('a different Accounts reviewer can confirm a manual source and retry only a
  assert.equal(db.prepare('SELECT attempts FROM dispatch_queue').get().attempts,0);
  assert.equal(db.prepare('SELECT count(*) n FROM timesheet_reviewed_queue_authorizations').get().n,0);
 });
+for (const outcome of ['accepted','rejected']) test('manual '+outcome+' history survives a new clock entry without allowing another send',async t=>{
+ const {db,env,ticket,status}=await manual(t);
+ await sendChangeNotice(env,admin,{...ticket,review:(await status()).review},period,async()=>Response.json({success:outcome==='accepted'}));
+ const previous=await status();
+ assert.equal(previous.state,outcome);
+ if(outcome==='rejected')assert.ok(previous.review);
+ db.exec(`INSERT INTO records(record_id,owner_oid,owner_upn,employee_name,kind,action,status,submitted_at,updated_at,payload_json)
+   VALUES ('next-clock','staff','staff@example.test','Staff','clock','clock_in','Submitted','later','later','{}')`);
+ const history=await status();
+ assert.equal(history?.state,outcome);
+ assert.equal(history.id,undefined);
+ assert.equal(history.review,undefined);
+ if(outcome==='rejected'){
+   let calls=0;
+   await assert.rejects(sendChangeNotice(env,admin,{...ticket,attempts:1,review:previous.review},period,async()=>{calls++}),{status:409});
+   assert.equal(calls,0);
+ }
+ db.exec("UPDATE record_attachments SET content_base64='other' WHERE field_name='attachment_record'");
+ assert.equal(await status(),undefined);
+});
 test('manual email acceptance stays visible after handoff, without another send action',async t=>{
  const {db,env,ticket,status}=await manual(t);
  await sendChangeNotice(env,admin,{...ticket,review:(await status()).review},period,async()=>Response.json({success:true}));

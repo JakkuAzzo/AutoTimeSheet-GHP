@@ -1227,6 +1227,7 @@
       if (feedback) feedback.textContent = "Saving this employee's pay-month changes…";
       setProgress("Saving portal record…", 15);
       var managedNotice=historyMeta.reviewed_change_notices===true;
+      var legacyNotices=historyMeta.reviewed_change_notices===false;
       var savedCorrection=await window.GMTPortalApi.saveRecord({ recordId: id, kind: "timesheets", action: "pay_month_correction", status: "Submitted", editMode: true, employeeName: sheet.employeeName, employeeEmail: sheet.employeeUpn, startDate: period.start, endDate: period.cycleEnd || period.end, recordDate: changedAt.slice(0, 10), updatedAt: changedAt, payload: payload, baseCorrectionExists:!!existing, baseCorrectionUpdatedAt:existing ? String(existing.updated_at||existing.updatedAt||'') : '', baseOwnerRevision:baseOwnerRevision, ...(managedNotice?{noticeProtocol:'reviewed-v1'}:{}), ...(importReview?{importReview:importReview}:{}) });
       portalRecordSaved = true;
       if(privateOriginalBatch){
@@ -1251,24 +1252,34 @@
       var notificationRecord = { source_record_id: id, employee_name: sheet.employeeName, employee_upn: sheet.employeeUpn };
       var queueIssue = "";
       setProgress("Portal record saved. Queueing workbook update…", 55);
-      try { var queueResult=await queuePayMonthWorkbook(id, sheet, payload, period);if(queueResult?.skipped || queueResult?.queued!==true)queueIssue='Workbook filing was not queued.';else if(queueResult.providerStatus==='awaiting-source-review')queueIssue='Workbook queued; independent source review is required before delivery.';else if(queueResult.providerStatus==='awaiting-provider')queueIssue='Workbook queued; SharePoint filing is held pending verification.'; }
-      catch (error) { queueIssue = error && error.message || "Accounts workbook filing was not queued."; }
-      if(managedNotice || savedCorrection?.changeNotice || /independent (?:original|source) review|source rate delivery is not ready/i.test(queueIssue)){
+      // Only a positive acknowledgement for this correction permits legacy mail.
+      // A lost response may still mean the Worker has placed the record on hold.
+      var legacyQueueConfirmed=false;
+      var unconfirmed='Workbook queue status could not be confirmed. Ask Accounts to check before retrying.';
+      try {
+        var queueResult=await queuePayMonthWorkbook(id, sheet, payload, period);
+        if(queueResult?.skipped || queueResult?.queued!==true || queueResult.recordId!==id)queueIssue=unconfirmed;
+        else if(queueResult.providerStatus==='awaiting-source-review')queueIssue='Workbook queued. Independent source review is required before delivery.';
+        else if(queueResult.providerStatus==='awaiting-provider')queueIssue='Workbook queued. SharePoint filing is held pending verification.';
+        else if(queueResult.providerStatus==='queued')legacyQueueConfirmed=true;
+        else queueIssue=unconfirmed;
+      } catch (_) { queueIssue=unconfirmed; }
+      if(!legacyNotices || !legacyQueueConfirmed || savedCorrection?.ok!==true || Object.hasOwn(savedCorrection,'changeNotice')){
         preferredSheetKey=sheet.key;document.dispatchEvent(new CustomEvent('gmt:history-record-updated',{detail:{sheetKey:sheet.key}}));await load();
-        setProgress('Portal record saved; workbook delivery is held for review.',100);
-        if(status)status.textContent='Saved in the portal. '+(queueIssue||'Workbook filing is awaiting review.')+
+        setProgress('Portal record saved. Check workbook delivery in Accounts.',100);
+        if(status)status.textContent='Saved in the portal. '+(queueIssue||'Workbook queued. Filing is not yet confirmed.')+
           (managedNotice && savedCorrection?.changeNotice!=='awaiting-review'?' Notification setup could not be confirmed. Ask Accounts to check before resending.':' Keep your original. No confirmation has been sent.');
         return;
       }
       var emailIssue = "";
-      setProgress(queueIssue ? "Portal record saved. Workbook queue needs attention; sending notice…" : "Workbook update queued. Sending confirmation…", 80);
+      setProgress("Workbook update queued. Sending confirmation…", 80);
       try { await sendTimesheetChangeEmail(notificationRecord, payload, sheet.payMonth, changedRows); }
       catch (error) { emailIssue = error && error.message || "Email receipt was not confirmed."; }
       preferredSheetKey = sheet.key;
       document.dispatchEvent(new CustomEvent("gmt:history-record-updated", { detail: { sheetKey: sheet.key } }));
       await load();
-      var outcome = "Saved in the portal. " + (queueIssue || "Workbook update queued. Filing is not yet confirmed.") + " " + (emailIssue || "The email service accepted the notice. Inbox delivery is not verified.");
-      setProgress(queueIssue || emailIssue ? "Portal save complete; follow-up needs attention." : "Save complete.", 100);
+      var outcome = "Saved in the portal. Workbook update queued. Filing is not yet confirmed. " + (emailIssue || "The email service accepted the notice. Inbox delivery is not verified.");
+      setProgress(emailIssue ? "Portal save complete; follow-up needs attention." : "Save complete.", 100);
       if (status) status.textContent = outcome;
     } catch (error) {
       if (portalRecordSaved) {
