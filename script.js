@@ -231,11 +231,6 @@ function hours(minutes) {
   return Number((Number(minutes || 0) / 60).toFixed(2));
 }
 
-function csvEscape(value) {
-  const text = String(value ?? '');
-  return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
-}
-
 function escapeHtml(value) {
   return String(value || '').replace(/[&<>"']/g, (char) => ({
     '&': '&amp;',
@@ -957,7 +952,7 @@ function buildCsvFile(calculated, submissionId) {
     'Source record ID': `${submissionId}|${row.Date}`
   }));
   const header = Object.keys(rows[0] || {});
-  const csv = [header, ...rows.map((row) => header.map((key) => row[key]))].map((row) => row.map(csvEscape).join(',')).join('\r\n');
+  const csv = window.GMTPayMonthWorkbook.toSafeCsv([header, ...rows.map((row) => header.map((key) => row[key]))]);
   const { startDate, endDate } = submittedDateBounds(calculated);
   const payMonth = payMonthKeyForWeek(startDate, endDate);
   return new File([csv], `GMT Timesheet - ${employeeName.value.trim() || 'Employee'} - Pay Month ${payMonth || 'unspecified'} - Week ${startDate || 'unspecified'}.csv`, { type: 'text/csv' });

@@ -14,10 +14,45 @@
 .task-list-panel, .tasks-page #task-form { min-width: 0; background: #fff; border: 1px solid #dce6da; border-radius: 1rem; padding: 1.4rem; box-shadow: 0 8px 30px rgba(23,59,36,.055); margin: 0 0 1.15rem; }
 .task-panel-heading { padding-bottom: 1.15rem; margin-bottom: 1.15rem; border-bottom: 1px solid #e4ebe2; }
 .task-panel-heading h2 { font-size: 1.28rem; margin: .35rem 0; }
-.tasks-page .kanban-board { grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); }
-.tasks-page .task-card { border: 1px solid #e5d486; border-top: 4px solid #d6bf5c; border-radius: .35rem; padding: 1rem; background: #fff2ae; box-shadow: 0 6px 14px rgba(67,54,9,.12); margin: 0; overflow-wrap: anywhere; }
+.tasks-page .kanban-board { grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr)); align-items: stretch; gap: 1.25rem; }
+.tasks-page .task-card {
+  box-sizing: border-box;
+  position: relative;
+  height: 32rem;
+  min-width: 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
+  border: 1px solid #e5d486;
+  border-top: 7px solid #d6bf5c;
+  border-radius: .12rem .12rem .55rem .12rem;
+  padding: 1.2rem 1rem 1rem;
+  background: linear-gradient(165deg, #fff8ca, #fff0a3);
+  box-shadow: 1px 4px 5px rgba(67,54,9,.09), 4px 10px 20px rgba(67,54,9,.16);
+  margin: 0;
+  transition: transform .2s ease, box-shadow .2s ease;
+}
+.tasks-page .task-card::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 1.5rem;
+  height: 1.5rem;
+  background: linear-gradient(225deg, rgba(255,255,255,.65) 0 49%, rgba(80,65,25,.14) 50%, rgba(255,255,255,.18) 67%);
+  pointer-events: none;
+}
+.tasks-page .task-card::-webkit-scrollbar { width: .45rem; }
+.tasks-page .task-card::-webkit-scrollbar-thumb { background: rgba(45, 70, 48, .35); border-radius: 1rem; }
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .tasks-page .task-card:hover { transform: translateY(-5px) rotate(-.35deg); box-shadow: 2px 7px 8px rgba(67,54,9,.1), 8px 17px 26px rgba(67,54,9,.2); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tasks-page .task-card { transition: none; }
+}
 .tasks-page .task-card h4 { font-size: 1.04rem; }
 .tasks-page .task-card.is-assigned-to-me { outline: 2px solid #356b40; outline-offset: 2px; }
+.tasks-page .task-card:focus-visible { outline: 3px solid #183f29; outline-offset: 3px; }
 .task-assigned-label { display: inline-block; padding: .2rem .5rem; margin: .45rem 0; border-radius: 999px; background: #234e30; color: white; font-size: .76rem; font-weight: 800; }
 .tasks-page .task-card-actions button, .tasks-page .task-card button { border-radius: .55rem; }
 .task-more { margin-top: 1rem; padding-top: .75rem; border-top: 1px solid #dccb80; }
@@ -36,6 +71,6 @@
 }
 
 /* Task group is shown in text as well as colour. */
-.tasks-page .task-card.task-group-engineer, .tasks-page .task-note[data-task-group="engineer"] { background:#dceefb; border-color:#9ec8e4; border-top-color:#4c8eb8; }
-.tasks-page .task-card.task-group-admin, .tasks-page .task-note[data-task-group="admin"] { background:#f1e2f5; border-color:#d3afd9; border-top-color:#9c69a8; }
+.tasks-page .task-card.task-group-engineer, .tasks-page .task-note[data-task-group="engineer"] { background:linear-gradient(165deg, #eff8ff, #cfe7f8); border-color:#9ec8e4; border-top-color:#4c8eb8; }
+.tasks-page .task-card.task-group-admin, .tasks-page .task-note[data-task-group="admin"] { background:linear-gradient(165deg, #fbf2fd, #ead7f0); border-color:#d3afd9; border-top-color:#9c69a8; }
 .task-group-label { font-size:.78rem; font-weight:800; color:#334b40; }

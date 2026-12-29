@@ -16,29 +16,31 @@ const workerConfig = readFileSync(new URL('../cloudflare-worker/wrangler.toml', 
 const clientConfig = readFileSync(new URL('../config.js', import.meta.url), 'utf8');
 const workerSource = readFileSync(new URL('../cloudflare-worker/src/index.js', import.meta.url), 'utf8');
 
-function workerVar(name) {
-  return workerConfig.match(new RegExp(`^${name} = "([^"]*)"$`, 'm'))?.[1] || '';
-}
-
-const directoryJson = workerConfig.match(/^STAFF_DIRECTORY_JSON = '(.*)'$/m)?.[1] || '[]';
-const directory = JSON.parse(directoryJson);
+// Exercise the role matrix without reading employee details from deployment secrets.
+assert.doesNotMatch(workerConfig, /^\s*(?:STAFF_DIRECTORY_JSON|ADDITIONAL_ADMIN_UPNS|HR_ADMIN_UPNS|XERO_ADMIN_UPNS)\s*=/m);
+assert.match(workerConfig, /\[secrets\][\s\S]*required\s*=\s*\[[^\]]*"PRIVATE_TIMESHEET_ADMIN_USERS_JSON"/);
+const directory = [
+  { name: 'Alex', upn: 'admin@example.test' },
+  { name: 'Taylor', upn: 'hr-one@example.test' },
+  { name: 'Morgan', upn: 'hr-two@example.test' }
+];
 const employee = (name) => {
   const match = directory.find((entry) => entry.name.toLowerCase().startsWith(name.toLowerCase()));
   assert.ok(match, `Worker directory contains ${name}`);
   return match;
 };
 
-const tenantId = workerVar('ENTRA_TENANT_ID');
-const audiences = workerVar('ENTRA_AUDIENCES');
+const tenantId = 'fixture-tenant';
+const audiences = 'fixture-audience';
 const baseEnv = {
   ENTRA_TENANT_ID: tenantId,
   ENTRA_AUDIENCES: audiences,
   ADMIN_UPNS: '',
   ADMIN_OIDS: '',
   ADMIN_GROUP_IDS: '',
-  ADDITIONAL_ADMIN_UPNS: workerVar('ADDITIONAL_ADMIN_UPNS'),
-  HR_ADMIN_UPNS: workerVar('HR_ADMIN_UPNS'),
-  XERO_ADMIN_UPNS: workerVar('XERO_ADMIN_UPNS')
+  ADDITIONAL_ADMIN_UPNS: [employee('Alex').upn, 'configured-accounts@example.test'].join(','),
+  HR_ADMIN_UPNS: [employee('Taylor').upn, employee('Morgan').upn].join(','),
+  XERO_ADMIN_UPNS: [employee('Taylor').upn, employee('Morgan').upn].join(',')
 };
 
 function identityFor(person, env = baseEnv, groups = []) {
@@ -54,43 +56,43 @@ function identityFor(person, env = baseEnv, groups = []) {
   }, env);
 }
 
-const faith = identityFor(employee('Faith'));
-const amandaGroupId = 'synthetic-existing-admin-group';
-const amanda = identityFor(
-  { name: 'Amanda', upn: 'amanda-admin@example.test' },
-  { ...baseEnv, ADMIN_GROUP_IDS: amandaGroupId },
-  [amandaGroupId]
+const alex = identityFor(employee('Alex'));
+const jamieGroupId = 'synthetic-existing-admin-group';
+const jamie = identityFor(
+  { name: 'Jamie', upn: 'jamie-admin@example.test' },
+  { ...baseEnv, ADMIN_GROUP_IDS: jamieGroupId },
+  [jamieGroupId]
 );
 const accountsIdentityFixtures = [
   { name: 'Second Accounts identity', upn: 'accounts-viewer@example.test' }
 ];
 const accountsEnv = { ...baseEnv, ADMIN_UPNS: accountsIdentityFixtures.map((entry) => entry.upn).join(',') };
 const accountsIdentities = accountsIdentityFixtures.map((person) => identityFor(person, accountsEnv));
-const faithUpn = employee('Faith').upn;
+const alexUpn = employee('Alex').upn;
 const sourceConfiguredAccounts = baseEnv.ADDITIONAL_ADMIN_UPNS.split(',')
-  .filter((upn) => upn && upn.toLowerCase() !== faithUpn.toLowerCase())
+  .filter((upn) => upn && upn.toLowerCase() !== alexUpn.toLowerCase())
   .map((upn) => ({ name: 'Configured Accounts', upn }));
-const michelle = identityFor(employee('Michelle'));
-const lidia = identityFor(employee('Lidia'));
-const ordinaryStaff = identityFor({ name: 'Ordinary staff', upn: 'ordinary.staff@gmt-services.co.uk' });
+const taylor = identityFor(employee('Taylor'));
+const morgan = identityFor(employee('Morgan'));
+const ordinaryStaff = identityFor({ name: 'Ordinary staff', upn: 'ordinary.staff@example.test' });
 const operationsAdmin = identityFor(
   { name: 'Operations admin', upn: 'operations.admin@example.test' },
   { ...baseEnv, OPERATIONS_ADMIN_UPNS: 'operations.admin@example.test' }
 );
 
-assert.equal(faith.isAdmin, true, 'Faith is a full administrator through verified Worker configuration');
-assert.equal(amanda.isAdmin, true, 'Amanda remains a full administrator through the existing Entra group-claim path');
+assert.equal(alex.isAdmin, true, 'Alex is a full administrator through the additional admin setting');
+assert.equal(jamie.isAdmin, true, 'Jamie remains a full administrator through the existing Entra group-claim path');
 assert.equal(accountsIdentities.length, 1, 'one synthetic claim covers the second Accounts identity');
 assert.equal(
-  [faith, amanda, ...accountsIdentities, ...sourceConfiguredAccounts.map((person) => identityFor(person)), michelle, lidia].length,
+  [alex, jamie, ...accountsIdentities, ...sourceConfiguredAccounts.map((person) => identityFor(person)), taylor, morgan].length,
   6,
   'the requested identity matrix covers exactly six people'
 );
 for (const account of accountsIdentities) assert.equal(account.isAdmin, true, `${account.name} claim fixture is a full administrator`);
-assert.ok(sourceConfiguredAccounts.length > 0, 'Worker config retains its Accounts admin identity');
+assert.ok(sourceConfiguredAccounts.length > 0, 'fixture configuration includes its Accounts admin identity');
 for (const account of sourceConfiguredAccounts) assert.equal(identityFor(account).isAdmin, true, 'the source-configured Accounts identity remains a full administrator');
 
-for (const [name, identity] of [['Michelle', michelle], ['Lidia', lidia]]) {
+for (const [name, identity] of [['Taylor', taylor], ['Morgan', morgan]]) {
   assert.equal(identity.isHrAdmin, true, `${name} has HR access`);
   assert.equal(identity.isXeroAdmin, true, `${name} has Xero access`);
   assert.equal(identity.isAdmin, false, `${name} does not have full administrator access`);
@@ -101,13 +103,13 @@ assert.equal(ordinaryStaff.isHrAdmin, false);
 assert.equal(ordinaryStaff.isXeroAdmin, false);
 
 const sharedEstimate = { kind: 'estimates', employee_upn: 'another.employee@example.test', employee_name: 'Another employee' };
-for (const [name, identity] of [['Faith', faith], ['Amanda', amanda], ...accountsIdentities.map((identity) => [identity.name, identity]), ...sourceConfiguredAccounts.map((person) => [person.name, identityFor(person)])]) {
+for (const [name, identity] of [['Alex', alex], ['Jamie', jamie], ...accountsIdentities.map((identity) => [identity.name, identity]), ...sourceConfiguredAccounts.map((person) => [person.name, identityFor(person)])]) {
   assert.equal(canViewAllRecords(identity, 'estimates'), true, `${name} can read shared estimate-history records`);
   assert.equal(canReadHistoryRecord(identity, sharedEstimate), true, `${name} can read another employee's estimate-history record`);
 }
 assert.equal(canViewAllRecords(operationsAdmin, 'estimates'), true, 'the existing Operations role retains shared estimate-history access');
 assert.equal(canReadHistoryRecord(operationsAdmin, sharedEstimate), true);
-for (const [name, identity] of [['Michelle', michelle], ['Lidia', lidia], ['ordinary staff', ordinaryStaff]]) {
+for (const [name, identity] of [['Taylor', taylor], ['Morgan', morgan], ['ordinary staff', ordinaryStaff]]) {
   assert.equal(canViewAllRecords(identity, 'estimates'), false, `${name} cannot list shared estimate-history records`);
   assert.equal(canReadHistoryRecord(identity, sharedEstimate), false, `${name} cannot read another employee's estimate-history record`);
   assert.equal(canReadHistoryRecord(identity, { ...sharedEstimate, employee_upn: identity.upn }), true, `${name} can still read their own estimate-history record`);
@@ -116,15 +118,15 @@ for (const [name, identity] of [['Michelle', michelle], ['Lidia', lidia], ['ordi
 // Exercise the generated query against real rows. Task sharing may add a
 // task-only branch, but must never expand estimate access for HR/Xero roles.
 const historySql = new DatabaseSync(':memory:');
-historySql.exec(`CREATE TABLE records(record_id TEXT PRIMARY KEY,owner_oid TEXT,owner_upn TEXT,employee_name TEXT,kind TEXT,action TEXT,status TEXT,record_date TEXT,start_date TEXT,end_date TEXT,submitted_at TEXT,updated_at TEXT,issue TEXT,payload_json TEXT); CREATE TABLE dispatch_queue(record_id TEXT,status TEXT,attempts INTEGER,queued_at TEXT,last_sent_at TEXT,last_error TEXT);`);
+historySql.exec(`CREATE TABLE records(record_id TEXT PRIMARY KEY,owner_oid TEXT,owner_upn TEXT,employee_name TEXT,kind TEXT,action TEXT,status TEXT,record_date TEXT,start_date TEXT,end_date TEXT,submitted_at TEXT,updated_at TEXT,issue TEXT,payload_json TEXT); CREATE TABLE dispatch_queue(record_id TEXT,status TEXT,attempts INTEGER,queued_at TEXT,last_sent_at TEXT,last_error TEXT); CREATE TABLE profile_settings(owner_upn TEXT,owner_oid TEXT); CREATE TABLE timesheet_ownership_reviews(review_id INTEGER PRIMARY KEY,record_id TEXT,subject_oid TEXT,record_revision INTEGER); CREATE TABLE timesheet_review_record_revisions(record_id TEXT,revision INTEGER); CREATE TABLE timesheet_ownership_review_events(event_id INTEGER PRIMARY KEY,review_id INTEGER,event_type TEXT);`);
 const addEstimate=historySql.prepare('INSERT INTO records VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
-addEstimate.run('estimate-own',michelle.oid,michelle.upn,'Michelle','estimates','submission','Submitted','','','','2026-12-01','2026-12-01','','{}');
+addEstimate.run('estimate-own',taylor.oid,taylor.upn,'Taylor','estimates','submission','Submitted','','','','2026-12-01','2026-12-01','','{}');
 addEstimate.run('estimate-other','other-oid','other@example.test','Other','estimates','submission','Submitted','','','','2026-12-01','2026-12-01','','{}');
 const historyDb={prepare(sql){return {bind(...bindings){return {all:async()=>({results:historySql.prepare(sql).all(...bindings)})}}}}};
 const historyEnv = { DB: historyDb, STAFF_DIRECTORY_JSON: '[]' };
-const ownHistory=await listRecords(new Request('https://gmt.example/api/history?kind=estimates'),historyEnv,michelle);
+const ownHistory=await listRecords(new Request('https://gmt.example/api/history?kind=estimates'),historyEnv,taylor);
 assert.deepEqual(ownHistory.records.map(row=>row.source_record_id),['estimate-own'],'HR/Xero reads remain scoped to their own estimates');
-for (const identity of [faith,operationsAdmin]) {
+for (const identity of [alex,operationsAdmin]) {
  const allHistory=await listRecords(new Request('https://gmt.example/api/history?kind=estimates'),historyEnv,identity);
  assert.deepEqual(allHistory.records.map(row=>row.source_record_id).sort(),['estimate-other','estimate-own'],'authorized roles retain shared estimate access');
 }
@@ -178,7 +180,7 @@ const apiDb = {
 const apiEnv = {
   ...baseEnv,
   ADMIN_UPNS: accountsIdentityFixtures.map((entry) => entry.upn).join(','),
-  ADMIN_GROUP_IDS: amandaGroupId,
+  ADMIN_GROUP_IDS: jamieGroupId,
   ALLOWED_ORIGINS: '',
   DB: apiDb
 };
@@ -194,8 +196,8 @@ try {
     headers: { authorization: `Bearer ${await bearerFor(person, groups)}` }
   }), apiEnv, {});
   const apiAdmins = [
-    { person: employee('Faith') },
-    { person: { name: 'Amanda', upn: 'amanda-admin@example.test' }, groups: [amandaGroupId] },
+    { person: employee('Alex') },
+    { person: { name: 'Jamie', upn: 'jamie-admin@example.test' }, groups: [jamieGroupId] },
     ...accountsIdentityFixtures.map((person) => ({ person })),
     ...sourceConfiguredAccounts.map((person) => ({ person }))
   ];
@@ -204,18 +206,18 @@ try {
     assert.equal(response.status, 200, `${person.name} full-admin claim can read the admin-users API`);
     assert.deepEqual((await response.json()).allowedRoles, ['hr', 'xero', 'operations', 'job-card']);
   }
-  for (const person of [employee('Michelle'), employee('Lidia'), { name: 'Ordinary staff', upn: 'ordinary.staff@gmt-services.co.uk' }]) {
+  for (const person of [employee('Taylor'), employee('Morgan'), { name: 'Ordinary staff', upn: 'ordinary.staff@example.test' }]) {
     const adminResponse = await callWorker('/api/admin/users', person);
     assert.equal(adminResponse.status, 403, `${person.name} cannot read the full-admin-only user API`);
     const archiveResponse = await callWorker('/api/archive/estimates', person);
     assert.equal(archiveResponse.status, 403, `${person.name} cannot read the full-admin-only estimate archive API`);
   }
-  for (const person of [employee('Michelle'), employee('Lidia')]) {
+  for (const person of [employee('Taylor'), employee('Morgan')]) {
     const response = await callWorker('/api/xero/status', person);
     assert.equal(response.status, 200, `${person.name} Xero claim can read the Xero API`);
   }
-  assert.equal((await callWorker('/api/xero/status', { name: 'Ordinary staff', upn: 'ordinary.staff@gmt-services.co.uk' })).status, 403);
-  assert.equal((await callWorker('/api/archive/estimates', employee('Faith'))).status, 200, 'full administrators can read the estimate archive API');
+  assert.equal((await callWorker('/api/xero/status', { name: 'Ordinary staff', upn: 'ordinary.staff@example.test' })).status, 403);
+  assert.equal((await callWorker('/api/archive/estimates', employee('Alex'))).status, 200, 'full administrators can read the estimate archive API');
 } finally {
   globalThis.fetch = originalFetch;
 }
@@ -302,7 +304,7 @@ for (const [path, value] of [
   // intentional delivery setting, not a client-side role allowlist.
   const roleSurface = path === 'config.js' ? value.replace(/^\s*calendarFormSubmitCc:\s*[^\n]*$/m, '') : value;
   assert.doesNotMatch(roleSurface, /\b(?:ADMIN_UPNS|ADMIN_OIDS|ADMIN_GROUP_IDS|HR_ADMIN_UPNS|XERO_ADMIN_UPNS)\b/, `${path} does not publish Worker role allowlist variable names`);
-  for (const person of [employee('Faith'), employee('Michelle'), employee('Lidia'), ...accountsIdentities, ...sourceConfiguredAccounts]) {
+  for (const person of [employee('Alex'), employee('Taylor'), employee('Morgan'), ...accountsIdentities, ...sourceConfiguredAccounts]) {
     assert.equal(roleSurface.toLowerCase().includes(person.upn.toLowerCase()), false, `${path} does not publish staff UPNs in role configuration`);
   }
 }

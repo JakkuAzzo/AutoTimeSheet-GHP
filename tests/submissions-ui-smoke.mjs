@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const html = readFileSync(resolve(root, 'portal/submissions.html'), 'utf8');
 const scripts = readFileSync(resolve(root, 'portal/submissions.js'), 'utf8');
-const workbook = readFileSync(resolve(root, 'portal/pay-month-workbook.js'), 'utf8');
+import workbook from '../portal/pay-month-workbook.js';
 
 assert.match(html, /class="pay-month-filters"/, 'pay-month and staff filters belong to the combined records workspace');
 assert.match(html, /id="submissions-pay-month"/);
@@ -18,6 +18,8 @@ assert.match(html, /data-submission-tab="job-cards"/);
 assert.match(html, /data-submission-tab="tasks"/);
 assert.match(html, /data-submission-tab="estimates"/);
 assert.match(html, /data-submission-tab="invoices"/);
+assert.match(html, /data-submission-tab="upload"/, 'the record workspace has an Upload tab');
+assert.match(html, /id="submission-upload-panel"/, 'the Upload tab has a review panel');
 assert.doesNotMatch(html, /submissions-admin-timesheet-summary/, 'the removed completion dashboard must not return');
 assert.match(scripts, /data-pay-month-download/, 'selected pay-month sheets can be downloaded');
 assert.match(html, /data-download-sheet-group="engineer"/, 'the pay-month list has a team ZIP download control');
@@ -32,6 +34,9 @@ assert.match(scripts, /data-off-schedule-note/, 'off-schedule rows are explained
 assert.match(html, /Correction delivery status/);
 assert.doesNotMatch(html, /Retry queued corrections/);
 assert.match(html, /submissions-delivery-dialog/, 'delivery details open in a dialog');
-assert.match(workbook, /absence\)\) return 480/, 'paid holiday rows count as eight hours');
+assert.equal(workbook.workedMinutesForRow({absence:'Holiday'}), 480, 'clockless paid holiday counts as eight hours');
+const partial = {absence:'Holiday',start:'09:00',finish:'12:00',breakMinutes:0};
+assert.equal(workbook.workedMinutesForRow(partial), 180, 'a shorter recorded shift keeps its own hours');
+assert.equal(workbook.workedMinutesForRow({...partial,workedMinutes:480}), 480, 'an explicit paid holiday total supersedes older clocks');
 
 console.log('PASS: Submitted Documents keeps the pay-month workspace, filters, downloads, and correction delivery guidance.');

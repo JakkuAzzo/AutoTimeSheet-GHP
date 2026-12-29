@@ -20,6 +20,9 @@ db.exec(migration);
 db.exec(await readFile(new URL('../cloudflare-worker/migrations/0006_xero_invoice_management.sql', import.meta.url), 'utf8'));
 db.exec(`CREATE TABLE record_versions (record_id TEXT, owner_oid TEXT, payload_json TEXT, changed_at TEXT, changed_by_oid TEXT); CREATE TABLE pay_month_start_settings (month_key TEXT, start_date TEXT); CREATE TABLE dispatch_queue (record_id TEXT, status TEXT, attempts INTEGER, queued_at TEXT, last_sent_at TEXT, last_error TEXT)`);
 
+// History joins reviewed ownership even for an archive-only request.
+db.exec(await readFile(new URL('../cloudflare-worker/migrations/0072_timesheet_ownership_review.sql', import.meta.url), 'utf8'));
+
 const tableNames = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type IN ('table','view')").all().map(({ name }) => name));
 for (const table of ['job_card_import_batches', 'job_card_source_files', 'job_card_upload_sessions', 'job_card_archive', 'job_card_archive_fts', 'job_card_archive_review_audit']) {
   assert.ok(tableNames.has(table), `migration creates ${table}`);
