@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const workflow = fs.readFileSync(path.join(repo, '.github', 'workflows', 'deploy-cloudflare-worker.yml'), 'utf8');
+const config = fs.readFileSync(path.join(repo, 'cloudflare-worker', 'wrangler.toml'), 'utf8');
 
 const triggers = workflow.split('\non:\n')[1].split('\npermissions:')[0];
 assert.deepEqual(triggers.match(/^  \S.*$/gm), ['  workflow_dispatch:']);
@@ -34,5 +35,11 @@ assert.match(workflow, /vars\.CLOUDFLARE_ACCOUNT_ID/);
 assert.match(workflow, /d1 migrations apply gmt-portal --remote/);
 assert.match(workflow, /command:\s*deploy --config cloudflare-worker\/wrangler\.toml --keep-vars/);
 assert.match(workflow, /npm run test:xero:integration-contract/);
+assert.match(config, /\[secrets\][\s\S]*required\s*=\s*\[[^\]]*"PRIVATE_TIMESHEET_ADMIN_GROUP_ID"/);
+assert.match(config, /"PRIVATE_TIMESHEET_SITE_OWNER_GROUP_ID"/);
+assert.match(config, /"PRIVATE_TIMESHEET_ADMIN_USERS_JSON"/);
+assert.match(config, /TIMESHEET_PRIVATE_ROUTE_RESOLVER_ENABLED\s*=\s*"false"/);
+assert.match(config, /DISPATCH_ENABLED\s*=\s*"false"/);
+assert.doesNotMatch(config, /^[A-Z0-9_]+\s*=\s*"[^"]*@[^\"]*"/m, 'tenant user addresses must not be stored in Worker source config');
 
 console.log('Cloudflare Worker GitHub deployment workflow contract: PASS');

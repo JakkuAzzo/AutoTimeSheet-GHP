@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { encryptXeroSecret, listXeroInvoices } from '../cloudflare-worker/src/index.js';
+import { encryptXeroSecret, listXeroInvoices, lookupXeroInvoice } from '../cloudflare-worker/src/index.js';
 
 const settings = {
   XERO_CLIENT_ID: 'test-xero-client', XERO_CLIENT_SECRET: 'test-xero-secret',
@@ -95,6 +95,10 @@ globalThis.fetch = async (input, init = {}) => {
 };
 
 try {
+  malformedInvoiceResponse=true;
+  await assert.rejects(()=>lookupXeroInvoice(env,connection.tenant_id,'INV-TEST'),error=>error.status===502);
+  malformedInvoiceResponse=false;
+  xeroReads=0;
   const first = await listXeroInvoices(env, connection.tenant_id, { limit: 100, page: 1 });
   assert.equal(first.invoices.length, 1);
   assert.deepEqual(first.archive, { source: 'xero', stored: true, cached_at: first.archive.cached_at });

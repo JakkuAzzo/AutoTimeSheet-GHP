@@ -1,14 +1,31 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { partitionRecordAttachment, routeRecordAttachment } from '../power-platform/intake-record-routing.mjs';
+import * as routing from '../power-platform/intake-record-routing.mjs';
+const { partitionRecordAttachment, routeRecordAttachment } = routing;
 
-const row = (date, extra = {}) => ({ date, employeeName: 'Simon', employeeEmail: 'simon@gmt-services.co.uk', submissionId: 'source-one', ...extra });
+const row = (date, extra = {}) => ({ date, employeeName: 'Robin', employeeEmail: 'robin@example.test', submissionId: 'source-one', ...extra });
+
+test('private routing uses the verified directory identity and the date-derived pay month', () => {
+  assert.equal(typeof routing.routePrivateRecordAttachment, 'function');
+  const identity = { id: '11111111-1111-4111-8111-111111111111', email: 'robin@example.test', displayName: 'Robin' };
+  const routed = routing.routePrivateRecordAttachment(row('2026-09-21'), identity);
+  assert.equal(routed.workbookPath, '/Submitted Documents/Timesheets/11111111-1111-4111-8111-111111111111/2026-10/GMT Timesheet - Robin - Pay Month 2026-10.xlsx');
+  assert.equal(routed.payMonth, '2026-10');
+});
+
+test('private routing rejects absent or mismatched directory identities and unsafe names', () => {
+  const input = row('2026-09-21');
+  assert.throws(() => routing.routePrivateRecordAttachment(input, null), /verified directory identity/i);
+  assert.throws(() => routing.routePrivateRecordAttachment(input, { id: 'bad', email: 'robin@example.test', displayName: 'Robin' }), /verified directory identity/i);
+  assert.throws(() => routing.routePrivateRecordAttachment(input, { id: '11111111-1111-4111-8111-111111111111', email: 'someone-else@example.test', displayName: 'Robin' }), /identity.*match/i);
+  assert.throws(() => routing.routePrivateRecordAttachment(input, { id: '11111111-1111-4111-8111-111111111111', email: 'robin@example.test', displayName: '../unsafe' }), /directory identity/i);
+});
 
 test('routes an older array by daily Dates when week start and submission month mislead', () => {
   const routed = routeRecordAttachment([row('2026-08-31', { weekStart: '2026-09-07' }), row('2026-09-01', { weekStart: '2026-09-07' })]);
   assert.equal(routed.payMonth, '2026-09');
   assert.equal(routed.recordId, 'source-one');
-  assert.equal(routed.workbookPath, '/Timesheets/2026/09/Simon/GMT Timesheet - Simon - Pay Month 2026-09.xlsx');
+  assert.equal(routed.workbookPath, '/Timesheets/2026/09/Robin/GMT Timesheet - Robin - Pay Month 2026-09.xlsx');
 });
 
 test('routes a single older row without a declared pay month', () => {
@@ -16,10 +33,15 @@ test('routes a single older row without a declared pay month', () => {
 });
 
 test('routes a portal replacement envelope whose rows inherit employee identity', () => {
-  const routed = routeRecordAttachment({ mode: 'replace-pay-month', recordId: 'correction-one', employeeName: 'Michelle Reid', employeeEmail: 'michelle@gmt-services.co.uk', payMonth: '2026-09', rows: [{ date: '2026-09-15' }] });
+  const routed = routeRecordAttachment({ mode: 'replace-pay-month', recordId: 'correction-one', employeeName: 'Taylor Example', employeeEmail: 'taylor@example.test', payMonth: '2026-09', rows: [{ date: '2026-09-15' }] });
   assert.equal(routed.mode, 'replace-pay-month');
   assert.equal(routed.recordId, 'correction-one');
-  assert.match(routed.workbookPath, /Michelle Reid\/GMT Timesheet - Michelle Reid - Pay Month 2026-09\.xlsx$/);
+  assert.match(routed.workbookPath, /Taylor Example\/GMT Timesheet - Taylor Example - Pay Month 2026-09\.xlsx$/);
+});
+test('routing preserves version 3 source rates and unknowns exactly',()=>{
+  const source={schemaVersion:3,mode:'replace-pay-month',recordId:'correction-one',employeeName:'Robin',employeeEmail:'robin@example.test',payMonth:'2026-10',rows:[{date:'2026-09-21',sourceBasicMinutes:480,sourceOt15Minutes:0,sourceOt20Minutes:null}]};
+  const routed=routing.routePrivateRecordAttachment(source,{id:'11111111-1111-4111-8111-111111111111',email:'robin@example.test',displayName:'Robin'});
+  assert.deepEqual(JSON.parse(routed.recordJson),source);
 });
 
 test('rejects a declared month that disagrees with a dated row', () => {

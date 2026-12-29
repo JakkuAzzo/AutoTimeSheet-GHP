@@ -6,6 +6,7 @@ const bodyParser = require('body-parser');
 const cors = require('cors');
 const path = require('path');
 const crypto = require('crypto');
+const { rejectPrivateDatabaseFiles } = require('./legacy-static-file-policy');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -94,7 +95,9 @@ app.use(session({
   }
 }));
 
-// Serve static files
+// SQLite data lives in the legacy checkout for compatibility. Never publish
+// database files or journals through the static-file route.
+app.use(rejectPrivateDatabaseFiles);
 app.use(express.static(__dirname));
 
 // Authentication middleware

@@ -37,12 +37,13 @@ try {
       correctionQueueStatus: async () => {
         window.statusCalls += 1;
         return {
-          providerStatus: 'awaiting-workbook-route',
-          counts: { queued: 1, sending: 0, failed: 1, sent: 1, skipped: 0 },
+          providerStatus: window.queueProviderStatus || 'awaiting-workbook-route',
+          counts: { queued: 1, sending: 0, failed: 1, sent: 1, skipped: 0, uncertain: 1 },
           records: [
             { recordId: 'gmt-correction-michelle-20260907', employeeName: 'Michelle', date: '2026-09-07', status: 'queued', attempts: 0 },
             { recordId: 'gmt-correction-simon-20260908', employeeName: 'Simon', date: '2026-09-08', status: 'failed', attempts: 2, error: 'Workbook route not certified' },
-            { employeeName: 'Ainsley', date: '2026-09-09', status: 'sent', attempts: 1 }
+            { employeeName: 'Test Sender', date: '2026-09-09', status: 'sent', attempts: 1 },
+            { recordId: 'synthetic-uncertain', employeeName: 'Test Employee', date: '2026-09-10', status: 'uncertain', attempts: 1, workbookWriteHold: true, error: 'Email handoff outcome is uncertain; reconcile before retrying.',deliveryReceipt:{flowRunId:'fixture-run',runStartedAt:'2026-09-10T10:00:00Z',workbookId:'fixture-workbook',generation:'a'.repeat(64),events:{}} }
           ]
         };
       },
@@ -93,6 +94,14 @@ try {
   await page.locator('#submissions-delivery-trigger').click();
   await page.waitForFunction(() => window.statusCalls === 1);
   assert.equal(await page.locator('#submissions-delivery-dialog').isVisible(), true);
+  assert.match(await page.locator('#submissions-delivery-trigger').innerText(), /1 needs review/i, 'Accounts sees uncertain handoffs in the status indicator');
+  const uncertain = page.locator('.submissions-delivery-item').filter({hasText:'Test Employee'});
+  assert.match(await uncertain.innerText(), /Needs review/);
+  assert.match(await uncertain.innerText(), /reconcile before retrying/i);
+  assert.match(await uncertain.innerText(), /Timesheet edits are on hold while this workbook delivery finishes or is reviewed/i);
+  assert.match(await uncertain.innerText(), /Run ID:\s*fixture-run/);
+  assert.match(await uncertain.innerText(), /Workbook ID:\s*fixture-workbook/);
+  assert.match(await uncertain.innerText(), /Source generation:\s*a{64}/);
   assert.match(await page.locator('#submissions-delivery-details').innerText(), /Michelle/);
   assert.match(await page.locator('#submissions-delivery-details').innerText(), /Simon/);
   assert.match(await page.locator('#submissions-delivery-details').innerText(), /gmt-correction-simon-20260908/, 'Accounts can reconcile each queue state to its exact source record ID');
@@ -103,6 +112,68 @@ try {
   assert.equal(await page.evaluate(() => window.statusCalls), 1, 'opening the status dialog makes one read-only status request');
   await page.locator('[data-delivery-close]').click();
   assert.equal(await page.locator('#submissions-delivery-dialog').isVisible(), false);
+  await page.evaluate(() => { window.queueProviderStatus='awaiting-source-review'; });
+  await page.locator('#submissions-delivery-trigger').click();
+  await page.waitForFunction(() => window.statusCalls === 2);
+  assert.match(await page.locator('#submissions-delivery-details').innerText(), /held until their source records have been reviewed/i);
+  await page.locator('[data-delivery-close]').click();
+  await page.evaluate(()=>{
+    window.noticeCalls=[];
+    const id='11111111-1111-4111-8111-111111111111';
+    window.GMTPortalApi.sendCorrectionNotice=async (noticeId,attempts)=>{
+      window.noticeCalls.push([noticeId,attempts]);
+      return {state:'accepted'};
+    };
+    window.GMTPortalApi.correctionQueueStatus=async()=>({
+      providerStatus:'awaiting-source-review',counts:{queued:3},
+      records:[
+        {recordId:'sample-a',employeeName:'Employee A',status:'queued',changeNotice:window.noticeCalls.length?
+          {state:'accepted',attempts:2}:{state:'rejected',attempts:1,id}},
+        {recordId:'sample-b',employeeName:'Employee B',status:'queued',changeNotice:{state:'uncertain',attempts:1,id}},
+        {recordId:'sample-c',employeeName:'Employee C',status:'queued',action:'pay_month_correction'}
+      ]
+    });
+  });
+  await page.locator('#submissions-delivery-trigger').click();
+  const noticeButton=page.getByRole('button',{name:'Retry notification'});
+  await noticeButton.waitFor();
+  assert.equal(await page.locator('[data-notice-id]').count(),1);
+  assert.deepEqual(await page.evaluate(()=>window.noticeCalls),[]);
+  await noticeButton.evaluate(el=>{el.click();el.click()});
+  await page.waitForFunction(()=>document.querySelector('#submissions-delivery-details')?.textContent.includes('Inbox delivery is unverified.'));
+  assert.deepEqual(await page.evaluate(()=>window.noticeCalls),[['11111111-1111-4111-8111-111111111111',1]]);
+  assert.equal(await page.locator('[data-notice-id]').count(),0);
+  assert.equal(await page.evaluate(()=>window.dispatchCalls),0);
+  await page.locator('[data-delivery-close]').click();
+  await page.evaluate(()=>{
+    window.manualCalls=[];
+    window.GMTPortalApi.sendCorrectionNotice=async (...args)=>{
+      window.manualCalls.push(args);
+      return {state:'accepted'};
+    };
+    window.GMTPortalApi.correctionQueueStatus=async()=>({
+      providerStatus:'awaiting-source-review',counts:{queued:2,sent:1},
+      records:[
+        {recordId:'manual',employeeName:'Manual sample',status:'queued',changeNotice:window.manualCalls.length?
+          {state:'accepted',attempts:1}:{manual:true,state:'ready',attempts:0,id:'22222222-2222-4222-8222-222222222222',review:'c'.repeat(64)}},
+        {recordId:'same-editor',employeeName:'Other sample',status:'queued',changeNotice:{manual:true,state:'ready',attempts:0}},
+        {recordId:'sent',employeeName:'Handoff sample',status:'sent',action:'pay_month_correction'}
+      ]
+    });
+  });
+  await page.locator('#submissions-delivery-trigger').click();
+  await page.waitForFunction(()=>document.querySelector('#submissions-delivery-details')?.textContent.includes('Manual sample'),null,{timeout:3000});
+  assert.match(await page.locator('.submissions-delivery-item').filter({hasText:'Handoff sample'}).innerText(),/Workbook handoff accepted/);
+  const manualButton=page.locator('[data-notice-id]');
+  assert.equal(await manualButton.count(),1);
+  assert.equal(await manualButton.isDisabled(),true);
+  await page.locator('[data-manual-review]').check();
+  assert.equal(await manualButton.isEnabled(),true);
+  await manualButton.evaluate(el=>{el.click();el.click()});
+  await page.waitForFunction(()=>window.manualCalls.length===1);
+  assert.deepEqual(await page.evaluate(()=>window.manualCalls),[['22222222-2222-4222-8222-222222222222',0,'c'.repeat(64)]]);
+  assert.equal(await page.evaluate(()=>window.dispatchCalls),0);
+  await page.locator('[data-delivery-close]').click();
   for (const [group, expectedNames] of [['engineer', ['Simon', 'Ainsley']], ['accounts', ['Michelle']], ['contractor', ['Djamel']]]) {
     const downloadPromise = page.waitForEvent('download');
     await page.locator('[data-download-sheet-group="' + group + '"]').click();

@@ -3,11 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import worker from '../cloudflare-worker/src/index.js';
 const db=new DatabaseSync(':memory:');
-db.exec(`CREATE TABLE portal_access_assignments(owner_oid TEXT,owner_upn TEXT,role TEXT);
-CREATE TABLE pay_month_start_settings(month_key TEXT,start_date TEXT);
-CREATE TABLE records(record_id TEXT PRIMARY KEY,owner_oid TEXT,owner_upn TEXT,employee_name TEXT,kind TEXT,action TEXT,status TEXT,start_date TEXT,end_date TEXT,record_date TEXT,submitted_at TEXT,updated_at TEXT,issue TEXT,payload_json TEXT);
-CREATE TABLE dispatch_queue(record_id TEXT,status TEXT,attempts INTEGER,queued_at TEXT,last_sent_at TEXT,last_error TEXT);
-CREATE TABLE record_versions(record_id TEXT,owner_oid TEXT,payload_json TEXT,changed_at TEXT,changed_by_oid TEXT);`);
+db.exec(readFileSync(new URL('../cloudflare-worker/schema.sql', import.meta.url), 'utf8'));
 db.exec(readFileSync(new URL('../cloudflare-worker/migrations/0057_task_attachments.sql', import.meta.url), 'utf8'));
 db.exec(readFileSync(new URL('../cloudflare-worker/migrations/0058_task_record_links.sql', import.meta.url), 'utf8'));
 db.exec(readFileSync(new URL('../cloudflare-worker/migrations/0059_enquiry_task_queue.sql', import.meta.url), 'utf8'));
@@ -18,7 +14,7 @@ db.exec("CREATE TABLE estimate_index(canonical_id TEXT PRIMARY KEY,estimate_numb
 db.exec(readFileSync(new URL('../cloudflare-worker/migrations/0009_estimate_archive.sql', import.meta.url), 'utf8'));
 db.exec("INSERT INTO archive_messages(id,canonical_id,source_kind,provenance_json,estimate_number,subject,received_at) VALUES ('archive-est-1','canonical-1','app','{}','EST-123','Example','2026-12-01');");
 db.exec(`CREATE TABLE job_card_archive(record_id TEXT PRIMARY KEY,batch_id TEXT,source_file TEXT,source_page INTEGER,card_type TEXT,sharepoint_item_id TEXT,sharepoint_path TEXT,size_bytes INTEGER,content_sha256 TEXT,quick_xor_hash TEXT,ocr_text TEXT,mean_ocr_confidence REAL,candidates_json TEXT,confirmed_json TEXT,review_state TEXT,review_note TEXT,reviewed_at TEXT);`);
-db.prepare('INSERT INTO records VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run('private-task','creator','creator@example.test','Creator','tasks','create_request','Pending approval','','','','2026-12-01','2026-12-01','',JSON.stringify({title:'Private task',taskVisibility:'private',assigneeUpn:'assignee@example.test'}));
+db.prepare('INSERT INTO records (record_id,owner_oid,owner_upn,employee_name,kind,action,status,start_date,end_date,record_date,submitted_at,updated_at,issue,payload_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run('private-task','creator','creator@example.test','Creator','tasks','create_request','Pending approval','','','','2026-12-01','2026-12-01','',JSON.stringify({title:'Private task',taskVisibility:'private',assigneeUpn:'assignee@example.test'}));
 const database={async batch(statements){if(this.beforeBatch){const fn=this.beforeBatch;this.beforeBatch=null;fn();}db.exec('BEGIN');try{const results=[];for(const statement of statements)results.push(await statement.run());db.exec('COMMIT');return results;}catch(error){db.exec('ROLLBACK');throw error;}},prepare(sql){return {bind(...args){return {async all(){return {results:db.prepare(sql).all(...args)}},async first(){return db.prepare(sql).get(...args)||null},async run(){const r=db.prepare(sql).run(...args);return {meta:{changes:r.changes}}}}},async all(){return {results:db.prepare(sql).all()}}}}};
 const tenant='c3a29dbb-637d-45d5-ac2e-50029c1c6d89';const audience='32b72e17-6946-4af7-8e4c-5eb0cbe4080d';
 const keys=await crypto.subtle.generateKey({name:'RSASSA-PKCS1-v1_5',modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:'SHA-256'},true,['sign','verify']);
@@ -31,7 +27,7 @@ env.TASK_ATTACHMENTS={async put(key,bytes,options){if(taskObjects.has(key))retur
 const oldFetch=globalThis.fetch;globalThis.fetch=async url=>String(url).includes('/discovery/v2.0/keys')?new Response(JSON.stringify({keys:[jwk]}),{status:200,headers:{'content-type':'application/json'}}):new Response('',{status:404});
 try {
  const longBody='Synthetic long task '+ 'x'.repeat(40000);
- db.prepare('INSERT INTO records VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run('long-private-task','creator','creator@example.test','Creator','tasks','create_request','Pending approval','','','','','','',JSON.stringify({title:'Long private task',taskBody:longBody,taskVisibility:'private',assigneeUpn:'assignee@example.test'}));
+ db.prepare('INSERT INTO records (record_id,owner_oid,owner_upn,employee_name,kind,action,status,start_date,end_date,record_date,submitted_at,updated_at,issue,payload_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run('long-private-task','creator','creator@example.test','Creator','tasks','create_request','Pending approval','','','','','','',JSON.stringify({title:'Long private task',taskBody:longBody,taskVisibility:'private',assigneeUpn:'assignee@example.test'}));
  const creatorLongToken=await token('creator','creator@example.test');
  const outsiderLongToken=await token('outside','outside@example.test');
  const longHistory=await worker.fetch(new Request('https://example.test/api/history?kind=tasks',{headers:{authorization:`Bearer ${creatorLongToken}`}}),env,{});
@@ -185,14 +181,14 @@ try {
  const attachmentForFormer=await worker.fetch(new Request(`${attachmentUrl}/${attachmentId}/content`,{headers:{authorization:`Bearer ${assignedToken}`}}),env,{});
  assert.equal(attachmentForFormer.status,200,'staff can download attachments on visible tasks');
  const linkTask={...sharedCreate,recordId:'link-task'};assert.equal((await createTask(linkTask)).status,201);
- db.prepare('INSERT INTO records VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run('timesheet-private','creator','creator@example.test','Creator','timesheets','submission','Submitted','','','2026-12-01','2026-12-01','2026-12-01','',JSON.stringify({employeeName:'Creator'}));
+ db.prepare('INSERT INTO records (record_id,owner_oid,owner_upn,employee_name,kind,action,status,start_date,end_date,record_date,submitted_at,updated_at,issue,payload_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run('timesheet-private','creator','creator@example.test','Creator','timesheets','submission','Submitted','','','2026-12-01','2026-12-01','2026-12-01','',JSON.stringify({employeeName:'Creator'}));
  const linksUrl='https://example.test/api/tasks/link-task/links';
  const linkPost=async(bearer,body)=>worker.fetch(new Request(linksUrl,{method:'POST',headers:{authorization:`Bearer ${bearer}`,'content-type':'application/json'},body:JSON.stringify(body)}),env,{});
  assert.equal((await linkPost(creatorToken,{kind:'timesheets',sourceId:'timesheet-private'})).status,201,'owner links own timesheet');
  assert.equal((await linkPost(assignedToken,{kind:'timesheets',sourceId:'timesheet-private'})).status,403,'assignee cannot link another person’s timesheet');
  const candidates=async(bearer,kind)=>worker.fetch(new Request(`https://example.test/api/tasks/link-candidates?kind=${kind}`,{headers:{authorization:`Bearer ${bearer}`}}),env,{});
  const archiveId=`jobcard-${'a'.repeat(64)}-0001`;
- db.prepare('INSERT INTO records VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(archiveId,'archive-owner','archive@example.test','Archive','job-cards','archive_import','Archived','','','','2026-12-01','2026-12-01','',JSON.stringify({}));
+ db.prepare('INSERT INTO records (record_id,owner_oid,owner_upn,employee_name,kind,action,status,start_date,end_date,record_date,submitted_at,updated_at,issue,payload_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(archiveId,'archive-owner','archive@example.test','Archive','job-cards','archive_import','Archived','','','','2026-12-01','2026-12-01','',JSON.stringify({}));
  db.prepare('INSERT INTO job_card_archive VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(archiveId,'batch','scan.pdf',1,'EC','item','path',100,'hash','hash','',0,'{}','{"cardNumber":"EC123"}','confirmed','',null);
  const archiveCandidates=await candidates(assignedToken,'job-cards-archive');assert.equal(archiveCandidates.status,200);
  assert.ok((await archiveCandidates.json()).candidates.some(item=>item.sourceId===archiveId && item.label.includes('EC123')),'staff can select a readable archive record');
@@ -395,7 +391,7 @@ try {
  assert.equal(JSON.stringify(queueData).includes('customer@example.test'),false,'queue health contains no customer contact details');
  for(let i=0;i<51;i++){
    const id=`queue-sample-${String(i).padStart(2,'0')}`;
-   db.prepare('INSERT INTO records VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(id,'creator','creator@example.test','Creator','enquiries','customer_enquiry','New','','','','','','','{}');
+   db.prepare('INSERT INTO records (record_id,owner_oid,owner_upn,employee_name,kind,action,status,start_date,end_date,record_date,submitted_at,updated_at,issue,payload_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(id,'creator','creator@example.test','Creator','enquiries','customer_enquiry','New','','','','','','','{}');
    db.prepare("UPDATE enquiry_task_queue SET queued_at=?,last_error=? WHERE enquiry_id=?").run(`0000-${String(i).padStart(2,'0')}`,i===50?'Message exceeds task body limit':null,id);
  }
  const fullQueue=await (await queueStatus(managerToken)).json();

@@ -1,0 +1,28 @@
+import assert from 'node:assert/strict';
+import JSZip from 'jszip';
+import {blankPayMonthWorkbookBase64} from '../cloudflare-worker/src/pay-month-template.js';
+import {verifyUploadedBlankWorkbook} from '../cloudflare-worker/src/private-timesheet-template-verification.js';
+const created={id:'workbook',eTag:'"first-version"'};
+const zip=await JSZip.loadAsync(Buffer.from(blankPayMonthWorkbookBase64,'base64'));
+zip.file('docProps/core.xml','<properties>provider metadata</properties>');
+const bytes=await zip.generateAsync({type:'uint8array'});
+const meta={id:'workbook',eTag:'"first-version"',file:{mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'},size:bytes.length};
+const io={metadata:async()=>({...meta}),content:async()=>bytes};
+assert.equal(await verifyUploadedBlankWorkbook(created,io),true,'provider metadata may change bytes while preserving the upload version');
+assert.equal(await verifyUploadedBlankWorkbook({...created,eTag:''},io),false);
+assert.equal(await verifyUploadedBlankWorkbook(created,{...io,metadata:async()=>({...meta,eTag:'"changed"'})}),false);
+let reads=0;assert.equal(await verifyUploadedBlankWorkbook(created,{...io,metadata:async()=>({...meta,eTag:++reads===1?created.eTag:'"changed"'})}),false,'a concurrent update during read-back is held');
+assert.equal(await verifyUploadedBlankWorkbook(created,{...io,content:async()=>new Uint8Array([1,2,3])}),false);
+assert.equal(await verifyUploadedBlankWorkbook(created,{...io,metadata:async()=>({...meta,size:bytes.length+1})}),false);
+// A stable eTag and a ZIP header do not prove the workbook is the uploaded blank template.
+const alteredZip=await JSZip.loadAsync(Buffer.from(blankPayMonthWorkbookBase64,'base64'));
+alteredZip.file('xl/worksheets/sheet1.xml','<worksheet><sheetData><row><c r="A1"><v>999</v></c></row></sheetData></worksheet>');
+const altered=await alteredZip.generateAsync({type:'uint8array'});
+assert.equal(await verifyUploadedBlankWorkbook(created,{metadata:async()=>({...meta,size:altered.length}),content:async()=>altered}),false,'changed worksheet contents must be held even at the same returned version');
+const extraZip=await JSZip.loadAsync(Buffer.from(blankPayMonthWorkbookBase64,'base64'));
+extraZip.file('customXml/unexpected.xml','<unexpected/>');
+const extra=await extraZip.generateAsync({type:'uint8array'});
+assert.equal(await verifyUploadedBlankWorkbook(created,{metadata:async()=>({...meta,size:extra.length}),content:async()=>extra}),false,'unreviewed extra workbook package entries must be held');
+const invalidZip=new Uint8Array([0x50,0x4b,0x03,0x04,0x00]);
+assert.equal(await verifyUploadedBlankWorkbook(created,{metadata:async()=>({...meta,size:invalidZip.length}),content:async()=>invalidZip}),false,'a ZIP signature alone does not prove a valid workbook');
+console.log('PASS: blank workbook verification requires the original upload version before and after read-back');

@@ -229,6 +229,14 @@
     function replaceStartDates(values) { starts = normalizedOverrides(values); }
 
     return {
+      // A one-off payroll decision. Do not extend it to other five-week months.
+      allowsFifthWeekCorrection: function (month, today, date, submissionsManager) {
+        if (submissionsManager !== true || month !== '2026-12' ||
+            today < '2026-12-21' || today >= '2026-12-25' ||
+            !/^2026-12-2[1-5]$/.test(date) || starts['2027-01'] !== '2026-12-28') return false;
+        var period = periodForMonth(month);
+        return !!period && period.start === '2026-11-23' && period.cycleEnd === '2026-12-27';
+      },
       payMonthKeyForDate: payMonthKeyForDate,
       payMonthKeyForWeek: payMonthKeyForWeek,
       previousPayMonthKey: previousPayMonthKey,

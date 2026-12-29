@@ -250,8 +250,6 @@
     });
   }
 
-  function csvEscape(value) { return '"' + String(value == null ? "" : value).replace(/"/g, '""') + '"'; }
-
   async function submitEditor(event, record, originalPayload, originalRows) {
     event.preventDefault();
     var form = event.currentTarget; var message = document.getElementById("timesheet-editor-message"); var button = document.getElementById("timesheet-editor-submit");
@@ -270,7 +268,7 @@
       var sheet = xlsx.utils.json_to_sheet(exportRows); var workbook = xlsx.utils.book_new(); xlsx.utils.book_append_sheet(workbook, sheet, "Timesheet");
       var xlsxBytes = xlsx.write(workbook, { bookType: "xlsx", type: "array" });
       var xlsxFile = new File([xlsxBytes], "GMT Timesheet - " + (weekStart || "current-month") + ".xlsx", { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
-      var headers = Object.keys(exportRows[0] || { Date: "" }); var csvText = [headers].concat(exportRows.map(function (row) { return headers.map(function (header) { return row[header]; }); })).map(function (row) { return row.map(csvEscape).join(","); }).join("\r\n");
+      var headers = Object.keys(exportRows[0] || { Date: "" }); var csvText = window.GMTPayMonthWorkbook.toSafeCsv([headers].concat(exportRows.map(function (row) { return headers.map(function (header) { return row[header]; }); })));
       var csvFile = new File([csvText], "GMT Timesheet - " + (weekStart || "current-month") + ".csv", { type: "text/csv" });
       var attachments = await Promise.all([{ fieldName: "attachment", file: xlsxFile }, { fieldName: "attachment_csv", file: csvFile }].map(async function (item) { return { fieldName: item.fieldName, fileName: item.file.name, contentType: item.file.type, sizeBytes: item.file.size, contentBase64: await fileToBase64(item.file) }; }));
       var queued = await window.GMTPortalApi.queueAttachments(record.source_record_id, attachments);
