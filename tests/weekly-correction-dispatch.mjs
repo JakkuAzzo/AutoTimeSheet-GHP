@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { adminDispatchQueued, dispatchForm, dispatchQueued, parseQueuedAttachments, shouldDispatchNow } from '../cloudflare-worker/src/index.js';
+import { syntheticQueueCapability } from '../cloudflare-worker/src/synthetic-queue-capability.js';
 
 const enabled = { DISPATCH_ENABLED: 'true', DISPATCH_WEEKDAY: 'Friday', DISPATCH_HOUR: '18', DISPATCH_TIMEZONE: 'Europe/London' };
+const ready = {PAY_MONTH_REPLAY_READY:'true',PRIVATE_TIMESHEET_DESTINATION_VERIFIED:'true',TIMESHEET_PRIVATE_ROUTE_RESOLVER_ENABLED:'true',TIMESHEET_WORKBOOK_PROVISIONING_ENABLED:'true',TIMESHEET_DELIVERY_CALLBACK_KEY:'synthetic-test-key-with-at-least-thirty-two-characters'};
 assert.equal(shouldDispatchNow(new Date('2026-09-11T17:00:00Z'), enabled), true, '18:00 BST is the configured Friday window');
 assert.equal(shouldDispatchNow(new Date('2026-01-09T18:00:00Z'), enabled), true, '18:00 GMT is the configured Friday window');
 assert.equal(shouldDispatchNow(new Date('2026-09-12T17:00:00Z'), enabled), false, 'Saturday is outside the configured window');
@@ -79,7 +82,7 @@ function mockDb(queueRows, attachmentRows) {
         bind(...args) {
           return {
             async all() { return readAll(sql, args); },
-            async first() { calls.push({ method: 'first', sql, args }); return null; },
+            async first() { calls.push({ method: 'first', sql, args }); return /FROM timesheet_owner_revisions/i.test(sql) ? {revision:1,review_count:0,review_event:0,identity_conflicts:0,imported_source_count:0} : /SELECT content_base64 FROM record_attachments/i.test(sql) ? attachmentRows.find(item=>item.field_name==='attachment_record') || null : null; },
             async run() { calls.push({ method: 'run', sql, args }); return { meta: { changes: 1 } }; }
           };
         }
@@ -145,7 +148,7 @@ assert.equal(attemptedForms[1].get('gmt_record_id'), record.record_id, 'retry ke
 assert.equal(attemptedForms[0].get('gmt_attachment_manifest'), attemptedForms[1].get('gmt_attachment_manifest'));
 assert.deepEqual([...attemptedForms[1].getAll('attachment')].map((file) => file.name), ['GMT Timesheet - Queue Tester - 2026-09-07.xlsx']);
 
-const incompletePayMonth = { ...record, action: 'pay_month_correction', record_id: 'gmt-paymonth-2026-09-queue-tester' };
+const incompletePayMonth = { ...record, owner_oid:'fictional-owner', payload_json:JSON.stringify({...JSON.parse(record.payload_json),payMonth:'2026-09'}), action: 'pay_month_correction', record_id: 'gmt-paymonth-2026-09-queue-tester' };
 const heldDb = mockDb([{ ...incompletePayMonth, dispatch_status: 'queued', attempts: 0, next_attempt_at: '2026-09-11T17:00:00.000Z' }], []);
 let heldRequests = 0;
 const held = await dispatchQueued({ ...enabled, FORM_SUBMIT_TIMESHEET_ENDPOINT: 'https://formsubmit.co/example', DB: heldDb }, {
@@ -156,18 +159,43 @@ assert.equal(held.status, 'awaiting-provider');
 assert.equal(held.deferred, 1);
 assert.equal(heldRequests, 0);
 assert.equal(heldDb.calls.some((call) => call.method === 'run'), false, 'provider gate leaves the queue unchanged');
+const privateHeld=await dispatchQueued({...enabled,PAY_MONTH_REPLAY_READY:'true',PRIVATE_TIMESHEET_DESTINATION_VERIFIED:'false',FORM_SUBMIT_TIMESHEET_ENDPOINT:'https://formsubmit.co/example',DB:mockDb([{...incompletePayMonth,dispatch_status:'queued',attempts:0,next_attempt_at:'2026-09-11T17:00:00.000Z'}],[])},{now:'2026-09-11T17:00:00.000Z',fetchImpl:async()=>{throw new Error('Private folder is unverified')}});assert.equal(privateHeld.status,'awaiting-provider');assert.equal(privateHeld.deferred,1);
+const routeHeldDb=mockDb([{...incompletePayMonth,dispatch_status:'queued',attempts:0,next_attempt_at:'2026-09-11T17:00:00.000Z'}],attachments.map(item=>({field_name:item.fieldName,file_name:item.fileName,content_type:item.contentType,content_base64:item.contentBase64,size_bytes:item.sizeBytes})));
+let routeHeldRequests=0;
+const routeHeld=await dispatchQueued({...enabled,PAY_MONTH_REPLAY_READY:'true',PRIVATE_TIMESHEET_DESTINATION_VERIFIED:'true',FORM_SUBMIT_TIMESHEET_ENDPOINT:'https://example.test',DB:routeHeldDb},{now:'2026-09-11T17:00:00.000Z',privateDestinationCheck:async()=>({id:'folder'}),fetchImpl:async()=>{routeHeldRequests++;return new Response('{"success":true}',{status:200})}});
+assert.equal(routeHeld.status,'awaiting-provider','delivery remains held while the private resolver and receipt service are not configured');
+assert.equal(routeHeldRequests,0);
+const privateDeniedDb=mockDb([{...incompletePayMonth,dispatch_status:'queued',attempts:0,next_attempt_at:'2026-09-11T17:00:00.000Z'}],[]);let privateDeniedRequests=0;const privateDenied=await dispatchQueued({...enabled,...ready,FORM_SUBMIT_TIMESHEET_ENDPOINT:'https://example.test',DB:privateDeniedDb},{now:'2026-09-11T17:00:00.000Z',fixtureDispatchCapability:syntheticQueueCapability,privateDestinationCheck:async()=>{throw new Error('Unexpected permissions')},fetchImpl:async()=>{privateDeniedRequests++;}});assert.equal(privateDenied.deferred,1);assert.equal(privateDeniedRequests,0);assert.equal(privateDeniedDb.calls.some(call=>call.method==='run'),false);
 
 const incompleteDb = mockDb([{ ...incompletePayMonth, dispatch_status: 'queued', attempts: 0, next_attempt_at: '2026-09-11T17:00:00.000Z' }], attachments.filter((item) => item.fieldName === 'attachment' || item.fieldName === 'attachment_csv').map((item) => ({
   field_name: item.fieldName, file_name: item.fileName, content_type: item.contentType, content_base64: item.contentBase64, size_bytes: item.sizeBytes
 })));
 let incompleteRequests = 0;
-const incompleteResult = await dispatchQueued({ ...enabled, PAY_MONTH_REPLAY_READY: 'true', FORM_SUBMIT_TIMESHEET_ENDPOINT: 'https://formsubmit.co/example', DB: incompleteDb }, {
+const incompleteResult = await dispatchQueued({ ...enabled, ...ready, FORM_SUBMIT_TIMESHEET_ENDPOINT: 'https://example.test', DB: incompleteDb }, {
   now: '2026-09-11T17:00:00.000Z',
+  fixtureDispatchCapability:syntheticQueueCapability,
+  privateDestinationCheck: async () => ({id:'private-test-folder'}),
   fetchImpl: async () => { incompleteRequests += 1; throw new Error('Incomplete correction must not be sent'); }
 });
-assert.equal(incompleteResult.failed, 1);
+assert.equal(incompleteResult.deferred, 1);
 assert.equal(incompleteRequests, 0, 'a two-file pay-month correction must not be delivered as if it could update Excel');
-assert.match(incompleteResult.records[0].error, /missing the dated JSON record attachment/);
+assert.equal(incompleteResult.records[0].status, 'awaiting-source-review');
+
+const editedAt='2026-09-11T16:00:00.000Z', date='2026-09-07';
+const generationSource=JSON.stringify({schemaVersion:2,mode:'replace-pay-month',recordId:incompletePayMonth.record_id,employeeUpn:record.owner_upn,payMonth:'2026-09',submittedAt:editedAt,cycleStart:'2026-08-24',cycleEnd:'2026-09-20',deletedDays:[],rows:[{recordId:`${incompletePayMonth.record_id}|${date}`,date,startTime:'09:00',finishTime:'12:00',breakMinutes:0,absenceReason:'NA',totalMinutes:180,workedHours:3,note:'',changeNote:`Edited by Queue Tester at ${editedAt}`}]});
+const generationRecord={...incompletePayMonth,payload_json:JSON.stringify({...JSON.parse(incompletePayMonth.payload_json),editedAt,editedBy:'Queue Tester',rows:[{date,start:'09:00',finish:'12:00',breakMinutes:0}],deletedDays:[]})};
+const generationDb = mockDb([{ ...generationRecord, dispatch_status: 'queued', attempts: 0, next_attempt_at: '2026-09-11T17:00:00.000Z' }], attachments.map((item) => ({
+  field_name: item.fieldName, file_name: item.fileName, content_type: item.contentType, content_base64: item.fieldName==='attachment_record'?base64(generationSource):item.contentBase64, size_bytes: item.fieldName==='attachment_record'?Buffer.byteLength(generationSource):item.sizeBytes
+})));
+let generatedForm;
+const generationDispatch = await dispatchQueued({ ...enabled, ...ready, FORM_SUBMIT_TIMESHEET_ENDPOINT:'https://example.test', DB:generationDb }, {
+  now:'2026-09-11T17:00:00.000Z', fixtureDispatchCapability:syntheticQueueCapability, privateDestinationCheck:async()=>({id:'private-test-folder'}),
+  fetchImpl:async (_url, options)=>{ generatedForm=options.body; return new Response('{"success":true}', {status:200}); }
+});
+assert.equal(generationDispatch.sent, 1, JSON.stringify({generationDispatch, calls:generationDb.calls.filter(c=>c.sql).map(c=>c.sql.slice(0,90))}));
+assert.equal(generatedForm.get('gmt_delivery_generation'), createHash('sha256').update(generationSource).digest('hex'), 'delivery carries the digest of the exact JSON attachment');
+assert.equal(generatedForm.get('attachment_record').name, `GMT Timesheet Record - generation-${createHash('sha256').update(generationSource).digest('hex')}.json`, 'the receiving flow can obtain the generation from the dated JSON attachment name');
+assert.equal(await generatedForm.get('attachment_record').text(), generationSource, 'renaming never changes the protected source bytes');
 
 const dryRun = await dispatchQueued({ ...enabled, FORM_SUBMIT_TIMESHEET_ENDPOINT: 'https://formsubmit.co/example', DB: mockDb([{ ...record, dispatch_status: 'queued', attempts: 0, next_attempt_at: '2026-09-11T17:00:00.000Z' }], []) }, {
   now: '2026-09-11T17:00:00.000Z',

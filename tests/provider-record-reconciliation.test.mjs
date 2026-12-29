@@ -6,6 +6,39 @@ function row(date, values = {}) {
   return { date, ...values };
 }
 
+test('conflicting worked rows sharing an identifier are held in either input order', () => {
+  const earlier = { source_record_id: 'fictional-shared-id', updated_at: '2026-09-21T12:00:00Z', payload: { rows: [row('2026-09-16', { start: '08:00', finish: '17:00', breakMinutes: 60, workedHours: 8 })] } };
+  const later = { source_record_id: 'fictional-shared-id', updated_at: '2026-09-21T16:00:00Z', payload: { rows: [row('2026-09-16', { start: '08:00', finish: '18:00', breakMinutes: 60, workedHours: 9 })] } };
+  for (const input of [[earlier, later], [later, earlier]]) {
+    assert.throws(() => deduplicateProviderRecords(input), (error) => error.status === 409 && /review/i.test(error.message));
+  }
+});
+
+test('a changed break on the same worked day is held for review', () => {
+  const record = (breakMinutes) => ({ source_record_id: 'fictional-shared-id', payload: { rows: [row('2026-09-11', { start: '08:00', finish: '18:00', breakMinutes })] } });
+  assert.throws(() => deduplicateProviderRecords([record(60), record(0)]), (error) => error.status === 409 && /review/i.test(error.message));
+  assert.throws(() => deduplicateProviderRecords([record(undefined), record(0)]), (error) => error.status === 409 && /review/i.test(error.message));
+  assert.doesNotThrow(() => deduplicateProviderRecords([record(0), record(0)]));
+});
+
+test('an explicit no-break status is not treated as an unknown break', () => {
+  const record = (breakStatus) => ({ source_record_id: 'fictional-shared-id', payload: { rows: [row('2026-09-11', { start: '08:00', finish: '18:00', lunchMinutes: null, breakStatus })] } });
+  assert.throws(() => deduplicateProviderRecords([record('not-taken'), record('')]), (error) => error.status === 409);
+});
+
+test('a reused daily record ID with different worked values is held across source messages', () => {
+  const record = (source, finish) => ({ source_record_id: source, payload: { rows: [row('2026-09-16', { recordId: 'fictional-day-id', start: '08:00', finish, breakMinutes: 60 })] } });
+  for (const pair of [[record('mail-one', '17:00'), record('mail-two', '18:00')], [record('mail-two', '18:00'), record('mail-one', '17:00')]]) {
+    assert.throws(() => deduplicateProviderRecords(pair), error => error.status === 409 && /review/i.test(error.message));
+  }
+  assert.equal(deduplicateProviderRecords([record('mail-one', '17:00'), record('mail-two', '17:00')]).length, 2);
+});
+
+test('distinct daily IDs on the same date are not presumed to be one shift', () => {
+  const record = (source, dailyId, finish) => ({ source_record_id: source, payload: { rows: [row('2026-09-16', { recordId: dailyId, start: '08:00', finish, breakMinutes: 60 })] } });
+  assert.equal(deduplicateProviderRecords([record('mail-one', 'day-one', '17:00'), record('mail-two', 'day-two', '18:00')]).length, 2);
+});
+
 test('a newer no-absence correction removes stale holiday-only rows for the same source record', () => {
   const older = {
     source_record_id: 'timesheet-matthew-2026-08-31',

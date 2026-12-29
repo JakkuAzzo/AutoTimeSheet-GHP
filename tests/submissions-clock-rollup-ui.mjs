@@ -70,6 +70,12 @@ const context = {
 vm.runInNewContext(source, context, { filename: 'portal/submissions.js' });
 await domReady();
 assert.equal(elements['submissions-status'].textContent, '13 authorised records loaded. Access: all authorized submissions.');
+// The initial view may select a pay month or day. Exercise the all-records
+// count with both controls explicitly cleared before testing each filter.
+elements['submissions-pay-month'].value = '';
+elements['submissions-pay-month'].listeners.change();
+elements['submissions-day'].value = '';
+elements['submissions-day'].listeners.change();
 tabs[0].listeners.click();
 assert.equal(elements['pay-month-list-count'].textContent, '13 items', 'the all-records view count matches the authorised source-record count');
 assert.match(elements['submissions-list'].innerHTML, /Timesheet/);

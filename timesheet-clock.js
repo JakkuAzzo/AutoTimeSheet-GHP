@@ -411,7 +411,7 @@
     const xlsxArray = XLSX.write(workbook, { bookType: 'xlsx', type: 'array' });
     const payMonth = payMonthKeyForDate(payload.date) || 'unspecified';
     const fileBase = `GMT Clock - ${safeFilePart(payload.employeeName)} - Pay Month ${payMonth} - ${payload.date} - ${safeFilePart(payload.actionLabel)}`;
-    const csv = XLSX.utils.sheet_to_csv(XLSX.utils.json_to_sheet([row]));
+    const csv = window.GMTPayMonthWorkbook.toSafeCsv([Object.keys(row), Object.values(row)]);
     return {
       workbook: new File([xlsxArray], `${fileBase}.xlsx`, { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
       csv: new File([csv], `${fileBase}.csv`, { type: 'text/csv;charset=utf-8' }),

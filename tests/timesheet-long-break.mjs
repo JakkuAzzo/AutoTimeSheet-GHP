@@ -28,13 +28,15 @@ await new Promise((done) => server.listen(0, '127.0.0.1', done));
 const browser = await chromium.launch({ headless: true, executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' });
 try {
   const page = await browser.newPage();
+  await page.clock.setFixedTime(new Date('2026-09-14T12:00:00Z'));
   const pageResponse = await page.goto(`http://127.0.0.1:${server.address().port}/timesheets/create.html`, { waitUntil: 'load' });
   assert.equal(pageResponse.status(), 200, 'the timesheet form is served');
   await page.locator('#clear-draft-btn').click();
   const card = page.locator('.day-card').first();
   const breakField = card.locator('[data-field="lunchHad"]');
   assert.equal(await breakField.getAttribute('type'), 'number');
-  await card.locator('[data-field="date"]').fill('2026-09-14');
+  assert.equal(await card.locator('[data-field="date"]').inputValue(), '2026-09-14');
+  assert.equal(await card.locator('[data-field="start"]').inputValue(), '09:00');
   await card.locator('[data-field="start"]').fill('07:00');
   await card.locator('[data-field="finish"]').fill('18:00');
   await breakField.fill('120');
