@@ -20,7 +20,7 @@ assert.doesNotMatch(page, /submissions-admin-timesheet-summary/);
 assert.doesNotMatch(page, /submissions-calendar\.js/);
 assert.match(page, /calendar-actions\.js/);
 for (const value of ['enquiries', 'job-cards', 'estimates', 'tasks', 'calendar', 'timesheets']) assert.match(page, new RegExp(`data-submission-tab="${value}"`));
-assert.match(script, /GMTPortalApi\.history\("all"\)/);
+assert.match(script, /GMTPortalApi\.history\("all",\s*\{\s*limit:\s*1000\s*\}\)/);
 assert.match(script, /Loading your authorised submissions/);
 assert.match(script, /searchParams\.set\("connect-history",\s*"1"\)/);
 assert.match(script, /record\.is_demo/);
@@ -46,7 +46,7 @@ for (const value of ['worked-days', 'holiday-days', 'estimates-written', 'job-ca
 assert.match(dashboard, /Task Board/);
 assert.match(dashboard, /data-dashboard-retry="tasks"/);
 assert.match(dashboard, /dashboard-updates\.js/);
-assert.match(dashboardUpdates, /GMTPortalApi\.history\("tasks",\s*\{\s*limit:/);
+assert.match(dashboardUpdates, /var options = \{\s*limit: 1000, taskCreatedOrder: true \};[\s\S]*?GMTPortalApi\.history\("tasks", options\)/);
 assert.match(dashboardUpdates, /Assigned to/);
 assert.match(dashboardUpdates, /Created by/);
 assert.match(dashboardUpdates, /Progress/);

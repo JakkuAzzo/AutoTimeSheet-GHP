@@ -40,7 +40,8 @@
     'invoices': 'invoices',
     'calendar': 'calendar-request',
     'timesheets': 'weekly-timesheet',
-    'job-cards': 'job-card'
+    'job-cards': 'job-card',
+    'tasks': 'task-guide'
   };
 
   function showClockVideo(clip) {

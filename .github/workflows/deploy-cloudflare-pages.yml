@@ -1,9 +1,12 @@
 name: Deploy Cloudflare Pages
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
+    inputs:
+      approved_sha:
+        description: Full main commit ID approved for this release
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -16,9 +19,17 @@ concurrency:
 jobs:
   deploy:
     name: Build and deploy production site
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.approved_sha == github.sha
+    environment: production
     runs-on: ubuntu-latest
     steps:
+      - name: Verify exact release ref and commit
+        shell: bash
+        env:
+          APPROVED_SHA: ${{ inputs.approved_sha }}
+        run: |
+          test "$GITHUB_REF" = "refs/heads/main" && test "$GITHUB_SHA" = "$APPROVED_SHA"
+
       - name: Check out repository
         uses: actions/checkout@v6
 

@@ -163,6 +163,18 @@ try {
   assert.match(futureTimeAttempt.status, /future clock time/i);
 
   await futureCard.locator('[name="clock_time"]').fill('15:00');
+  await futureCard.locator('.clock-note-details').evaluate((element) => { element.open = true; });
+  await futureCard.locator('[name="clock_note"]').fill('=1+1');
+  await futureCard.locator('[data-clock-submit]').click();
+  await page.waitForFunction(() => /formula characters/i.test(document.querySelector('.clock-status')?.textContent || ''));
+  const formulaAttempt = await page.evaluate(() => ({
+    requests: window.__submittedForms.length,
+    status: document.querySelector('.clock-status')?.textContent || ''
+  }));
+  assert.equal(formulaAttempt.requests, 0, 'formula-leading clock notes must be rejected before delivery');
+  assert.match(formulaAttempt.status, /formula characters/i);
+  await futureCard.locator('.clock-note-details').evaluate((element) => { element.open = true; });
+  await futureCard.locator('[name="clock_note"]').fill('');
   await page.evaluate(() => window.__queueFetchResponse(503));
   await futureCard.locator('[data-clock-submit]').click();
   await page.waitForFunction(() => window.__submittedForms.length === 1);
@@ -221,10 +233,12 @@ try {
       await card.locator('[name="day_lunch_start"]').fill(entry.lunchStart);
       await card.locator('[name="day_lunch_end"]').fill(entry.lunchEnd);
       await card.locator('[name="day_finish"]').fill(entry.finish);
-      await card.locator('.clock-note-details summary').click();
-      await card.locator('[name="clock_note"]').fill(entry.note);
+      await card.locator('.clock-note-details').evaluate((element) => { element.open = true; });
+      await card.locator('[name="clock_note"]').fill(entry.note || '');
     } else {
       await card.locator('[name="clock_time"]').fill(entry.time);
+      await card.locator('.clock-note-details').evaluate((element) => { element.open = true; });
+      await card.locator('[name="clock_note"]').fill(entry.note || '');
     }
     await card.locator('[name="clock_date"]').fill('2026-08-31');
     await card.locator('button[type="submit"]').click();

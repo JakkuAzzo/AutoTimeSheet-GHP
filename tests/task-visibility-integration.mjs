@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
+import { readFileSync } from 'node:fs';
 import { canAccessRecord, canReadHistoryRecord, canViewRecord, listRecords, normaliseUpstreamRecord } from '../cloudflare-worker/src/index.js';
 const roster = ['creator@example.com','assignee@example.com','staff@example.com','manager@example.com'];
 const identity = (oid, upn, extra = {}) => ({oid,upn,name:oid,taskStaffUpns:roster,...extra});
@@ -51,9 +52,8 @@ assert.equal(canReadHistoryRecord(manager,layeredIds),false,'conflicting nested 
 const upstreamUnidentified = normaliseUpstreamRecord({kind:'tasks',Id:'42',employee_upn:'creator@example.com',employee_name:'Creator',title:'Unidentified upstream copy'},manager,{STAFF_DIRECTORY_JSON:'[]'});
 assert.equal(canReadHistoryRecord(manager,upstreamUnidentified),false,'upstream tasks without a stable task ID fail closed');
 const sqlite = new DatabaseSync(':memory:');
-sqlite.exec(`CREATE TABLE records (record_id TEXT PRIMARY KEY, owner_oid TEXT, owner_upn TEXT, employee_name TEXT, kind TEXT, action TEXT, status TEXT, start_date TEXT, end_date TEXT, record_date TEXT, submitted_at TEXT, updated_at TEXT, issue TEXT, payload_json TEXT);
-CREATE TABLE dispatch_queue(record_id TEXT,status TEXT,attempts INTEGER,queued_at TEXT,last_sent_at TEXT,last_error TEXT);`);
-const insert=sqlite.prepare('INSERT INTO records VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+sqlite.exec(readFileSync(new URL('../cloudflare-worker/schema.sql', import.meta.url), 'utf8'));
+const insert=sqlite.prepare('INSERT INTO records (record_id,owner_oid,owner_upn,employee_name,kind,action,status,start_date,end_date,record_date,submitted_at,updated_at,issue,payload_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
 function put(id,task,time) { insert.run(id,task.owner_oid,task.owner_upn,'Creator','tasks','create_request','Pending approval','','','','2026-12-01',time,'',task.payload_json); }
 put('private',privateTask,'2026-12-03T12:00:00Z'); put('shared',sharedTask,'2026-12-03T11:00:00Z');
 const env={DB:{prepare(sql){return {bind(...args){return {async all(){return {results:sqlite.prepare(sql).all(...args)}}}}}}},STAFF_DIRECTORY_JSON:'[]'};

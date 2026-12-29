@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import { getProfileSettings, saveProfileSettings } from '../cloudflare-worker/src/index.js';
 const db = new DatabaseSync(':memory:');
-for (const file of ['0004_profile_settings.sql','0062_profile_phone.sql','0063_profile_notifications.sql']) db.exec(readFileSync(new URL('../cloudflare-worker/migrations/' + file, import.meta.url), 'utf8'));
+for (const file of ['0004_profile_settings.sql','0102_profile_phone.sql','0103_profile_notifications.sql']) db.exec(readFileSync(new URL('../cloudflare-worker/migrations/' + file, import.meta.url), 'utf8'));
 const env = {DB:{prepare(sql){return {bind(...args){return {first:async()=>db.prepare(sql).get(...args),run:async()=>db.prepare(sql).run(...args)}}}}}};
 const a={oid:'a',upn:'a@example.test',name:'Alice'},b={oid:'b',upn:'b@example.test',name:'Bob'};
 await saveProfileSettings(env,a,{name:'Alice',notificationEmail:'copy@example.test',phone:'+44 123 456'});

@@ -14,7 +14,7 @@ try {
   return Response.json({value:[row('alex','alex@example.test','Alex','2026-08-10'),row('blair','blair@example.test','Blair','2026-08-10'),row('noemail','','Alex','2026-08-11'),row('unknown','','','2026-08-10')], '@odata.nextLink':'https://graph.microsoft.com/v1.0/sites/site-test/lists/list-test/items?$skiptoken=next'});
  };
  const employee = await worker.readSharePointHistory(env,{upn:'alex@example.test',name:'Alex'});
- assert.deepEqual(employee.records.map(r=>r.source_record_id).sort(),['alex','noemail','older']);
+ assert.deepEqual(employee.records.map(r=>r.source_record_id).sort(),['alex','older'],'a roster name alone cannot authorise an employee to read a source without a matching address');
  assert.ok(!JSON.stringify(employee).includes('blair@example.test'), 'other staff records never enter the response');
  assert.equal(employee.records.find(r=>r.source_record_id==='older').payload.rows[0].date,'2024-01-01');
  assert.equal(requests.filter(r=>r.url.includes('graph.microsoft.com')).length,2);

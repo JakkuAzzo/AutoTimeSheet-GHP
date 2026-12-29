@@ -390,3 +390,4 @@
 
 .pay-month-edit-table tr.is-removed { opacity: .55; text-decoration: line-through; }
 .pay-month-remove-day { white-space: nowrap; padding: .42rem .55rem; font-size: .83rem; }
+.pay-month-layout[hidden], .pay-month-filters[hidden] { display: none; }

@@ -51,6 +51,9 @@ try {
   assert.ok(fs.existsSync(path.join(output, 'pay-periods.js')));
   assert.ok(fs.existsSync(path.join(output, 'responsive-tables.js')));
   assert.ok(fs.existsSync(path.join(output, 'responsive-tables.css')));
+  assert.ok(fs.existsSync(path.join(output, 'vendor', 'xlsx-0.20.3.min.js')), 'the patched spreadsheet reader must be included in the Pages bundle');
+  assert.ok(fs.existsSync(path.join(output, 'vendor', 'xlsx-0.20.3.LICENSE')));
+  assert.ok(fs.existsSync(path.join(output, 'portal', 'spreadsheet-worker.js')), 'bounded spreadsheet worker must be published with its reader');
   assert.match(portalRoot, /responsive-tables\.js\?v=/);
   assert.match(portalRoot, /responsive-tables\.css\?v=/);
   assert.match(portalRoot, /href="offsite-clock\.html"/);

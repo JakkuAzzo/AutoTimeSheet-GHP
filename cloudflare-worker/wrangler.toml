@@ -1,6 +1,8 @@
 name = "gmt-portal-api"
 main = "src/index.js"
 compatibility_date = "2026-09-10"
+# Required by Microsoft token, source and workbook requests that reject redirects.
+compatibility_flags = ["fetch_redirect_error"]
 
 # Check hourly and dispatch only during the configured local filing window.
 # Cloudflare cron expressions are UTC; the Worker converts the scheduled time
@@ -17,36 +19,34 @@ database_id = "911701fb-bad4-4615-a715-98f92b41144c"
 migrations_dir = "migrations"
 
 [vars]
-ENTRA_TENANT_ID = "8b182d6b-6f34-4ca2-84ad-50ca712b5488"
-SHAREPOINT_GRAPH_CLIENT_ID = "70053a3e-237f-4843-b115-1769926b96f3"
-SHAREPOINT_SITE_ID = "gmtelectservsltd.sharepoint.com,1ca23733-8e2a-4bc3-adb9-8dd7fcc0047d,3284630b-5a9d-40e8-a46b-143832536909"
-SHAREPOINT_TIMESHEET_LIST_ID = "daab3602-e197-46ba-9329-e96220518527"
 HISTORY_SOURCE = "sharepoint"
-SHAREPOINT_DRIVE_ID = "b!MzeiHCqOw0utuY3X_MAEfQtjhDKdWuhApGsUODJTaQkE_LCubVqORJnNdwdXKGNF"
-ENTRA_AUDIENCES = "01b5a6c6-f6c1-47cb-aebe-67f07f415e4b,https://service.flow.microsoft.com/"
 ALLOWED_ORIGINS = "https://gmt-services.co.uk,https://www.gmt-services.co.uk,https://gmt-timesheets.pages.dev"
-ADDITIONAL_ADMIN_UPNS = "accounts@gmt-services.co.uk,faith.b@gmt-services.co.uk"
 # My Submissions managers can view and edit all submissions without gaining
 # unrelated account, Xero, or user-administration privileges.
-SUBMISSIONS_ADMIN_UPNS = "acc.gmtelect@outlook.com,accounts@gmt-services.co.uk,amanda.bb@gmtelectservsltd.onmicrosoft.com,faith.b@gmt-services.co.uk"
 # Accounts staff may review the request queue without full submission access.
-REQUEST_APPROVER_UPNS = "micheller.admin@gmt-services.co.uk,lidiaa.admin@gmt-services.co.uk"
 # Time-off decisions are final in the portal; Outlook publication is separate.
 REQUEST_APPROVAL_AUTHORITY = "portal"
-HR_ADMIN_UPNS = "micheller.admin@gmt-services.co.uk,lidiaa.admin@gmt-services.co.uk"
-XERO_ADMIN_UPNS = "micheller.admin@gmt-services.co.uk,lidiaa.admin@gmt-services.co.uk"
 # Off-site approvals are limited to the managers approved for this workflow.
-OFFSITE_DUTY_MANAGER_UPNS = "micheller.admin@gmt-services.co.uk,lidiaa.admin@gmt-services.co.uk,amanda.bb@gmtelectservsltd.onmicrosoft.com,faith.b@gmt-services.co.uk,accounts@gmt-services.co.uk,acc.gmtelect@outlook.com,acc.gmtelect@gmt-services.co.uk"
 HISTORY_UPSTREAM_URL = "https://default8b182d6b6f344ca284ad50ca712b54.88.environment.api.powerplatform.com:443/powerautomate/automations/direct/cu/23/workflows/491610e0763f41269a645bde6346369d/triggers/manual/paths/invoke?api-version=1"
 # Protected history uses this approved portal roster to distinguish
 # a missing submission from an employee who has never submitted a record.
-STAFF_DIRECTORY_JSON = '[{"name":"Jason","upn":"jason@gmt-services.co.uk"},{"name":"Matthew","upn":"matthew@gmt-services.co.uk"},{"name":"Ainsley","upn":"ainsley@gmt-services.co.uk"},{"name":"Simon","upn":"simon@gmt-services.co.uk"},{"name":"Faith","upn":"faith.b@gmt-services.co.uk"},{"name":"Michelle Reid","upn":"micheller.admin@gmt-services.co.uk","workdays":[2,3]},{"name":"Lidia Alemayoh","upn":"lidiaa.admin@gmt-services.co.uk","workdays":[1,4,5]},{"name":"Nathan Brown-Bennett","upn":"nathanbrown-bennett@gmt-services.co.uk","workdays":[1,2,3,4,5]}]'
 # Keep these accounts out of timesheet completion expectations while retaining
 # their staff-directory identity for authorised history and manager access.
-TIMESHEET_ROSTER_EXCLUDED_UPNS = "faith.b@gmt-services.co.uk,amanda.bb@gmtelectservsltd.onmicrosoft.com"
 # Keep verified former aliases separate from the attendance roster when needed.
 HISTORICAL_EMPLOYEE_ALIASES_JSON = '[]'
-DISPATCH_ENABLED = "true"
+# Import targets who are not included in the attendance roster. Identity is
+# still verified against an existing portal record or the Microsoft directory.
+# Enable only after the shared folder and Microsoft Graph filing/read-back test pass.
+DOCUMENT_IMPORT_SHARED_STORAGE_READY = "false"
+# Direct staff-workbook administrators approved for employee/month books.
+# The access verifier requires these exact Entra IDs and UPN claims.
+PRIVATE_TIMESHEET_DESTINATION_VERIFIED = "false"
+# Resolver remains disabled until the receiving flow uses its verified result.
+TIMESHEET_PRIVATE_ROUTE_RESOLVER_ENABLED = "false"
+TIMESHEET_WORKBOOK_PROVISIONING_ENABLED = "false"
+# Preserve the live delivery hold until the provider-side write fence and
+# real-data acceptance run are complete. Deploys must not re-enable dispatch.
+DISPATCH_ENABLED = "false"
 PAY_MONTH_REPLAY_READY = "false"
 DISPATCH_WEEKDAY = "Friday"
 DISPATCH_HOUR = "18"
@@ -62,3 +62,6 @@ XERO_POST_CONNECT_REDIRECT = "https://gmt-services.co.uk/tools/invoices?xero=con
 [[r2_buckets]]
 binding = "TASK_ATTACHMENTS"
 bucket_name = "gmt-task-attachments"
+
+[secrets]
+required = [ "STAFF_DIRECTORY_JSON", "DOCUMENT_IMPORT_DIRECTORY_JSON", "PRIVATE_TIMESHEET_ADMIN_GROUP_ID", "PRIVATE_TIMESHEET_SITE_OWNER_GROUP_ID", "PRIVATE_TIMESHEET_ADMIN_USERS_JSON" ]

@@ -72,6 +72,8 @@ for (const entry of fs.readdirSync(websiteAssets, { recursive: true, withFileTyp
   const relative = path.relative(websiteAssets, filename).split(path.sep).join('/');
   if (!publishedWebsiteImages.has(relative)) fs.rmSync(filename);
 }
+copy('vendor/xlsx-0.20.3.min.js');
+copy('vendor/xlsx-0.20.3.LICENSE');
 copy('data/calendar/events.json');
 
 const rootTransform = (contents) => contents

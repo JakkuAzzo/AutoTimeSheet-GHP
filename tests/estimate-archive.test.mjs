@@ -24,6 +24,10 @@ db.exec(`CREATE TABLE dispatch_queue (record_id TEXT PRIMARY KEY, status TEXT, a
 db.prepare(`INSERT INTO records (record_id, owner_oid, owner_upn, employee_name, kind, action, status, record_date, submitted_at, payload_json, updated_at)
   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run('job-101', 'owner', 'owner@example.test', 'Owner', 'job-cards', 'job-card', 'Open', '2026-01-01', '2026-01-01T00:00:00Z', JSON.stringify({ jobReference: 'JOB-101', company: 'Acme Ltd', xeroInvoiceId: 'provider-invoice-private', invoiceNumber: 'INV-009' }), '2026-01-01T00:00:00Z');
 
+db.exec(await readFile(new URL('../cloudflare-worker/migrations/0004_profile_settings.sql', import.meta.url), 'utf8'));
+// History joins reviewed ownership even for an archive-only request.
+db.exec(await readFile(new URL('../cloudflare-worker/migrations/0072_timesheet_ownership_review.sql', import.meta.url), 'utf8'));
+
 const tableNames = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(({ name }) => name));
 for (const name of ['archive_messages', 'archive_attachments', 'archive_associations']) {
   assert.ok(tableNames.has(name), `migration creates ${name}`);
