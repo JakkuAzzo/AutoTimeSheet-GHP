@@ -521,5 +521,35 @@ try {
  assert.equal(staffSees.status,200,'all-staff enquiry task is visible to staff');
  const outsideSees=await worker.fetch(new Request(`https://example.test/api/records/${conversion.task_id}`,{headers:{authorization:`Bearer ${outsiderToken}`}}),env,{});
  assert.equal(outsideSees.status,403,'task audience excludes other tenant users');
+ // Document uploads must use the same verified directory as task creation.
+ async function importTask(sourceIndex,assignee,actor=staffToken,employeeEmail='assignee@example.test'){
+   const item={kind:'tasks',sourceId:'c'.repeat(64),sourceIndex,data:{
+     employeeEmail,title:'Reviewed task '+sourceIndex,assignee
+   }};
+   const response=await worker.fetch(new Request('https://example.test/api/document-import',{
+     method:'POST',headers:{authorization:'Bearer '+actor,'content-type':'application/json'},
+     body:JSON.stringify({items:[item]})
+   }),env,{});
+   assert.equal(response.status,200);
+   return (await response.json()).results[0];
+ }
+ const imported=await importTask(1,'Assignee');
+ assert.equal(imported.status,'saved',imported.message);
+ const importedRow=db.prepare('SELECT status,payload_json FROM records WHERE record_id=?').get(imported.record_id);
+ const importedTask=JSON.parse(importedRow.payload_json);
+ assert.equal(importedRow.status,'Active');
+ assert.equal(importedTask.taskVisibility,'all_staff');
+ assert.equal(importedTask.assigneeUpn,'assignee@example.test');
+ assert.equal(importedTask.assignee,'Assignee');
+ assert.equal((await importTask(1,'Assignee')).status,'duplicate');
+ assert.equal((await importTask(2,'Unknown Person')).status,'rejected');
+ const outsiderEnv=env.DOCUMENT_IMPORT_DIRECTORY_JSON;
+ env.DOCUMENT_IMPORT_DIRECTORY_JSON=JSON.stringify([{name:'Outside',upn:'outside@example.test'}]);
+ const denied=await importTask(3,'Assignee',outsiderToken,'outside@example.test');
+ assert.equal(denied.status,'rejected');
+ assert.match(denied.message,/restricted to staff/);
+ if(outsiderEnv===undefined)delete env.DOCUMENT_IMPORT_DIRECTORY_JSON;
+ else env.DOCUMENT_IMPORT_DIRECTORY_JSON=outsiderEnv;
+ assert.equal(db.prepare("SELECT count(*) AS n FROM records WHERE kind='tasks' AND record_id LIKE 'document-import-%'").get().n,1);
  console.log('Task visibility authenticated API: PASS');
 } finally {globalThis.fetch=oldFetch;db.close();}

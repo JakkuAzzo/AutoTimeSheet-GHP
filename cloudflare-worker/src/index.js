@@ -1043,6 +1043,13 @@ function upgradeLegacyTaskCreation(body, identity, env) {
   return {...body,payload:{...payload,taskVisibility:'all_staff',assigneeUpn:matches[0]?.upn || '',assignee:matches[0]?.name || ''}};
 }
 
+function validateTaskCreator(body,identity) {
+  const roster = identity.taskStaffUpns || [];
+  if (!roster.length) throw Object.assign(new Error('Task staff directory is not configured'), { status: 503 });
+  if (!roster.includes(identity.taskUpn === undefined ? identity.upn : identity.taskUpn)) throw Object.assign(new Error('Task creation is restricted to staff'), { status: 403 });
+  if (!body.payload || !Object.hasOwn(body.payload, 'taskVisibility')) throw Object.assign(new Error('Task visibility is required'), { status: 400 });
+}
+
 function validatePortalRequestMutation(body, existing = null, identity = null) {
   const request = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
   const payload = request.payload && typeof request.payload === 'object' && !Array.isArray(request.payload) ? request.payload : {};
@@ -9229,7 +9236,11 @@ async function handle(request, env, ctx) {
           if (similar) throw Object.assign(new Error('A similar record already exists; review it before importing.'),{status:409});
         }
         const payload={...normalized.payload,editedBy:identity.upn,editNote:'Imported from a reviewed document.'};
-        const bodyRecord={recordId:id,...normalized,payload};
+        const bodyRecord=upgradeLegacyTaskCreation({recordId:id,...normalized,payload},identity,env);
+        if (normalized.kind==='tasks') {
+          validateTaskCreator(bodyRecord,identity);
+          if (!identity.taskStaffUpns.includes(owner.upn)) throw Object.assign(new Error('Choose a task owner from the staff list'),{status:400});
+        }
         validatePortalRequestMutation(bodyRecord,null,identity);
         const ownerIdentity={...identity,oid:owner.oid,upn:owner.upn,name:owner.name||identity.name,isAdmin:false,isSubmissionAdmin:false,isOperationsAdmin:false};
         const input=normaliseInput(bodyRecord,ownerIdentity,null,env,payPeriods);
@@ -9279,12 +9290,7 @@ async function handle(request, env, ctx) {
     if (/^document-import-/i.test(recordId)) throw Object.assign(new Error('Import record IDs are reserved for the document import workflow'),{status:403});
     const existing = recordId ? await env.DB.prepare('SELECT * FROM records WHERE record_id = ?').bind(recordId).first() : null;
     if (existing && existing.status === 'Deleted') throw Object.assign(new Error('This record has been deleted'), { status: 409 });
-    if (!existing && canonicalKind(body.kind || body.type) === 'tasks') {
-      const roster = identity.taskStaffUpns || [];
-      if (!roster.length) throw Object.assign(new Error('Task staff directory is not configured'), { status: 503 });
-      if (!roster.includes(identity.taskUpn === undefined ? identity.upn : identity.taskUpn)) throw Object.assign(new Error('Task creation is restricted to staff'), { status: 403 });
-      if (!body.payload || !Object.hasOwn(body.payload, 'taskVisibility')) throw Object.assign(new Error('Task visibility is required'), { status: 400 });
-    }
+    if (!existing && canonicalKind(body.kind || body.type) === 'tasks') validateTaskCreator(body,identity);
     const managedCreateRetry = existing && canonicalKind(existing.kind) === 'tasks' && canonicalKind(body.kind) === 'tasks'
       && body.action === 'create_request' && Object.hasOwn(body.payload || {}, 'taskVisibility');
     if (managedCreateRetry) {

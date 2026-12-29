@@ -125,6 +125,11 @@
             apply.addEventListener('click',()=>{candidates=candidates.map(other=>{if(other.kind!=='timesheets'||other.sourceId!==item.sourceId||other.saved||other.locked||other.staged)return other;const copy=Object.assign({},other.data,{employee:item.data.employee||'',employeeEmail:item.data.employeeEmail||''});const updated=root.GMTSubmissionUploadReview.review({file:other.source,sourceId:other.sourceId,recognitionWarning:other.recognitionWarning,rows:[copy],issues:[]})[0];updated.sourceIndex=other.sourceIndex;updated.sourceText=other.sourceText;updated.selected=!!other.selected&&updated.valid;return updated;});draw();});row.append(apply);
           }
         } else if (item.kind) {
+          if (item.kind==='tasks') {
+            const audience=document.createElement('p');
+            audience.textContent='All staff can see imported tasks. Choose a staff member as the assignee or leave it blank.';
+            row.append(audience);
+          }
           const definitions={tasks:[['title','Title'],['jobReference','Job reference'],['assignee','Assignee'],['due','Due date'],['priority','Priority']],calendar:[['title','Title'],['date','Date'],['type','Event type'],['notes','Notes']],enquiries:[['customerName','Customer name'],['customerEmail','Customer email'],['customerPhone','Customer phone'],['requestType','Request type'],['message','Message']], 'job-cards':[['jobReference','Job reference'],['description','Description'],['client','Client'],['site','Site'],['engineer','Engineer'],['cardType','Card type']], estimates:[['number','Estimate number'],['date','Date'],['company','Company'],['attention','Attention'],['email','Client email'],['validity','Validity'],['preparedBy','Prepared by'],['reference','Reference'],['opening','Opening'],['terms','Terms'],['vatRate','VAT rate'],['subtotal','Subtotal'],['vat','VAT amount'],['total','Total']],invoices:[['invoiceNumber','Invoice number'],['date','Date'],['currency','Currency'],['total','Total'],['company','Company'],['reference','Reference']]};
           const fields=[['employeeEmail','Employee email']].concat(definitions[item.kind] || []);
           fields.forEach(function (field) {
