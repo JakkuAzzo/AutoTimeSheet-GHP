@@ -1,18 +1,12 @@
 name: Deploy Cloudflare Portal Worker
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'cloudflare-worker/**'
-      - 'tests/xero-integration-contract.mjs'
-      - 'tests/xero-status-health.test.mjs'
-      - 'tests/receivables-cell-records.test.mjs'
-      - 'tests/receivables.test.cjs'
-      - 'package.json'
-      - 'package-lock.json'
-      - '.github/workflows/deploy-cloudflare-worker.yml'
   workflow_dispatch:
+    inputs:
+      approved_sha:
+        description: Full main commit ID approved for this release
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -24,9 +18,17 @@ concurrency:
 jobs:
   deploy:
     name: Test and deploy production portal API
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.approved_sha == github.sha
+    environment: production
     runs-on: ubuntu-latest
     steps:
+      - name: Verify exact release ref and commit
+        shell: bash
+        env:
+          APPROVED_SHA: ${{ inputs.approved_sha }}
+        run: |
+          test "$GITHUB_REF" = "refs/heads/main" && test "$GITHUB_SHA" = "$APPROVED_SHA"
+
       - name: Check out repository
         uses: actions/checkout@v6
 
