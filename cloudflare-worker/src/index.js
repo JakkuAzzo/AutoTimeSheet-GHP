@@ -1043,6 +1043,11 @@ function upgradeLegacyTaskCreation(body, identity, env) {
   return {...body,payload:{...payload,taskVisibility:'all_staff',assigneeUpn:matches[0]?.upn || '',assignee:matches[0]?.name || ''}};
 }
 
+async function resolveActiveTaskDirectory(identity,env) {
+  try { applyTaskDirectory(identity, await loadTaskDirectory(env, () => sharePointGraphToken(env))); }
+  catch (_) { identity.taskDirectoryVerified = false; identity.taskUpn = ''; identity.taskStaffUpns = []; }
+}
+
 function validateTaskCreator(body,identity) {
   const roster = identity.taskStaffUpns || [];
   if (!roster.length) throw Object.assign(new Error('Task staff directory is not configured'), { status: 503 });
@@ -8728,8 +8733,7 @@ async function handle(request, env, ctx) {
   // access. A directory outage fails task access closed, without changing
   // authorization for unrelated portal records.
   if (env.TASK_DIRECTORY_FROM_ENTRA === 'true' && (url.pathname.startsWith('/api/tasks/') || url.pathname === '/api/history' || url.pathname === '/api/records' || url.pathname.startsWith('/api/records/'))) {
-    try { applyTaskDirectory(identity, await loadTaskDirectory(env, () => sharePointGraphToken(env))); }
-    catch (_) { identity.taskDirectoryVerified = false; identity.taskUpn = ''; identity.taskStaffUpns = []; }
+    await resolveActiveTaskDirectory(identity,env);
   }
   if (!env.DB) throw Object.assign(new Error('Protected storage is not configured'), { status: 503 });
 
@@ -9180,6 +9184,11 @@ async function handle(request, env, ctx) {
     // Import-only identities do not add contractors to attendance expectations.
     // Each target must still resolve to a trusted OID in the database or Entra.
     const roster=documentImportRoster(env);
+    // Isolate the task audience from other records in a mixed import.
+    const taskActor={...identity};
+    if (env.TASK_DIRECTORY_FROM_ENTRA==='true' && body.items.some(item=>item?.kind==='tasks')) {
+      await resolveActiveTaskDirectory(taskActor,env);
+    }
     const results=[];
     let timesheetHistory;
     for (const candidate of body.items) {
@@ -9236,13 +9245,17 @@ async function handle(request, env, ctx) {
           if (similar) throw Object.assign(new Error('A similar record already exists; review it before importing.'),{status:409});
         }
         const payload={...normalized.payload,editedBy:identity.upn,editNote:'Imported from a reviewed document.'};
-        const bodyRecord=upgradeLegacyTaskCreation({recordId:id,...normalized,payload},identity,env);
+        const actor=normalized.kind==='tasks' ? taskActor : identity;
+        const bodyRecord=upgradeLegacyTaskCreation({recordId:id,...normalized,payload},actor,env);
         if (normalized.kind==='tasks') {
-          validateTaskCreator(bodyRecord,identity);
-          if (!identity.taskStaffUpns.includes(owner.upn)) throw Object.assign(new Error('Choose a task owner from the staff list'),{status:400});
+          validateTaskCreator(bodyRecord,actor);
+          const verifiedOwner=env.TASK_DIRECTORY_FROM_ENTRA==='true'
+            ? actor.taskDirectory?.some(person=>person.upn===owner.upn && person.oid===String(owner.oid).toLowerCase())
+            : actor.taskStaffUpns.includes(owner.upn);
+          if (!verifiedOwner) throw Object.assign(new Error('Choose a task owner from the staff list'),{status:400});
         }
-        validatePortalRequestMutation(bodyRecord,null,identity);
-        const ownerIdentity={...identity,oid:owner.oid,upn:owner.upn,name:owner.name||identity.name,isAdmin:false,isSubmissionAdmin:false,isOperationsAdmin:false};
+        validatePortalRequestMutation(bodyRecord,null,actor);
+        const ownerIdentity={...actor,oid:owner.oid,upn:owner.upn,name:owner.name||identity.name,isAdmin:false,isSubmissionAdmin:false,isOperationsAdmin:false};
         const input=normaliseInput(bodyRecord,ownerIdentity,null,env,payPeriods);
         input.payloadJson=JSON.stringify({...JSON.parse(input.payloadJson),importSourceId:candidate.sourceId,importSourceIndex:candidate.sourceIndex,importSourceName:text(candidate.source,'',240),importedBy:identity.upn});
         try {

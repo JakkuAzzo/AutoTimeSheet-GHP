@@ -516,20 +516,21 @@ try {
  const outage=(await (await worker.fetch(new Request(spLinkUrl,{headers:delegatedHeaders}),env,{})).json());
  assert.equal(outage.links.length,0);assert.equal(outage.some_unavailable,true,'provider failure never shows stale source details');
  globalThis.fetch=originalMockFetch;
+ const importDirectoryEnv={...env,TASK_DIRECTORY_FROM_ENTRA:'true'};
  delete env.SHAREPOINT_SITE_ID;delete env.SHAREPOINT_DRIVE_ID;delete env.SHAREPOINT_TIMESHEET_LIST_ID;delete env.SHAREPOINT_GRAPH_CLIENT_ID;delete env.SHAREPOINT_GRAPH_CLIENT_SECRET;
  const staffSees=await worker.fetch(new Request(`https://example.test/api/records/${conversion.task_id}`,{headers:{authorization:`Bearer ${staffToken}`}}),env,{});
  assert.equal(staffSees.status,200,'all-staff enquiry task is visible to staff');
  const outsideSees=await worker.fetch(new Request(`https://example.test/api/records/${conversion.task_id}`,{headers:{authorization:`Bearer ${outsiderToken}`}}),env,{});
  assert.equal(outsideSees.status,403,'task audience excludes other tenant users');
  // Document uploads must use the same verified directory as task creation.
- async function importTask(sourceIndex,assignee,actor=staffToken,employeeEmail='assignee@example.test'){
+ async function importTask(sourceIndex,assignee,actor=staffToken,employeeEmail='assignee@example.test',settings=env){
    const item={kind:'tasks',sourceId:'c'.repeat(64),sourceIndex,data:{
      employeeEmail,title:'Reviewed task '+sourceIndex,assignee
    }};
    const response=await worker.fetch(new Request('https://example.test/api/document-import',{
      method:'POST',headers:{authorization:'Bearer '+actor,'content-type':'application/json'},
      body:JSON.stringify({items:[item]})
-   }),env,{});
+   }),settings,{});
    assert.equal(response.status,200);
    return (await response.json()).results[0];
  }
@@ -551,5 +552,32 @@ try {
  if(outsiderEnv===undefined)delete env.DOCUMENT_IMPORT_DIRECTORY_JSON;
  else env.DOCUMENT_IMPORT_DIRECTORY_JSON=outsiderEnv;
  assert.equal(db.prepare("SELECT count(*) AS n FROM records WHERE kind='tasks' AND record_id LIKE 'document-import-%'").get().n,1);
+ // Entra mode must never silently fall back to a static roster.
+ const unavailable=await importTask(4,'Assignee',staffToken,'assignee@example.test',{...env,TASK_DIRECTORY_FROM_ENTRA:'true'});
+ assert.equal(unavailable.status,'rejected');
+ const mixed=await worker.fetch(new Request('https://example.test/api/document-import',{
+   method:'POST',headers:{authorization:'Bearer '+staffToken,'content-type':'application/json'},
+   body:JSON.stringify({items:[
+     {kind:'tasks',sourceId:'d'.repeat(64),sourceIndex:0,data:{employeeEmail:'assignee@example.test',title:'Held during directory outage'}},
+     {kind:'enquiries',sourceId:'d'.repeat(64),sourceIndex:1,data:{employeeEmail:'assignee@example.test',customerName:'Example',message:'Independent enquiry'}}
+   ]})
+ }),{...env,TASK_DIRECTORY_FROM_ENTRA:'true'},{});
+ assert.deepEqual((await mixed.json()).results.map(item=>item.status),['rejected','saved']);
+ let directoryReads=0;
+ globalThis.fetch=async (url,options)=>{
+   if(String(url).includes('/oauth2/v2.0/token'))return Response.json({access_token:'synthetic-token',expires_in:3600});
+   if(String(url).includes('/v1.0/users?')){
+     directoryReads++;
+     return Response.json({value:[{id:'assignee',userPrincipalName:'assignee@example.test',displayName:'Directory Person',accountEnabled:true}]});
+   }
+   return originalMockFetch(url,options);
+ };
+ const fromDirectory=await importTask(5,'Directory Person',staffToken,'assignee@example.test',importDirectoryEnv);
+ assert.equal(fromDirectory.status,'saved',fromDirectory.message);
+ assert.equal(directoryReads,1);
+ const directoryTask=JSON.parse(db.prepare('SELECT payload_json FROM records WHERE record_id=?').get(fromDirectory.record_id).payload_json);
+ assert.equal(directoryTask.assigneeUpn,'assignee@example.test');
+ assert.equal(directoryTask.assignee,'Directory Person');
+ assert.equal((await importTask(6,'Assignee',staffToken,'assignee@example.test',importDirectoryEnv)).status,'rejected');
  console.log('Task visibility authenticated API: PASS');
 } finally {globalThis.fetch=oldFetch;db.close();}
