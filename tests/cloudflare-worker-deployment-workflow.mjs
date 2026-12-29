@@ -6,11 +6,28 @@ import { fileURLToPath } from 'node:url';
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const workflow = fs.readFileSync(path.join(repo, '.github', 'workflows', 'deploy-cloudflare-worker.yml'), 'utf8');
 
-assert.doesNotMatch(workflow, /^  (push|pull_request|schedule|workflow_run):/m);
-assert.match(workflow, /approved_sha:[\s\S]*required: true/);
-assert.ok(workflow.includes("if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.approved_sha == github.sha"));
-assert.match(workflow, /^    environment: production$/m);
-assert.match(workflow, /workflow_dispatch:/);
+const triggers = workflow.split('\non:\n')[1].split('\npermissions:')[0];
+assert.deepEqual(triggers.match(/^  \S.*$/gm), ['  workflow_dispatch:']);
+assert.match(triggers, /^      approved_sha:\n(?:        description: .*\n)?        required: true\n        type: string$/m);
+const jobs = workflow.split('\njobs:\n')[1];
+assert.deepEqual(jobs.match(/^  \S.*$/gm), ['  deploy:']);
+const [settings, steps] = jobs.split('\n    steps:\n');
+assert.ok(settings.includes("    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.approved_sha == github.sha"));
+assert.match(settings, /^    environment: production$/m);
+
+// Require exact, case-sensitive comparisons before checkout or any provider action.
+const guard = 'test "$GITHUB_REF" = "refs/heads/main" && test "$GITHUB_SHA" = "$APPROVED_SHA"';
+assert.ok(steps.startsWith([
+  '      - name: Verify exact release ref and commit',
+  '        shell: bash',
+  '        env:',
+  '          APPROVED_SHA: ${{ inputs.approved_sha }}',
+  '        run: |',
+  '          ' + guard,
+  '',
+  '      - name: Check out repository',
+  '        uses: actions/checkout@v6\n'
+].join('\n')), 'the exact release check must be the first step');
 assert.match(workflow, /cloudflare\/wrangler-action@v4/);
 assert.match(workflow, /secrets\.CLOUDFLARE_API_TOKEN/);
 assert.match(workflow, /vars\.CLOUDFLARE_ACCOUNT_ID/);
