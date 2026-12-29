@@ -6,9 +6,11 @@ import { fileURLToPath } from 'node:url';
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const workflow = fs.readFileSync(path.join(repo, '.github', 'workflows', 'deploy-cloudflare-worker.yml'), 'utf8');
 
-assert.match(workflow, /push:\s*\n\s+branches:\s*\[main\]/);
+assert.doesNotMatch(workflow, /^  (push|pull_request|schedule|workflow_run):/m);
+assert.match(workflow, /approved_sha:[\s\S]*required: true/);
+assert.ok(workflow.includes("if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.approved_sha == github.sha"));
+assert.match(workflow, /^    environment: production$/m);
 assert.match(workflow, /workflow_dispatch:/);
-assert.match(workflow, /cloudflare-worker\/\*\*|paths:/);
 assert.match(workflow, /cloudflare\/wrangler-action@v4/);
 assert.match(workflow, /secrets\.CLOUDFLARE_API_TOKEN/);
 assert.match(workflow, /vars\.CLOUDFLARE_ACCOUNT_ID/);
