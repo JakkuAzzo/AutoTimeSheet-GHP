@@ -485,8 +485,8 @@
     dialogDate.textContent = day;
     var period = helper && typeof helper.periodForDate === "function" ? helper.periodForDate(day) : null;
     dialogNote.textContent = period
-      ? "Choose an action for this date. New timesheet entries are always accepted and filed to the " + period.key + " pay-month workbook. Cycle start: " + period.start + ". Cycle end: " + (period.cycleEnd || period.end) + ". Payroll Friday: " + (period.payrollFriday || period.payrollEnd || period.end) + "."
-      : "Choose an action for this date. New timesheet entries are accepted and routed to the matching pay-month workbook automatically.";
+      ? "This date belongs to pay month " + period.key + ". Cycle start: " + period.start + ". Cycle end: " + (period.cycleEnd || period.end) + ". Payroll Friday: " + (period.payrollFriday || period.payrollEnd || period.end) + ". Check Submitted documents for the status of each timesheet."
+      : "Choose an action for this date. Check the pay month and each timesheet's status in Submitted documents.";
     timesheetLink.href = href("/timesheets/create.html", { day: day }, "#day-" + day);
     if (selectedEntry) selectEntry(day, selectedEntry);
     else {
