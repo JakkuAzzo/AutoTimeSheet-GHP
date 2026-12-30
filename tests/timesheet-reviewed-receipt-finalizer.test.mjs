@@ -10,7 +10,7 @@ const item={driveId:'drive',itemId:'book',parentId:'parent',fileName:'GMT Timesh
 const env={DB:{},SHAREPOINT_DRIVE_ID:'drive'};
 function harness(){
  const calls=[];
- const deps={readSource:async()=>{calls.push('source');return {...source};},readOutcome:async()=>{calls.push('outcome');return {...outcome};},
+ const deps={withProviderFence:async (_pin,work)=>work(),readSource:async()=>{calls.push('source');return {...source};},readOutcome:async()=>{calls.push('outcome');return {...outcome};},
   adapter:{readDestinationMetadata:async()=>{calls.push('metadata');return {...item};},verifyDestinationWorkbook:async value=>{calls.push('readback');assert.equal(value.recordJson,json);return {verified:true,verificationDigest:outcome.verificationDigest};}},
   complete:async (b,e)=>{calls.push('complete');assert.equal(b.sourceBase64,source.sourceBase64);assert.equal(e.verificationDigest,outcome.verificationDigest);return true;}};
  return {deps,calls};
@@ -64,4 +64,10 @@ test('missing real provider configuration fails closed before receipt completion
  const h=harness();delete h.deps.adapter;
  await assert.rejects(finalizeReviewedWorkbookReceipt(env,binding,h.deps));
  assert.ok(!h.calls.includes('complete'));
+});
+
+test('without a provider fence no workbook read or receipt completion occurs',async()=>{
+ const h=harness();delete h.deps.withProviderFence;
+ await assert.rejects(finalizeReviewedWorkbookReceipt(env,binding,h.deps),conflict);
+ assert.ok(!h.calls.includes('metadata'));assert.ok(!h.calls.includes('readback'));assert.ok(!h.calls.includes('complete'));
 });

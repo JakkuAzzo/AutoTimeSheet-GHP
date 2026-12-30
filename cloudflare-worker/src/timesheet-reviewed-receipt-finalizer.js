@@ -53,6 +53,11 @@ export async function finalizeReviewedWorkbookReceipt(env,binding,deps={}){
  const outcome=await (deps.readOutcome||((value,id)=>publishedOutcome(env,value,id)))(binding,before.recordId);
  const driveId=String(env.SHAREPOINT_DRIVE_ID||'');
  if(!ID.test(driveId)||!ID.test(String(outcome?.parentId||''))||!ID.test(String(outcome?.workbookId||''))||!etag(outcome?.eTag)||!SHA.test(outcome?.verificationDigest||''))throw unavailable();
+ // Completion requires an independently implemented provider fence that stays
+ // effective through the database commit. No production fence is configured.
+ // A metadata recheck alone cannot close the provider/database race.
+ if(typeof deps.withProviderFence!=='function')throw unavailable();
+ return deps.withProviderFence({driveId,itemId:outcome.workbookId,eTag:outcome.eTag},async()=>{
  const adapter=deps.adapter||realAdapter(env,binding,{employeeUpn:upn});
  if(typeof adapter?.readDestinationMetadata!=='function'||typeof adapter?.verifyDestinationWorkbook!=='function')throw unavailable();
  const item=await adapter.readDestinationMetadata({driveId,itemId:outcome.workbookId});
@@ -66,4 +71,5 @@ export async function finalizeReviewedWorkbookReceipt(env,binding,deps={}){
  const complete=deps.complete||((value,result)=>completeDirectReceipt(env,value,result));
  if(await complete({...binding,sourceBase64:before.sourceBase64},evidence)!==true)throw unavailable();
  return {completed:true,recordId:before.recordId,generation:binding.generation,workbookId:outcome.workbookId};
+ });
 }
