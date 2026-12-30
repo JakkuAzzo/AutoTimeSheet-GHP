@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {verifyPrivateTimesheetParent,ensurePrivateTimesheetFolder,verifyPrivateTimesheetWorkbook} from '../cloudflare-worker/src/private-timesheet-access.js';
+import {verifyPrivateTimesheetParent,ensurePrivateTimesheetFolder,verifyPrivateTimesheetWorkbook,verifyPrivateCandidatePermissionListing} from '../cloudflare-worker/src/private-timesheet-access.js';
 
 const admin='11111111-1111-4111-8111-111111111111',owner='22222222-2222-4222-8222-222222222222';
 const context={adminGroupId:admin,siteOwnerGroupId:owner,siteOwnerSharePointGroupId:'3',siteOwnerSharePointGroupResourceId:'site_group_resource_3'};
@@ -41,4 +41,13 @@ test('the owner exception fails closed for altered roles, sharing links or extra
   }
   assert.throws(()=>verifyPrivateTimesheetParent(context,[adminGrant(),siteOwnerGrant()]),/could not be verified/);
   assert.throws(()=>verifyPrivateTimesheetParent(context,[ownerGrant(),siteOwnerGrant()]),/could not be verified/);
+});
+test('workbook readback requires the pinned group plus the original employee and admin grants',()=>{
+  const employee='33333333-3333-4333-8333-333333333333',writer='44444444-4444-4444-8444-444444444444';
+  const policy={...context,employeeId:employee,employeeUpn:'employee@example.test',stagingWriterId:writer};
+  const employeeGrant={roles:['write'],grantedToV2:{user:{id:employee}}};
+  const grants=[adminGrant(),ownerGrant(),siteOwnerGrant(),employeeGrant];
+  assert.doesNotThrow(()=>verifyPrivateCandidatePermissionListing(policy,grants,{}));
+  assert.throws(()=>verifyPrivateCandidatePermissionListing({...policy,siteOwnerSharePointGroupId:''},grants,{}),/could not be verified/);
+  assert.throws(()=>verifyPrivateCandidatePermissionListing(policy,[...grants,{roles:['write'],grantedToV2:{user:{id:writer}}}],{}),/could not be verified/);
 });

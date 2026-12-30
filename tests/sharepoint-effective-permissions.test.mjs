@@ -73,6 +73,19 @@ test('combines provider readback with graph ACL checks for the exact item and ve
  assert.equal((await policy.verifyStagingWriterExclusion(context)).verified,true);
  await assert.rejects(()=>policy.verifyStagingWriterExclusion({...context,eTag:'other'}));
 });
+test('pinned site-owner identity cannot bypass independent writer exclusion',async()=>{
+ const admin='77777777-7777-4777-8777-777777777777',owner='88888888-8888-4888-8888-888888888888';
+ const settings={adminGroupId:admin,siteOwnerGroupId:owner,siteOwnerSharePointGroupId:'3',siteOwnerSharePointGroupResourceId:'site_group_resource_3',
+  employeeId:employee.id,employeeUpn:employee.userPrincipalName,stagingWriterId:writer.id,stagingWriterUpn:writer.userPrincipalName,
+  directoryRequest:async()=>({ok:true,json:async()=>({value:[]})})};
+ const policy=createGraphWorkbookPermissionPolicy(settings);
+ const context={...settings,driveId:'drive',itemId:'book',adminUsers:[],permissionSnapshotHash:'a'.repeat(64),
+  permissions:[{roles:['write'],grantedToV2:{user:{id:employee.id}}}]};
+ assert.equal((await policy.verifyEffectiveAccess(context)).verified,true);
+ await assert.rejects(()=>policy.verifyStagingWriterExclusion(context));
+ await assert.rejects(()=>policy.verifyEffectiveAccess({...context,siteOwnerSharePointGroupId:'4'}));
+ assert.throws(()=>createGraphWorkbookPermissionPolicy({...settings,siteOwnerSharePointGroupResourceId:''}));
+});
 test('configured provider fails closed with partial settings or wrong SharePoint host',()=>{
  const graph=async()=>{},directory=async()=>{};
  assert.equal(createConfiguredSharePointWriterCheck({},graph,directory),undefined);

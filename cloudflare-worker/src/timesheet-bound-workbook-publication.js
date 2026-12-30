@@ -83,6 +83,7 @@ export function createConfiguredSharePointWriterCheck(env,graphRequest,directory
 export function createBoundWorkbookPermissionPolicy(env,employeeId,employeeUpn,directoryRequest,verifyWriterEffectiveAccess){
  return createGraphWorkbookPermissionPolicy({directoryRequest,
   adminGroupId:env.PRIVATE_TIMESHEET_ADMIN_GROUP_ID,siteOwnerGroupId:env.PRIVATE_TIMESHEET_SITE_OWNER_GROUP_ID,
+  siteOwnerSharePointGroupId:env.PRIVATE_TIMESHEET_SHAREPOINT_OWNER_PRINCIPAL_ID,siteOwnerSharePointGroupResourceId:env.PRIVATE_TIMESHEET_SHAREPOINT_OWNER_RESOURCE_ID,
   employeeId,employeeUpn,verifyWriterEffectiveAccess,stagingWriterId:env.TIMESHEET_WORKBOOK_STAGING_WRITER_OID,
   stagingWriterUpn:env.TIMESHEET_WORKBOOK_STAGING_WRITER_UPN,
   adminUsers:parsePrivateTimesheetAdminUsers(env.PRIVATE_TIMESHEET_ADMIN_USERS_JSON)});
