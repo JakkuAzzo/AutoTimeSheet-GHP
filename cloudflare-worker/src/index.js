@@ -1899,7 +1899,8 @@ async function verifyPrivateTimesheetDestination(env,record) {
     async permissions(id){const response=await privateFolderRead(env,`/items/${encodeURIComponent(id)}/permissions`);if(!response.ok)throw new Error('Private folder permissions could not be read');const body=await response.json();if(body['@odata.nextLink'])throw new Error('Private folder permissions were incomplete');return body.value;}
   };
   const adminUsers=parsePrivateTimesheetAdminUsers(env.PRIVATE_TIMESHEET_ADMIN_USERS_JSON);
-  const folder=await ensurePrivateTimesheetFolder({adminGroupId:env.PRIVATE_TIMESHEET_ADMIN_GROUP_ID,adminUsers,employeeId:user?.id,employeeUpn:upn,siteOwnerGroupId:env.PRIVATE_TIMESHEET_SITE_OWNER_GROUP_ID,parentId:parent.id},io);
+  const folder=await ensurePrivateTimesheetFolder({adminGroupId:env.PRIVATE_TIMESHEET_ADMIN_GROUP_ID,adminUsers,employeeId:user?.id,employeeUpn:upn,siteOwnerGroupId:env.PRIVATE_TIMESHEET_SITE_OWNER_GROUP_ID,parentId:parent.id,
+    siteOwnerSharePointGroupId:env.PRIVATE_TIMESHEET_SHAREPOINT_OWNER_PRINCIPAL_ID,siteOwnerSharePointGroupResourceId:env.PRIVATE_TIMESHEET_SHAREPOINT_OWNER_RESOURCE_ID},io);
   await checkParent();
   return {...folder,employeeId:user.id,employeeUpn:upn,parentId:parent.id};
 }
@@ -1926,7 +1927,8 @@ async function verifyPrivateWorkbookDestination(env,folder,record,month){
       async content(){const response=await graphSharePointRequest(env,`/items/${encodeURIComponent(id)}/content`);if(!response.ok)throw new Error('Private workbook read-back failed');return readDocumentBytes(response,100000);}
     });}
   };
-  const context={rootId:folder.id,parentId:folder.parentId,employeeId:folder.employeeId,employeeUpn:folder.employeeUpn,adminGroupId:env.PRIVATE_TIMESHEET_ADMIN_GROUP_ID,adminUsers:parsePrivateTimesheetAdminUsers(env.PRIVATE_TIMESHEET_ADMIN_USERS_JSON),siteOwnerGroupId:env.PRIVATE_TIMESHEET_SITE_OWNER_GROUP_ID,employeeName:record.employee_name,payMonth:month};
+  const context={rootId:folder.id,parentId:folder.parentId,employeeId:folder.employeeId,employeeUpn:folder.employeeUpn,adminGroupId:env.PRIVATE_TIMESHEET_ADMIN_GROUP_ID,adminUsers:parsePrivateTimesheetAdminUsers(env.PRIVATE_TIMESHEET_ADMIN_USERS_JSON),siteOwnerGroupId:env.PRIVATE_TIMESHEET_SITE_OWNER_GROUP_ID,employeeName:record.employee_name,payMonth:month,
+    siteOwnerSharePointGroupId:env.PRIVATE_TIMESHEET_SHAREPOINT_OWNER_PRINCIPAL_ID,siteOwnerSharePointGroupResourceId:env.PRIVATE_TIMESHEET_SHAREPOINT_OWNER_RESOURCE_ID};
   const verified=await (env.TIMESHEET_WORKBOOK_PROVISIONING_ENABLED==='true'?ensurePrivateTimesheetWorkbook(context,io):verifyPrivateTimesheetWorkbook(context,io));
   if(typeof verified.eTag!=='string'||!verified.eTag||verified.eTag.length>500||/[\x00-\x1f\x7f]/.test(verified.eTag))throw new Error('Private workbook version could not be pinned');
   return verified;

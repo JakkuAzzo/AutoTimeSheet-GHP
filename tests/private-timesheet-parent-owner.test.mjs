@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {verifyPrivateTimesheetParent} from '../cloudflare-worker/src/private-timesheet-access.js';
+import {verifyPrivateTimesheetParent,ensurePrivateTimesheetFolder,verifyPrivateTimesheetWorkbook} from '../cloudflare-worker/src/private-timesheet-access.js';
 
 const admin='11111111-1111-4111-8111-111111111111',owner='22222222-2222-4222-8222-222222222222';
 const context={adminGroupId:admin,siteOwnerGroupId:owner,siteOwnerSharePointGroupId:'3',siteOwnerSharePointGroupResourceId:'site_group_resource_3'};
@@ -13,6 +13,25 @@ test('a pinned SharePoint site-owner entry is accepted alongside the required gr
   assert.doesNotThrow(()=>check(context,siteOwnerGrant()));
   assert.throws(()=>check({...context,siteOwnerSharePointGroupId:''},siteOwnerGrant()),/could not be verified/);
   assert.throws(()=>check({...context,siteOwnerSharePointGroupResourceId:'other_resource'},siteOwnerGrant()),/could not be verified/);
+});
+test('employee folder and workbook accept only the pinned owner entry and retain employee isolation',async()=>{
+  const employee='33333333-3333-4333-8333-333333333333',other='44444444-4444-4444-8444-444444444444';
+  const userGrant=id=>({roles:['write'],grantedToV2:{user:{id}}});
+  let grants=[adminGrant(),ownerGrant(),siteOwnerGrant(),userGrant(employee)];
+  const folderContext={...context,employeeId:employee,employeeUpn:'employee@example.test',parentId:'parent'};
+  const io={verifyParent:async()=>{},find:async()=>({id:'root',folder:{},parentReference:{id:'parent'}}),wasCreatedByApp:async()=>true,permissions:async()=>grants};
+  assert.equal((await ensurePrivateTimesheetFolder(folderContext,io)).id,'root');
+  await assert.rejects(ensurePrivateTimesheetFolder({...folderContext,siteOwnerSharePointGroupId:''},io),/could not be verified/);
+  grants=[...grants,userGrant(other)];
+  await assert.rejects(ensurePrivateTimesheetFolder(folderContext,io),/could not be verified/);
+  grants=[adminGrant(),ownerGrant(),siteOwnerGrant(),userGrant(employee)];
+  const workbookContext={...folderContext,rootId:'root',payMonth:'2026-12',employeeName:'Employee'};
+  const workbookIo={verifyParent:async()=>{},metadata:async()=>({id:'root',folder:{},parentReference:{id:'parent'}}),permissions:async()=>grants,
+    findChild:async(parent,name)=>parent==='root'?{id:'month',name:'2026-12',folder:{},parentReference:{id:'root'}}:
+      {id:'book',name,file:{mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'},parentReference:{id:'month'},eTag:'v1'}};
+  assert.equal((await verifyPrivateTimesheetWorkbook(workbookContext,workbookIo)).workbookId,'book');
+  grants=[...grants,{roles:['write'],link:{scope:'organization'}}];
+  await assert.rejects(verifyPrivateTimesheetWorkbook(workbookContext,workbookIo),/could not be verified/);
 });
 test('the owner exception fails closed for altered roles, sharing links or extra identities',()=>{
   for(const mutate of [p=>p.roles=['write'],p=>p.link={scope:'organization'},p=>p.grantedToV2.user={id:'other'},

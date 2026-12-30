@@ -50,7 +50,7 @@ function identities(permission,employeeUpn,admin,employee,owner,adminUsers=[]){
   }
   return [...new Set(grants.flatMap(grant=>[grant.user?.id,grant.group?.id]).filter(Boolean).map(value=>String(value).toLowerCase()))];
 }
-export async function ensurePrivateTimesheetFolder({adminGroupId,adminUsers=[],employeeId,employeeUpn,siteOwnerGroupId,parentId},io){
+export async function ensurePrivateTimesheetFolder({adminGroupId,adminUsers=[],employeeId,employeeUpn,siteOwnerGroupId,parentId,siteOwnerSharePointGroupId,siteOwnerSharePointGroupResourceId},io){
   const admin=String(adminGroupId||'').toLowerCase(),employee=String(employeeId||'').toLowerCase();
   const owner=String(siteOwnerGroupId||'').toLowerCase(),upn=String(employeeUpn||'').trim().toLowerCase();
   const parent=String(parentId||'');
@@ -64,7 +64,7 @@ export async function ensurePrivateTimesheetFolder({adminGroupId,adminUsers=[],e
   else if(!folder?.id||!await io.wasCreatedByApp(folder.id,employee,admin))throw denied();
   if(!folder.id||!folder.folder||folder.parentReference?.id!==parent)throw denied();
   const permissions=await io.permissions(folder.id);
-  if(!permissionsArePrivate(permissions,admin,employee,owner,upn,true,adminUsers))throw denied();
+  if(!permissionsArePrivate(permissions,admin,employee,owner,upn,true,adminUsers,{siteOwnerSharePointGroupId,siteOwnerSharePointGroupResourceId}))throw denied();
   await io.verifyParent(parent);
   return {id:folder.id,path};
 }
@@ -98,11 +98,15 @@ export async function verifyPinnedInheritedParent(context,parentId,anchorId,io){
     verifyPrivateTimesheetParent(context,await io.permissions(parentId),{inheritedFromIds:['',anchorId]});
   }
 }
-function permissionsArePrivate(permissions,admin,employee,owner,upn,allowInherited=false,adminUsers=[]){
+function permissionsArePrivate(permissions,admin,employee,owner,upn,allowInherited=false,adminUsers=[],context={}){
   if(!Array.isArray(permissions)||!permissions.length)return false;
   const adminIds=adminUsers.map(user=>String(user.id).toLowerCase());
   const allowed=new Set([admin,employee,...adminIds,...(owner?[owner]:[])]),seen=new Set(),writable=new Set();
   for(const permission of permissions){
+    if(pinnedSharePointOwner(permission,context)){
+      if(permission?.link||(!allowInherited&&permission?.inheritedFrom)||!Array.isArray(permission.roles)||permission.roles.length!==1||permission.roles[0]!=='owner')return false;
+      continue;
+    }
     const ids=identities(permission,upn,admin,employee,owner,adminUsers);
     if(permission?.link||(!allowInherited&&permission?.inheritedFrom)||!ids?.length||ids.some(id=>!allowed.has(id))||!Array.isArray(permission.roles)||!permission.roles.length)return false;
     if(ids.includes(owner)){if(!owner||ids.length!==1||permission.roles.some(role=>role!=='owner'))return false;}
@@ -127,7 +131,7 @@ export function verifyPrivateCandidatePermissionListing(context,permissions,expe
   if(![admin,employee,owner,writer].every(id=>UUID.test(id))||new Set([admin,employee,owner,writer]).size!==4||
      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(upn)||!Array.isArray(permissions)||permissions.length>100||
      adminUsers.some(user=>String(user?.id||'').toLowerCase()===writer)||
-     !permissionsArePrivate(permissions,admin,employee,owner,upn,true,adminUsers))throw denied();
+     !permissionsArePrivate(permissions,admin,employee,owner,upn,true,adminUsers,context))throw denied();
 }
 
 // Verify exact direct ancestry and each item's effective permission listing.
@@ -158,7 +162,7 @@ async function checkWorkbookParent(context,io,root){
 async function verifyWorkbook(context,io,pinned=null){
   const {admin,employee,owner,upn,root,month,fileName:logicalName,adminUsers}=workbookContext(context);
   const fileName=pinned?.fileName||logicalName;
-  const check=async(id,inherited)=>{const grants=await io.permissions(id);if(!permissionsArePrivate(grants,admin,employee,owner,upn,inherited,adminUsers))throw denied();};
+  const check=async(id,inherited)=>{const grants=await io.permissions(id);if(!permissionsArePrivate(grants,admin,employee,owner,upn,inherited,adminUsers,context))throw denied();};
   const inheritedRoot=await checkWorkbookParent(context,io,root);
   await check(root,inheritedRoot);
   const folder=await io.findChild(root,month);
@@ -187,7 +191,7 @@ export async function verifyPrivateTimesheetWorkbook(context,io){return verifyWo
 // workbook. Ambiguous attempts deliberately remain reserved for review.
 export async function ensurePrivateTimesheetWorkbook(context,io){
   const {admin,employee,owner,upn,root,month,fileName,adminUsers}=workbookContext(context);
-  const check=async(id,inherited)=>{if(!permissionsArePrivate(await io.permissions(id),admin,employee,owner,upn,inherited,adminUsers))throw denied();};
+  const check=async(id,inherited)=>{if(!permissionsArePrivate(await io.permissions(id),admin,employee,owner,upn,inherited,adminUsers,context))throw denied();};
   const inheritedRoot=await checkWorkbookParent(context,io,root);
   await check(root,inheritedRoot);
   const marker=await io.getMarker(employee,month);
