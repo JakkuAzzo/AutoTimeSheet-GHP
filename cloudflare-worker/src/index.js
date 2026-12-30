@@ -5696,10 +5696,14 @@ async function dispatchQueued(env, options = {}) {
   const timestamp = options.now || now();
   const limit = Math.min(Math.max(Number(options.limit || MAX_QUEUE_BATCH), 1), MAX_QUEUE_BATCH);
   const targetRecordId = text(options.recordId, '', MAX_RECORD_ID);
+  // Reviewed pay-month submissions have a separate delivery path. Exclude
+  // them before the cron batch limit so holds cannot starve weekly work.
+  const scheduledFilter = options.scheduledOnly === true ? "AND r.action <> 'pay_month_correction'" : "";
   const result = await env.DB.prepare(`SELECT q.record_id, q.status AS dispatch_status, q.queued_at, q.updated_at AS dispatch_updated_at,
       q.attempts, q.next_attempt_at, q.last_sent_at, q.last_error, r.*
     FROM dispatch_queue q JOIN records r ON r.record_id = q.record_id
     WHERE q.status IN ('queued', 'failed') AND q.next_attempt_at <= ? AND r.status <> 'Deleted'
+      ${scheduledFilter}
       AND (? = '' OR q.record_id = ?)
     ORDER BY q.queued_at ASC LIMIT ?`).bind(timestamp, targetRecordId, targetRecordId, limit).all();
   const summary = { status: 'complete', sent: 0, failed: 0, skipped: 0, dryRun: Boolean(options.dryRun), records: [] };
@@ -9564,7 +9568,7 @@ export default {
     if (['private','all_staff'].includes(env.ENQUIRY_TASK_VISIBILITY)) ctx.waitUntil(processEnquiryTaskQueue(env, [...csvSet(env.TASK_STAFF_UPNS)]));
     const provider = taskSyncProvider(env, () => sharePointGraphToken(env));
     if (env.DB && provider) ctx.waitUntil(drainTaskSync(env.DB,provider).catch(() => null));
-    if (shouldDispatchNow(scheduledAt, env)) ctx.waitUntil(dispatchQueued(env));
+    if (shouldDispatchNow(scheduledAt, env)) ctx.waitUntil(dispatchQueued(env, {scheduledOnly:true}));
   }
 };
 
