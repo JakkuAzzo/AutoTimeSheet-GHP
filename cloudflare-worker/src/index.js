@@ -1,4 +1,5 @@
 import {queuedAttachmentGuard} from './timesheet-queue-attachment-guard.js';
+import {reviewClockHistory} from './timesheet-clock-history.js';
 import { loadTaskDirectory, applyTaskDirectory } from './task-directory.js';
 import {noticeEnabled,registerChangeNotice,changeNoticeStatuses,sendChangeNotice} from './timesheet-change-notice.js';
 import { taskSyncProvider, drainTaskSync, taskSyncSummary, reconcileTaskSyncOperation, retryFailedTaskSync } from './task-sync-runtime.js';
@@ -5156,7 +5157,11 @@ export function selectTrustedPayMonthHistory(records,subject,period) {
     const priority=record.action==='pay_month_correction'?3:1;
     const parsed=Date.parse(String(record.updated_at||record.submitted_at||'')),updated=Number.isFinite(parsed)?parsed:0;
     const rendered=payMonthWorkbook.toWorkbookData({rows:entries.map(row=>({row}))},period).dailyEntries;
-    if (rendered.some(row=>!validReceiptDate(row.Date)) || new Set(rendered.map(row=>row.Date)).size!==rendered.length) throw invalid();
+    // A duplicate outside the selected cycle must not prevent review of an
+    // otherwise unrelated month. Dates must still be valid and duplicates in
+    // the selected cycle remain a conflict.
+    const cycleDates=rendered.map(row=>row.Date).filter(date=>date>=period.start&&date<=period.cycleEnd);
+    if (rendered.some(row=>!validReceiptDate(row.Date)) || new Set(cycleDates).size!==cycleDates.length) throw invalid();
     if(record.action==='pay_month_correction')for(const day of days){
       if(rendered.some(row=>row.Date===day))throw invalid();
       if(day>=period.start && day<=period.cycleEnd)choose(day,{deleted:true,priority,updated});
@@ -5229,7 +5234,7 @@ function hasUninterpretedSourceRates(row) {
 // later correction is not by itself evidence that a disagreement is resolved.
 // This is a diagnostic projection and must never select a delivery source.
 
-function reviewPayMonthAlternatives(records,subject,period) {
+export function reviewPayMonthAlternatives(records,subject,period) {
   const invalid=()=>Object.assign(new Error('Timesheet history needs review before workbook filing.'),{status:409});
   const byDate=new Map();let total=0;
   const add=(date,candidate)=>{
@@ -5237,7 +5242,9 @@ function reviewPayMonthAlternatives(records,subject,period) {
     if(++total>1000)throw invalid();
     const list=byDate.get(date)||[];list.push(candidate);byDate.set(date,list);
   };
+  const clockHistory=reviewClockHistory(records.filter(record=>record.kind==='clock'),subject,period);
   for(const record of records){
+    if(record.kind==='clock')continue;
     selectTrustedPayMonthHistory([record],subject,period);
     let payload;try{payload=JSON.parse(record.payload_json)}catch(_){throw invalid()}
     const entries=payload.rows??payload.dailyRows??payload.daily_rows,rendered=renderPayMonthRows(entries,period,true,invalid);
@@ -5252,7 +5259,7 @@ function reviewPayMonthAlternatives(records,subject,period) {
     if(variants.size>1||unknownRates)conflicts.push({date,...(unknownRates?{reason:'uninterpreted-source-rates'}:{}),candidates:candidates.map(({recordId,deleted,row,raw})=>({recordId,deleted,row,...(!deleted&&hasUninterpretedSourceRates(raw)?{rateReviewNeeded:true}:{})}))});
     else if(!candidates[0].deleted)rows.push(candidates[0].raw);
   }
-  return {rows,conflicts};
+  return {rows,conflicts,clockHistory};
 }
 
 // Internal review-only preview. It does not authorise a caller, prove external
@@ -5360,7 +5367,9 @@ async function ownershipLocalHistoryPreview(request,env,identity,recordId,origin
       const fields=['Start','Finish','Break','Absence','Total hours','Notes',...(rateMode?SOURCE_RATE_COLUMNS:[])];
       const queuedByDate=new Map(source.rows.map(item=>[item.date,{Start:item.startTime,Finish:item.finishTime,Break:item.breakMinutes,Absence:item.absenceReason,
         'Total hours':item.totalMinutes,Notes:item.note,...(rateMode?Object.fromEntries(SOURCE_RATE_COLUMNS.map((key,index)=>[key,item[SOURCE_RATE_FIELDS[index]]===null?'':item[SOURCE_RATE_FIELDS[index]]])):{})}]));
-      const unresolved=new Set(preview.conflicts.map(item=>item.date));
+      // Clock days remain unresolved until all sources have been compared and
+      // approved. They must not be represented as agreeing with the saved month.
+      const unresolved=new Set([...preview.conflicts.map(item=>item.date),...preview.clockHistory.map(item=>item.date)]);
       const unresolvedRates=new Set([...preview.rows,...(payload.rows||[])].filter(item=>hasUninterpretedSourceRates(item)||(!rateMode&&hasSourceRateClaims(item))).map(item=>payMonthWorkbook.toWorkbookData({rows:[{row:item}]},period).dailyEntries[0].Date).filter(inCycle));
       const dates=[...new Set([...localByDate.keys(),...queuedByDate.keys(),...unresolved])].sort().map(date=>{
         const a=localByDate.get(date),b=queuedByDate.get(date),localValue=a?Object.fromEntries(fields.map(key=>[key,a[key]])):null,queuedValue=b?Object.fromEntries(fields.map(key=>[key,b[key]])):null;
@@ -5372,7 +5381,10 @@ async function ownershipLocalHistoryPreview(request,env,identity,recordId,origin
       queuedComparison={status:'compared',dates};
     }catch(_){/* Invalid or uncomparable retained data is not a successful check. */}
   }
-  return json({scope:'other-local-records-only',payMonth:month,rows,conflicts:preview.conflicts,queuedComparison},200,origin);
+  const clockHistory=preview.clockHistory.map(day=>({date:day.date,status:day.status,events:day.events.map(event=>({
+    recordId:event.recordId,action:event.action,time:String(event.payload.time||''),note:String(event.payload.note||'').slice(0,1000)
+  }))}));
+  return json({scope:'other-local-records-only',payMonth:month,rows,conflicts:preview.conflicts,clockHistory,queuedComparison},200,origin);
 }
 
 // Hold inconsistent stored identities for review; an object ID or address
