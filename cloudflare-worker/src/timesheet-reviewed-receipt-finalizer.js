@@ -48,8 +48,9 @@ export async function finalizeReviewedWorkbookReceipt(env,binding,deps={}){
  try{source=JSON.parse(recordJson);}catch(_){throw unavailable();}
  const upn=String(source?.employeeUpn||source?.employeeEmail||'').trim().toLowerCase();
  const name=String(source?.employeeName||'').trim();
+ const fileName=`GMT Timesheet - ${name} - Pay Month ${binding.payMonth}.xlsx`;
  if(!before?.recordId||before.generation!==binding.generation||before.payMonth!==binding.payMonth||before.publicationRevision!==binding.publicationRevision||
-  source?.recordId!==before.recordId||source?.payMonth!==binding.payMonth||!/^\S+@\S+\.\S+$/.test(upn)||!name||name.length>120||/[\\/\x00-\x1f\x7f]/.test(name))throw unavailable();
+  source?.recordId!==before.recordId||source?.payMonth!==binding.payMonth||!/^\S+@\S+\.\S+$/.test(upn)||!name||name.length>180||fileName.length>180||/[\\/\x00-\x1f\x7f]/.test(name))throw unavailable();
  const outcome=await (deps.readOutcome||((value,id)=>publishedOutcome(env,value,id)))(binding,before.recordId);
  const driveId=String(env.SHAREPOINT_DRIVE_ID||'');
  if(!ID.test(driveId)||!ID.test(String(outcome?.parentId||''))||!ID.test(String(outcome?.workbookId||''))||!etag(outcome?.eTag)||!SHA.test(outcome?.verificationDigest||''))throw unavailable();
@@ -65,7 +66,6 @@ export async function finalizeReviewedWorkbookReceipt(env,binding,deps={}){
  const adapter=deps.adapter||realAdapter(env,binding,{employeeUpn:upn});
  if(typeof adapter?.readDestinationMetadata!=='function'||typeof adapter?.verifyDestinationWorkbook!=='function')throw unavailable();
  const item=await adapter.readDestinationMetadata({driveId,itemId:outcome.workbookId});
- const fileName=`GMT Timesheet - ${name} - Pay Month ${binding.payMonth}.xlsx`;
  if(item?.driveId!==driveId||item.itemId!==outcome.workbookId||item.parentId!==outcome.parentId||item.fileName!==fileName||item.eTag!==outcome.eTag||!Number.isSafeInteger(item.size)||item.size<1)throw unavailable();
  const verified=await adapter.verifyDestinationWorkbook({...item,recordJson,generation:binding.generation,publicationRevision:binding.publicationRevision});
  if(verified?.verified!==true||verified.verificationDigest!==outcome.verificationDigest)throw unavailable();
