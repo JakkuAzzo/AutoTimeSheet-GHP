@@ -1,6 +1,27 @@
 import {syntheticWorkbookListing} from './synthetic-queue-capability.js';
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const denied=()=>Object.assign(new Error('The private timesheet folder permissions could not be verified.'),{status:503});
+// SharePoint site-group IDs are local to a site. Both identifiers must be
+// explicitly pinned for the already-verified site and drive. Display names
+// alone never establish group identity.
+function pinnedSharePointOwner(permission,context){
+  const principal=String(context?.siteOwnerSharePointGroupId||'');
+  const resource=String(context?.siteOwnerSharePointGroupResourceId||'');
+  if(!/^[1-9][0-9]{0,9}$/.test(principal)||!/^[A-Za-z0-9_-]{10,256}$/.test(resource))return false;
+  const current=permission?.grantedToV2,legacy=permission?.grantedTo;
+  if(!current || typeof current!=='object' || Array.isArray(current) ||
+     Object.keys(current).some(key=>!['siteGroup','sharePointGroup','@odata.type'].includes(key)&&current[key]!=null) ||
+     String(current.siteGroup?.id||'')!==principal || String(current.sharePointGroup?.principalId||'')!==principal ||
+     String(current.sharePointGroup?.id||'')!==resource) return false;
+  if(Object.keys(current.siteGroup).some(key=>!['id','displayName','loginName','@odata.type'].includes(key)&&current.siteGroup[key]!=null) ||
+     Object.keys(current.sharePointGroup).some(key=>!['id','title','principalId','@odata.type'].includes(key)&&current.sharePointGroup[key]!=null))return false;
+  if(!current.siteGroup?.displayName || current.siteGroup.displayName!==current.sharePointGroup?.title ||
+     current.siteGroup.loginName!==current.siteGroup.displayName) return false;
+  if(legacy && (Object.keys(legacy).some(key=>!['user','@odata.type'].includes(key)&&legacy[key]!=null) ||
+     !legacy.user || Object.keys(legacy.user).some(key=>key!=='displayName'&&legacy.user[key]!=null) ||
+     legacy.user.displayName!==current.siteGroup.displayName)) return false;
+  return !permission.grantedToIdentities && !permission.grantedToIdentitiesV2;
+}
 export function parsePrivateTimesheetAdminUsers(value){
   let users;try{users=JSON.parse(String(value||'[]'));}catch(_){throw denied();}
   if(!Array.isArray(users)||users.length>10)throw denied();
@@ -52,8 +73,13 @@ export function verifyPrivateTimesheetParent(context,permissions,options={}){
   if(!UUID.test(admin)||!UUID.test(owner)||admin===owner||!Array.isArray(permissions)||!permissions.length)throw denied();
   let adminWrite=false,ownerSeen=false;
   for(const permission of permissions){
-    const ids=identities(permission,'',admin,'',owner);
     const inherited=permission?.inheritedFrom;
+    if(pinnedSharePointOwner(permission,context)){
+      if(permission?.link || (inherited && (!Array.isArray(options.inheritedFromIds)||!options.inheritedFromIds.includes(String(inherited.id||'')))) ||
+         !Array.isArray(permission.roles)||permission.roles.length!==1||permission.roles[0]!=='owner')throw denied();
+      continue;
+    }
+    const ids=identities(permission,'',admin,'',owner);
     if(permission?.link||(inherited && (!Array.isArray(options.inheritedFromIds)||!options.inheritedFromIds.includes(String(inherited.id||''))))||!ids?.length||ids.some(id=>id!==admin&&id!==owner)||!Array.isArray(permission.roles)||!permission.roles.length)throw denied();
     if(ids.includes(owner)){if(ids.length!==1||permission.roles.some(role=>role!=='owner'))throw denied();ownerSeen=true;}
     else {if(permission.roles.some(role=>role!=='read'&&role!=='write'))throw denied();if(permission.roles.includes('write'))adminWrite=true;}
