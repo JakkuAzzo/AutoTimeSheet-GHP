@@ -57,7 +57,10 @@ export async function finalizeReviewedWorkbookReceipt(env,binding,deps={}){
  // effective through the database commit. No production fence is configured.
  // A metadata recheck alone cannot close the provider/database race.
  if(typeof deps.withProviderFence!=='function')throw unavailable();
- return deps.withProviderFence({driveId,itemId:outcome.workbookId,eTag:outcome.eTag},async()=>{
+ let started=false,finished=false,result;
+ const fencedResult=await deps.withProviderFence({driveId,itemId:outcome.workbookId,eTag:outcome.eTag},async()=>{
+ if(started)throw unavailable();
+ started=true;
  const adapter=deps.adapter||realAdapter(env,binding,{employeeUpn:upn});
  if(typeof adapter?.readDestinationMetadata!=='function'||typeof adapter?.verifyDestinationWorkbook!=='function')throw unavailable();
  const item=await adapter.readDestinationMetadata({driveId,itemId:outcome.workbookId});
@@ -70,8 +73,15 @@ export async function finalizeReviewedWorkbookReceipt(env,binding,deps={}){
   workbookId:outcome.workbookId,eTag:outcome.eTag,verificationDigest:outcome.verificationDigest};
  const complete=deps.complete||((value,result)=>completeDirectReceipt(env,value,result));
  if(await complete({...binding,sourceBase64:before.sourceBase64},evidence)!==true)throw unavailable();
- return {completed:true,recordId:before.recordId,generation:binding.generation,workbookId:outcome.workbookId};
+ result={completed:true,recordId:before.recordId,generation:binding.generation,workbookId:outcome.workbookId};
+ finished=true;
+ return result;
  });
+ // A broken fence adapter must not manufacture a success response or swallow
+ // an error from the verification callback. This is a contract check, not
+ // proof that an adapter actually excludes provider writes.
+ if(!started||!finished||fencedResult!==result)throw unavailable();
+ return result;
 }
 
 // Historical, read-only reconciliation. The caller must authenticate and

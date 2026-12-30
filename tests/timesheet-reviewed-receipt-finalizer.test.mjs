@@ -72,6 +72,28 @@ test('without a provider fence no workbook read or receipt completion occurs',as
  assert.ok(!h.calls.includes('metadata'));assert.ok(!h.calls.includes('readback'));assert.ok(!h.calls.includes('complete'));
 });
 
+test('a fence adapter cannot fabricate success or suppress a failed readback',async()=>{
+ const skipped=harness();
+ skipped.deps.withProviderFence=async()=>({completed:true});
+ await assert.rejects(finalizeReviewedWorkbookReceipt(env,binding,skipped.deps),conflict);
+ assert.ok(!skipped.calls.includes('complete'));
+
+ const swallowed=harness();
+ swallowed.deps.adapter.verifyDestinationWorkbook=async()=>({verified:false});
+ swallowed.deps.withProviderFence=async (_pin,work)=>{try{await work();}catch(_){}return {completed:true};};
+ await assert.rejects(finalizeReviewedWorkbookReceipt(env,binding,swallowed.deps),conflict);
+ assert.ok(!swallowed.calls.includes('complete'));
+});
+
+test('a fence adapter must return the verified callback result',async()=>{
+ const h=harness();
+ h.deps.withProviderFence=async (_pin,work)=>{await work();return {completed:true};};
+ await assert.rejects(finalizeReviewedWorkbookReceipt(env,binding,h.deps),conflict);
+ // The completion can already have committed. Reconcile the attempt before
+ // trying again when the wrapper loses or replaces the callback response.
+ assert.ok(h.calls.includes('complete'));
+});
+
 
 test('lost-response lookup returns only the exact immutable completed attempt without provider calls',async()=>{
  const {DatabaseSync}=await import('node:sqlite');const db=new DatabaseSync(':memory:');
