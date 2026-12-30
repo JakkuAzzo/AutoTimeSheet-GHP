@@ -1840,20 +1840,20 @@ function documentImportSharePointIo(env) {
 
 async function privateFolderRead(env,path) {
   rejectFixtureSettings(env);
-  return graphSharePointRequest(env,path);
+  return graphSharePointRequest(env,path,{redirect:'error'});
 }
 async function privateOriginalRequest(env,path,init={}) {
   rejectFixtureSettings(env);
   return graphSharePointRequest(env,path,init);
 }
 
-async function verifyPrivateParentDestination(env,parentId) {
+export async function verifyPrivateParentDestination(env,parentId) {
   const context={adminGroupId:env.PRIVATE_TIMESHEET_ADMIN_GROUP_ID,siteOwnerGroupId:env.PRIVATE_TIMESHEET_SITE_OWNER_GROUP_ID,
     siteOwnerSharePointGroupId:env.PRIVATE_TIMESHEET_SHAREPOINT_OWNER_PRINCIPAL_ID,
     siteOwnerSharePointGroupResourceId:env.PRIVATE_TIMESHEET_SHAREPOINT_OWNER_RESOURCE_ID};
   const io={
     async metadata(id){const r=await privateFolderRead(env,`/items/${encodeURIComponent(id)}`);if(!r.ok)throw Object.assign(new Error('Private timesheet parent is unavailable'),{status:503});return r.json();},
-    async permissions(id){const r=await privateFolderRead(env,`/items/${encodeURIComponent(id)}/permissions`);if(!r.ok)throw Object.assign(new Error('Private timesheet parent permissions could not be read'),{status:503});const b=await r.json();if(b['@odata.nextLink'])throw Object.assign(new Error('Private timesheet parent permissions were incomplete'),{status:503});return b.value;}
+    async permissions(id){const r=await privateFolderRead(env,`/items/${encodeURIComponent(id)}/permissions`);if(!r.ok||r.redirected)throw Object.assign(new Error('Private timesheet parent permissions could not be read'),{status:503});const b=await r.json();if(b['@odata.nextLink'])throw Object.assign(new Error('Private timesheet parent permissions were incomplete'),{status:503});return b.value;}
   };
   verifyPrivateTimesheetParent(context,await io.permissions(parentId));
 }
