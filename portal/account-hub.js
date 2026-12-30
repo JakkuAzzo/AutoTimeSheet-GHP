@@ -17,7 +17,8 @@
     var p = payload(record);
     var oid = String(record.owner_oid || record.ownerOid || p.owner_oid || p.ownerOid || '').trim().toLowerCase();
     var upn = String(record.employee_upn || record.employee_email || record.owner_upn || p.employeeUpn || p.employeeEmail || p.ownerUpn || p.owner_upn || '').trim().toLowerCase();
-    return Boolean((who.oid && oid && who.oid === oid) || (who.upn && upn && who.upn === upn));
+    if (who.oid && oid) return who.oid === oid;
+    return Boolean(who.upn && upn && who.upn === upn);
   }
   function addItem(list, title, detail, href) {
     var li = document.createElement('li');
