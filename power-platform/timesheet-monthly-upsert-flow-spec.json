@@ -3,7 +3,7 @@
   "title": "GMT dated pay-month intake and correction contract",
   "version": "3",
   "status": "target-contract-not-live",
-  "observedLiveOn": "2026-09-28",
+  "observedLiveOn": "2026-12-30",
   "ownership": {
     "flow": "GMT Portal - Timesheet Intake",
     "storage": "GMT Web-App SharePoint / Shared Documents / Submitted Documents / Timesheets (private employee folders)",
@@ -34,18 +34,18 @@
     ]
   },
   "observedLive": {
-    "trigger": "Shared mailbox V2 on accounts8765@gmtelectservsltd.onmicrosoft.com / Inbox; this address is absent from the loaded Exchange mailbox list and the trigger has reported ErrorInvalidUser",
-    "connection": "Amanda.BB@gmt-services.co.uk Outlook connection",
-    "recordFilter": "Only non-inline application/json attachments whose name contains GMT Timesheet Record -",
-    "script": "GMT monthly timesheet upsert v2",
-    "file": "Hard-coded /Timesheets/2026/09/{employee-from-subject}/GMT Timesheet - {employee-from-subject} - Pay Month 2026-09.xlsx",
-    "indexOrdering": "Create item precedes attachment validation and Excel Run script; source ID is Outlook message ID",
-    "heldCorrections": "Michelle, Matthew and Simon protected queue entries currently have XLSX and CSV only, so this JSON filter cannot run their workbook update"
+    "trigger": "Shared mailbox trigger on accounts@gmt-services.co.uk; subject filter [GMT][TIMESHEET]",
+    "connection": "Verify the active connection identity and mailbox access before enabling the flow",
+    "recordFilter": "Reinspect the live attachment filter before modification; the verified flow does not implement the private route or generation-bound receipt",
+    "script": "The live intake remains subject-based; verify its deployed script and parameters before changing it",
+    "file": "Hard-coded Timesheets/2026/09/Pay Month 2026-09.xlsx, selected using the subject; unsuitable for private current-period filing",
+    "indexOrdering": "Revalidate action order before modifying the flow; the currently observed route saves attachments in broadly shared Timesheets/Incoming",
+    "heldCorrections": "December corrections are saved with filing unconfirmed and require source and cycle reconciliation before any dispatch"
   },
   "requiredTrigger": {
     "recipient": "accounts@gmt-services.co.uk",
     "legacyCopy": "acc.gmtelect@outlook.com",
-    "rule": "Choose a connector/connection that demonstrably has Full Access to the real Accounts mailbox, or a verified GMT-owned shared mailbox route. Do not point a shared-mailbox trigger at the nonexistent legacy address. Prove an actual new run before replay."
+    "rule": "Verify the connector identity has access to the configured Accounts mailbox. Prove an actual authorized run before replay and reconcile any uncertain prior outcome."
   },
   "acceptedRecordJson": [
     "One legacy dated row object",
