@@ -484,7 +484,7 @@ async function saveProfileSettings(env, identity, body) {
   const hasNotificationEmail = Object.prototype.hasOwnProperty.call(body || {}, 'notificationEmail') || Object.prototype.hasOwnProperty.call(body || {}, 'notification_email');
   const displayName = hasName
     ? profileDisplayName(body.name ?? body.displayName, '')
-    : text(existing?.display_name, '', MAX_PROFILE_NAME);
+    : existing ? text(existing.display_name, '', MAX_PROFILE_NAME) : profileDisplayName(identity.name);
   const notificationEmail = hasNotificationEmail
     ? profileNotificationEmail(body.notificationEmail ?? body.notification_email)
     : text(existing?.notification_email, '', MAX_PROFILE_EMAIL);
