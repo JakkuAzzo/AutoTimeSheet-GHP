@@ -21,6 +21,19 @@ test('independent readback and fresh source precede receipt completion',async()=
  assert.deepEqual(await finalizeReviewedWorkbookReceipt(env,binding,deps),{completed:true,recordId:'record-1',generation:binding.generation,workbookId:'book'});
  assert.deepEqual(calls,['source','outcome','metadata','readback','source','complete']);
 });
+test('receipt accepts names that fit the publication filename limit',async()=>{
+ for(const length of [121,139,140,181]){
+  const name='A'.repeat(length),h=harness();
+  const data=JSON.stringify({recordId:'record-1',payMonth:binding.payMonth,employeeUpn:'worker@example.test',employeeName:name});
+  const namedSource={...source,sourceBase64:Buffer.from(data).toString('base64')};
+  h.deps.readSource=async()=>namedSource;
+  h.deps.adapter.readDestinationMetadata=async()=>({...item,fileName:`GMT Timesheet - ${name} - Pay Month ${binding.payMonth}.xlsx`});
+  h.deps.adapter.verifyDestinationWorkbook=async value=>{assert.equal(value.recordJson,data);return {verified:true,verificationDigest:outcome.verificationDigest};};
+  h.deps.complete=async()=>true;
+  if(length<=139)assert.equal((await finalizeReviewedWorkbookReceipt(env,binding,h.deps)).completed,true);
+  else await assert.rejects(finalizeReviewedWorkbookReceipt(env,binding,h.deps),conflict);
+ }
+});
 test('changed provider identity, version, or readback proof prevents completion',async()=>{
  for(const mutation of [{parentId:'wrong'},{workbookId:'wrong'},{eTag:'changed'},{verificationDigest:'c'.repeat(64)}]){
   const {deps,calls}=harness();deps.readOutcome=async()=>({...outcome,...mutation});
