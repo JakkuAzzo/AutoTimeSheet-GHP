@@ -1,4 +1,5 @@
 import {queuedAttachmentGuard} from './timesheet-queue-attachment-guard.js';
+import {reviewClockHistory} from './timesheet-clock-history.js';
 import { loadTaskDirectory, applyTaskDirectory } from './task-directory.js';
 import {noticeEnabled,registerChangeNotice,changeNoticeStatuses,sendChangeNotice} from './timesheet-change-notice.js';
 import { taskSyncProvider, drainTaskSync, taskSyncSummary, reconcileTaskSyncOperation, retryFailedTaskSync } from './task-sync-runtime.js';
@@ -1839,18 +1840,20 @@ function documentImportSharePointIo(env) {
 
 async function privateFolderRead(env,path) {
   rejectFixtureSettings(env);
-  return graphSharePointRequest(env,path);
+  return graphSharePointRequest(env,path,{redirect:'error'});
 }
 async function privateOriginalRequest(env,path,init={}) {
   rejectFixtureSettings(env);
   return graphSharePointRequest(env,path,init);
 }
 
-async function verifyPrivateParentDestination(env,parentId) {
-  const context={adminGroupId:env.PRIVATE_TIMESHEET_ADMIN_GROUP_ID,siteOwnerGroupId:env.PRIVATE_TIMESHEET_SITE_OWNER_GROUP_ID};
+export async function verifyPrivateParentDestination(env,parentId) {
+  const context={adminGroupId:env.PRIVATE_TIMESHEET_ADMIN_GROUP_ID,siteOwnerGroupId:env.PRIVATE_TIMESHEET_SITE_OWNER_GROUP_ID,
+    siteOwnerSharePointGroupId:env.PRIVATE_TIMESHEET_SHAREPOINT_OWNER_PRINCIPAL_ID,
+    siteOwnerSharePointGroupResourceId:env.PRIVATE_TIMESHEET_SHAREPOINT_OWNER_RESOURCE_ID};
   const io={
     async metadata(id){const r=await privateFolderRead(env,`/items/${encodeURIComponent(id)}`);if(!r.ok)throw Object.assign(new Error('Private timesheet parent is unavailable'),{status:503});return r.json();},
-    async permissions(id){const r=await privateFolderRead(env,`/items/${encodeURIComponent(id)}/permissions`);if(!r.ok)throw Object.assign(new Error('Private timesheet parent permissions could not be read'),{status:503});const b=await r.json();if(b['@odata.nextLink'])throw Object.assign(new Error('Private timesheet parent permissions were incomplete'),{status:503});return b.value;}
+    async permissions(id){const r=await privateFolderRead(env,`/items/${encodeURIComponent(id)}/permissions`);if(!r.ok||r.redirected)throw Object.assign(new Error('Private timesheet parent permissions could not be read'),{status:503});const b=await r.json();if(b['@odata.nextLink'])throw Object.assign(new Error('Private timesheet parent permissions were incomplete'),{status:503});return b.value;}
   };
   verifyPrivateTimesheetParent(context,await io.permissions(parentId));
 }
@@ -1896,7 +1899,8 @@ async function verifyPrivateTimesheetDestination(env,record) {
     async permissions(id){const response=await privateFolderRead(env,`/items/${encodeURIComponent(id)}/permissions`);if(!response.ok)throw new Error('Private folder permissions could not be read');const body=await response.json();if(body['@odata.nextLink'])throw new Error('Private folder permissions were incomplete');return body.value;}
   };
   const adminUsers=parsePrivateTimesheetAdminUsers(env.PRIVATE_TIMESHEET_ADMIN_USERS_JSON);
-  const folder=await ensurePrivateTimesheetFolder({adminGroupId:env.PRIVATE_TIMESHEET_ADMIN_GROUP_ID,adminUsers,employeeId:user?.id,employeeUpn:upn,siteOwnerGroupId:env.PRIVATE_TIMESHEET_SITE_OWNER_GROUP_ID,parentId:parent.id},io);
+  const folder=await ensurePrivateTimesheetFolder({adminGroupId:env.PRIVATE_TIMESHEET_ADMIN_GROUP_ID,adminUsers,employeeId:user?.id,employeeUpn:upn,siteOwnerGroupId:env.PRIVATE_TIMESHEET_SITE_OWNER_GROUP_ID,parentId:parent.id,
+    siteOwnerSharePointGroupId:env.PRIVATE_TIMESHEET_SHAREPOINT_OWNER_PRINCIPAL_ID,siteOwnerSharePointGroupResourceId:env.PRIVATE_TIMESHEET_SHAREPOINT_OWNER_RESOURCE_ID},io);
   await checkParent();
   return {...folder,employeeId:user.id,employeeUpn:upn,parentId:parent.id};
 }
@@ -1923,7 +1927,8 @@ async function verifyPrivateWorkbookDestination(env,folder,record,month){
       async content(){const response=await graphSharePointRequest(env,`/items/${encodeURIComponent(id)}/content`);if(!response.ok)throw new Error('Private workbook read-back failed');return readDocumentBytes(response,100000);}
     });}
   };
-  const context={rootId:folder.id,parentId:folder.parentId,employeeId:folder.employeeId,employeeUpn:folder.employeeUpn,adminGroupId:env.PRIVATE_TIMESHEET_ADMIN_GROUP_ID,adminUsers:parsePrivateTimesheetAdminUsers(env.PRIVATE_TIMESHEET_ADMIN_USERS_JSON),siteOwnerGroupId:env.PRIVATE_TIMESHEET_SITE_OWNER_GROUP_ID,employeeName:record.employee_name,payMonth:month};
+  const context={rootId:folder.id,parentId:folder.parentId,employeeId:folder.employeeId,employeeUpn:folder.employeeUpn,adminGroupId:env.PRIVATE_TIMESHEET_ADMIN_GROUP_ID,adminUsers:parsePrivateTimesheetAdminUsers(env.PRIVATE_TIMESHEET_ADMIN_USERS_JSON),siteOwnerGroupId:env.PRIVATE_TIMESHEET_SITE_OWNER_GROUP_ID,employeeName:record.employee_name,payMonth:month,
+    siteOwnerSharePointGroupId:env.PRIVATE_TIMESHEET_SHAREPOINT_OWNER_PRINCIPAL_ID,siteOwnerSharePointGroupResourceId:env.PRIVATE_TIMESHEET_SHAREPOINT_OWNER_RESOURCE_ID};
   const verified=await (env.TIMESHEET_WORKBOOK_PROVISIONING_ENABLED==='true'?ensurePrivateTimesheetWorkbook(context,io):verifyPrivateTimesheetWorkbook(context,io));
   if(typeof verified.eTag!=='string'||!verified.eTag||verified.eTag.length>500||/[\x00-\x1f\x7f]/.test(verified.eTag))throw new Error('Private workbook version could not be pinned');
   return verified;
@@ -5156,7 +5161,11 @@ export function selectTrustedPayMonthHistory(records,subject,period) {
     const priority=record.action==='pay_month_correction'?3:1;
     const parsed=Date.parse(String(record.updated_at||record.submitted_at||'')),updated=Number.isFinite(parsed)?parsed:0;
     const rendered=payMonthWorkbook.toWorkbookData({rows:entries.map(row=>({row}))},period).dailyEntries;
-    if (rendered.some(row=>!validReceiptDate(row.Date)) || new Set(rendered.map(row=>row.Date)).size!==rendered.length) throw invalid();
+    // A duplicate outside the selected cycle must not prevent review of an
+    // otherwise unrelated month. Dates must still be valid and duplicates in
+    // the selected cycle remain a conflict.
+    const cycleDates=rendered.map(row=>row.Date).filter(date=>date>=period.start&&date<=period.cycleEnd);
+    if (rendered.some(row=>!validReceiptDate(row.Date)) || new Set(cycleDates).size!==cycleDates.length) throw invalid();
     if(record.action==='pay_month_correction')for(const day of days){
       if(rendered.some(row=>row.Date===day))throw invalid();
       if(day>=period.start && day<=period.cycleEnd)choose(day,{deleted:true,priority,updated});
@@ -5229,7 +5238,7 @@ function hasUninterpretedSourceRates(row) {
 // later correction is not by itself evidence that a disagreement is resolved.
 // This is a diagnostic projection and must never select a delivery source.
 
-function reviewPayMonthAlternatives(records,subject,period) {
+export function reviewPayMonthAlternatives(records,subject,period) {
   const invalid=()=>Object.assign(new Error('Timesheet history needs review before workbook filing.'),{status:409});
   const byDate=new Map();let total=0;
   const add=(date,candidate)=>{
@@ -5237,7 +5246,9 @@ function reviewPayMonthAlternatives(records,subject,period) {
     if(++total>1000)throw invalid();
     const list=byDate.get(date)||[];list.push(candidate);byDate.set(date,list);
   };
+  const clockHistory=reviewClockHistory(records.filter(record=>record.kind==='clock'),subject,period);
   for(const record of records){
+    if(record.kind==='clock')continue;
     selectTrustedPayMonthHistory([record],subject,period);
     let payload;try{payload=JSON.parse(record.payload_json)}catch(_){throw invalid()}
     const entries=payload.rows??payload.dailyRows??payload.daily_rows,rendered=renderPayMonthRows(entries,period,true,invalid);
@@ -5252,7 +5263,7 @@ function reviewPayMonthAlternatives(records,subject,period) {
     if(variants.size>1||unknownRates)conflicts.push({date,...(unknownRates?{reason:'uninterpreted-source-rates'}:{}),candidates:candidates.map(({recordId,deleted,row,raw})=>({recordId,deleted,row,...(!deleted&&hasUninterpretedSourceRates(raw)?{rateReviewNeeded:true}:{})}))});
     else if(!candidates[0].deleted)rows.push(candidates[0].raw);
   }
-  return {rows,conflicts};
+  return {rows,conflicts,clockHistory};
 }
 
 // Internal review-only preview. It does not authorise a caller, prove external
@@ -5360,7 +5371,9 @@ async function ownershipLocalHistoryPreview(request,env,identity,recordId,origin
       const fields=['Start','Finish','Break','Absence','Total hours','Notes',...(rateMode?SOURCE_RATE_COLUMNS:[])];
       const queuedByDate=new Map(source.rows.map(item=>[item.date,{Start:item.startTime,Finish:item.finishTime,Break:item.breakMinutes,Absence:item.absenceReason,
         'Total hours':item.totalMinutes,Notes:item.note,...(rateMode?Object.fromEntries(SOURCE_RATE_COLUMNS.map((key,index)=>[key,item[SOURCE_RATE_FIELDS[index]]===null?'':item[SOURCE_RATE_FIELDS[index]]])):{})}]));
-      const unresolved=new Set(preview.conflicts.map(item=>item.date));
+      // Clock days remain unresolved until all sources have been compared and
+      // approved. They must not be represented as agreeing with the saved month.
+      const unresolved=new Set([...preview.conflicts.map(item=>item.date),...preview.clockHistory.map(item=>item.date)]);
       const unresolvedRates=new Set([...preview.rows,...(payload.rows||[])].filter(item=>hasUninterpretedSourceRates(item)||(!rateMode&&hasSourceRateClaims(item))).map(item=>payMonthWorkbook.toWorkbookData({rows:[{row:item}]},period).dailyEntries[0].Date).filter(inCycle));
       const dates=[...new Set([...localByDate.keys(),...queuedByDate.keys(),...unresolved])].sort().map(date=>{
         const a=localByDate.get(date),b=queuedByDate.get(date),localValue=a?Object.fromEntries(fields.map(key=>[key,a[key]])):null,queuedValue=b?Object.fromEntries(fields.map(key=>[key,b[key]])):null;
@@ -5372,7 +5385,10 @@ async function ownershipLocalHistoryPreview(request,env,identity,recordId,origin
       queuedComparison={status:'compared',dates};
     }catch(_){/* Invalid or uncomparable retained data is not a successful check. */}
   }
-  return json({scope:'other-local-records-only',payMonth:month,rows,conflicts:preview.conflicts,queuedComparison},200,origin);
+  const clockHistory=preview.clockHistory.map(day=>({date:day.date,status:day.status,events:day.events.map(event=>({
+    recordId:event.recordId,action:event.action,time:String(event.payload.time||''),note:String(event.payload.note||'').slice(0,1000)
+  }))}));
+  return json({scope:'other-local-records-only',payMonth:month,rows,conflicts:preview.conflicts,clockHistory,queuedComparison},200,origin);
 }
 
 // Hold inconsistent stored identities for review; an object ID or address
@@ -8333,14 +8349,16 @@ async function privateTimesheetOriginalUploadEndpoint(request,env,identity,inten
     if(!authorisedIntent || parent!==String(env.PRIVATE_TIMESHEET_SOURCE_VAULT_ID||'') || !await reservePrivateOriginalCreate(env.DB,authorisedIntent,parent,name))throw Object.assign(new Error('This original has an earlier filing attempt that needs reconciliation.'),{status:409});
     return graph.createExclusive(parent,name,content);
   },bind:proof=>bindPrivateOriginalProof(env.DB,proof,authorisedPayload)};
-  await filePrivateTimesheetOriginal({parentId:env.PRIVATE_TIMESHEET_SOURCE_PARENT_ID,vaultId:env.PRIVATE_TIMESHEET_SOURCE_VAULT_ID,adminGroupId:env.PRIVATE_TIMESHEET_ADMIN_GROUP_ID,siteOwnerGroupId:env.PRIVATE_TIMESHEET_SITE_OWNER_GROUP_ID},
+  await filePrivateTimesheetOriginal({parentId:env.PRIVATE_TIMESHEET_SOURCE_PARENT_ID,vaultId:env.PRIVATE_TIMESHEET_SOURCE_VAULT_ID,adminGroupId:env.PRIVATE_TIMESHEET_ADMIN_GROUP_ID,siteOwnerGroupId:env.PRIVATE_TIMESHEET_SITE_OWNER_GROUP_ID,
+    siteOwnerSharePointGroupId:env.PRIVATE_TIMESHEET_SHAREPOINT_OWNER_PRINCIPAL_ID,siteOwnerSharePointGroupResourceId:env.PRIVATE_TIMESHEET_SHAREPOINT_OWNER_RESOURCE_ID},
     {recordId:current.recordId,employeeOid:current.employeeOid,sourceSha256:current.sourceSha256,fileName:'original.'+extension,bytes},io);
   return json({reviewState:'pending'},201,origin);
 }
 
 function privateOriginalReviewProvider(env){
   if(env.PRIVATE_TIMESHEET_ORIGINALS_ENABLED!=='true'||env.PRIVATE_TIMESHEET_ORIGINAL_REVIEW_ENABLED!=='true'||env.PRIVATE_TIMESHEET_ORIGINAL_PERMISSION_VISIBILITY_VERIFIED!=='true')throw Object.assign(new Error('Private original review is not available'),{status:503});
-  const context={parentId:env.PRIVATE_TIMESHEET_SOURCE_PARENT_ID,vaultId:env.PRIVATE_TIMESHEET_SOURCE_VAULT_ID,adminGroupId:env.PRIVATE_TIMESHEET_ADMIN_GROUP_ID,siteOwnerGroupId:env.PRIVATE_TIMESHEET_SITE_OWNER_GROUP_ID};
+  const context={parentId:env.PRIVATE_TIMESHEET_SOURCE_PARENT_ID,vaultId:env.PRIVATE_TIMESHEET_SOURCE_VAULT_ID,adminGroupId:env.PRIVATE_TIMESHEET_ADMIN_GROUP_ID,siteOwnerGroupId:env.PRIVATE_TIMESHEET_SITE_OWNER_GROUP_ID,
+    siteOwnerSharePointGroupId:env.PRIVATE_TIMESHEET_SHAREPOINT_OWNER_PRINCIPAL_ID,siteOwnerSharePointGroupResourceId:env.PRIVATE_TIMESHEET_SHAREPOINT_OWNER_RESOURCE_ID};
   const io=createPrivateOriginalGraphIo({siteHost:String(env.SHAREPOINT_SITE_ID||'').split(',')[0],graphRequest:(path,init)=>privateOriginalRequest(env,path,init),uploadRequest:(url,init)=>fetch(url,init)});
   return {context,io};
 }

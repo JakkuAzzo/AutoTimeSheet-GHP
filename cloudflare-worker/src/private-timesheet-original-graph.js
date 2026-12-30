@@ -20,7 +20,12 @@ async function boundedBytes(response,limit=LIMIT){
 export function createPrivateOriginalGraphIo({siteHost,graphRequest,uploadRequest,readLimit=LIMIT}){
   const host=String(siteHost||'').toLowerCase();
   if(!/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.sharepoint\.com$/.test(host)||typeof graphRequest!=='function'||typeof uploadRequest!=='function'||!Number.isSafeInteger(readLimit)||readLimit<1||readLimit>LIMIT)fail('Private source storage is not configured');
-  const graph=async(path,init)=>{try{return await graphRequest(path,init);}catch(_){fail();}};
+  const graph=async(path,init={})=>{
+    let response;
+    try {response=await graphRequest(path,{redirect:'error',...init});} catch(_){fail();}
+    if(!response||response.redirected)fail();
+    return response;
+  };
   const itemPath=id=>{if(!validId(id))fail('Private source reference is invalid');return '/items/'+encodeURIComponent(id);};
   const trustedAddress=value=>{let address;try{address=new URL(value);}catch(_){return null;}return address.protocol==='https:'&&address.hostname===host&&!address.username&&!address.password&&!address.port&&!address.hash?address:null;};
   async function uploadExclusive(parent,name,bytes){

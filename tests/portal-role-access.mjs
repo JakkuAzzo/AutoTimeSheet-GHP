@@ -181,6 +181,7 @@ const apiEnv = {
   ...baseEnv,
   ADMIN_UPNS: accountsIdentityFixtures.map((entry) => entry.upn).join(','),
   ADMIN_GROUP_IDS: jamieGroupId,
+  OPERATIONS_ADMIN_UPNS: 'operations.admin@example.test',
   ALLOWED_ORIGINS: '',
   DB: apiDb
 };
@@ -206,11 +207,13 @@ try {
     assert.equal(response.status, 200, `${person.name} full-admin claim can read the admin-users API`);
     assert.deepEqual((await response.json()).allowedRoles, ['hr', 'xero', 'operations', 'job-card']);
   }
-  for (const person of [employee('Taylor'), employee('Morgan'), { name: 'Ordinary staff', upn: 'ordinary.staff@example.test' }]) {
+  for (const person of [employee('Taylor'), employee('Morgan'), { name: 'Operations admin', upn: 'operations.admin@example.test' }, { name: 'Ordinary staff', upn: 'ordinary.staff@example.test' }]) {
     const adminResponse = await callWorker('/api/admin/users', person);
     assert.equal(adminResponse.status, 403, `${person.name} cannot read the full-admin-only user API`);
     const archiveResponse = await callWorker('/api/archive/estimates', person);
     assert.equal(archiveResponse.status, 403, `${person.name} cannot read the full-admin-only estimate archive API`);
+    const clockReviewResponse = await callWorker('/api/admin/timesheet-ownership-review/test-record/local-history?upn=staff%40example.test', person);
+    assert.equal(clockReviewResponse.status, 403, `${person.name} cannot read another employee's ownership history`);
   }
   for (const person of [employee('Taylor'), employee('Morgan')]) {
     const response = await callWorker('/api/xero/status', person);
