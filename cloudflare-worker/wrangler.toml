@@ -44,9 +44,8 @@ PRIVATE_TIMESHEET_DESTINATION_VERIFIED = "false"
 # Resolver remains disabled until the receiving flow uses its verified result.
 TIMESHEET_PRIVATE_ROUTE_RESOLVER_ENABLED = "false"
 TIMESHEET_WORKBOOK_PROVISIONING_ENABLED = "false"
-# Preserve the live delivery hold until the provider-side write fence and
-# real-data acceptance run are complete. Deploys must not re-enable dispatch.
-DISPATCH_ENABLED = "false"
+# Keep the existing weekly schedule switch via --keep-vars. If it is absent,
+# scheduled dispatch defaults to off. Private replay stays disabled separately.
 PAY_MONTH_REPLAY_READY = "false"
 DISPATCH_WEEKDAY = "Friday"
 DISPATCH_HOUR = "18"

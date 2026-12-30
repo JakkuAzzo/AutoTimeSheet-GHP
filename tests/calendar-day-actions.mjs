@@ -73,6 +73,18 @@ try {
   await page.locator('[data-calendar-day]').click();
   assert.equal(await page.locator('dialog.calendar-day-actions-dialog').isVisible(), true);
   assert.equal(await page.locator('#calendar-day-actions-date').textContent(), day);
+  const dayNote=await page.locator('#calendar-day-actions-note').textContent();
+  assert.match(dayNote,/status in Submitted documents/i);
+  assert.doesNotMatch(dayNote,/always accepted|filed.*automatically|routed.*automatically/i);
+  await page.evaluate(async value=>{
+    document.querySelector('dialog.calendar-day-actions-dialog').close();
+    window.GMTPayPeriods={periodForDate:()=>({key:'2026-12',start:'2026-11-23',cycleEnd:'2026-12-27',payrollFriday:'2026-12-25'})};
+    await window.GMTCalendarActions.open(value);
+    delete window.GMTPayPeriods;
+  },day);
+  const periodNote=await page.locator('#calendar-day-actions-note').textContent();
+  assert.match(periodNote,/pay month 2026-12.*2026-12-27.*status of each timesheet/i);
+  assert.doesNotMatch(periodNote,/always accepted|filed.*workbook|routed.*automatically/i);
   const links = await page.locator('dialog.calendar-day-actions-dialog a').evaluateAll((elements) => elements.map((element) => ({
     action: element.dataset.calendarActionTimesheet || element.dataset.calendarActionEvents || element.dataset.calendarActionTask || element.dataset.calendarActionTimeOff || '',
     href: element.href,

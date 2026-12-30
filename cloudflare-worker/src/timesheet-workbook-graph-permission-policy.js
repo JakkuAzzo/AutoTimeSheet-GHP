@@ -22,13 +22,16 @@ function permissionGroupIds(permissions){
  return [...ids].sort();
 }
 
-export function createGraphWorkbookPermissionPolicy({directoryRequest,adminGroupId,siteOwnerGroupId,employeeId,employeeUpn,stagingWriterId,stagingWriterUpn,adminUsers=[],verifyWriterEffectiveAccess}={}){
+export function createGraphWorkbookPermissionPolicy({directoryRequest,adminGroupId,siteOwnerGroupId,siteOwnerSharePointGroupId,siteOwnerSharePointGroupResourceId,employeeId,employeeUpn,stagingWriterId,stagingWriterUpn,adminUsers=[],verifyWriterEffectiveAccess}={}){
  const configured={adminGroupId:String(adminGroupId||'').toLowerCase(),siteOwnerGroupId:String(siteOwnerGroupId||'').toLowerCase(),
+  siteOwnerSharePointGroupId:String(siteOwnerSharePointGroupId||''),siteOwnerSharePointGroupResourceId:String(siteOwnerSharePointGroupResourceId||''),
   employeeId:String(employeeId||'').toLowerCase(),employeeUpn:String(employeeUpn||'').trim().toLowerCase(),
   stagingWriterId:String(stagingWriterId||'').toLowerCase(),stagingWriterUpn:String(stagingWriterUpn||'').trim().toLowerCase()};
  if(typeof directoryRequest!=='function'||![configured.adminGroupId,configured.siteOwnerGroupId,configured.employeeId,configured.stagingWriterId].every(id=>UUID.test(id))||
    !/^\S+@\S+\.\S+$/.test(configured.employeeUpn)||!/^\S+@\S+\.\S+$/.test(configured.stagingWriterUpn)||configured.employeeId===configured.stagingWriterId||
-   configured.adminGroupId===configured.siteOwnerGroupId||!Array.isArray(adminUsers)||adminUsers.length>10)throw denied();
+   configured.adminGroupId===configured.siteOwnerGroupId||!Array.isArray(adminUsers)||adminUsers.length>10||
+   Boolean(configured.siteOwnerSharePointGroupId)!==Boolean(configured.siteOwnerSharePointGroupResourceId)||
+   (configured.siteOwnerSharePointGroupId&&(!/^[1-9][0-9]{0,9}$/.test(configured.siteOwnerSharePointGroupId)||!/^[A-Za-z0-9_-]{10,256}$/.test(configured.siteOwnerSharePointGroupResourceId))))throw denied();
 
  async function memberships(userId,groups){
   if(!groups.length)return [];
@@ -40,6 +43,7 @@ export function createGraphWorkbookPermissionPolicy({directoryRequest,adminGroup
  }
  function matches(context){
   return context?.adminGroupId?.toLowerCase()===configured.adminGroupId&&context?.siteOwnerGroupId?.toLowerCase()===configured.siteOwnerGroupId&&
+   String(context?.siteOwnerSharePointGroupId||'')===configured.siteOwnerSharePointGroupId&&String(context?.siteOwnerSharePointGroupResourceId||'')===configured.siteOwnerSharePointGroupResourceId&&
    context?.employeeId?.toLowerCase()===configured.employeeId&&context?.employeeUpn?.trim().toLowerCase()===configured.employeeUpn&&
    context?.stagingWriterId?.toLowerCase()===configured.stagingWriterId&&
    JSON.stringify((context?.adminUsers||[]).map(user=>[String(user.id).toLowerCase(),String(user.upn).trim().toLowerCase()]).sort())===

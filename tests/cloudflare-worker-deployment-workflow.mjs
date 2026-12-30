@@ -39,7 +39,8 @@ assert.match(config, /\[secrets\][\s\S]*required\s*=\s*\[[^\]]*"PRIVATE_TIMESHEE
 assert.match(config, /"PRIVATE_TIMESHEET_SITE_OWNER_GROUP_ID"/);
 assert.match(config, /"PRIVATE_TIMESHEET_ADMIN_USERS_JSON"/);
 assert.match(config, /TIMESHEET_PRIVATE_ROUTE_RESOLVER_ENABLED\s*=\s*"false"/);
-assert.match(config, /DISPATCH_ENABLED\s*=\s*"false"/);
+assert.doesNotMatch(config, /^\s*DISPATCH_ENABLED\s*=/m, 'preserve the deployed schedule switch');
+assert.match(config, /^PAY_MONTH_REPLAY_READY\s*=\s*"false"$/m);
 assert.doesNotMatch(config, /^[A-Z0-9_]+\s*=\s*"[^"]*@[^\"]*"/m, 'tenant user addresses must not be stored in Worker source config');
 
 console.log('Cloudflare Worker GitHub deployment workflow contract: PASS');
