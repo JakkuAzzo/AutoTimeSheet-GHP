@@ -59,3 +59,9 @@ test('durable outcome must belong to the exact attempt, run and destination rese
  await assert.rejects(finalizeReviewedWorkbookReceipt({DB:d1,SHAREPOINT_DRIVE_ID:'drive'},binding,blocked.deps),conflict);
  assert.ok(!blocked.calls.includes('complete'));db.close();
 });
+
+test('missing real provider configuration fails closed before receipt completion',async()=>{
+ const h=harness();delete h.deps.adapter;
+ await assert.rejects(finalizeReviewedWorkbookReceipt(env,binding,h.deps));
+ assert.ok(!h.calls.includes('complete'));
+});
