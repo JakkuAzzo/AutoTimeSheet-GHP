@@ -94,6 +94,20 @@ test('a fence adapter must return the verified callback result',async()=>{
  assert.ok(h.calls.includes('complete'));
 });
 
+test('an unawaited fence callback cannot begin completion after the adapter returns',async()=>{
+ const h=harness();let release,callback;
+ const wait=new Promise(resolve=>{release=resolve;});
+ h.deps.adapter.readDestinationMetadata=async()=>{await wait;return {...item};};
+ h.deps.withProviderFence=async (_pin,work)=>{
+  callback=work().then(()=>null,error=>error);
+  return {completed:true};
+ };
+ await assert.rejects(finalizeReviewedWorkbookReceipt(env,binding,h.deps),conflict);
+ release();
+ assert.equal((await callback)?.status,409);
+ assert.ok(!h.calls.includes('complete'));
+});
+
 
 test('lost-response lookup returns only the exact immutable completed attempt without provider calls',async()=>{
  const {DatabaseSync}=await import('node:sqlite');const db=new DatabaseSync(':memory:');

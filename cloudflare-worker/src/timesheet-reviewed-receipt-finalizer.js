@@ -57,9 +57,10 @@ export async function finalizeReviewedWorkbookReceipt(env,binding,deps={}){
  // effective through the database commit. No production fence is configured.
  // A metadata recheck alone cannot close the provider/database race.
  if(typeof deps.withProviderFence!=='function')throw unavailable();
- let started=false,finished=false,result;
- const fencedResult=await deps.withProviderFence({driveId,itemId:outcome.workbookId,eTag:outcome.eTag},async()=>{
- if(started)throw unavailable();
+ let started=false,finished=false,result,closed=false,fencedResult;
+ try {
+ fencedResult=await deps.withProviderFence({driveId,itemId:outcome.workbookId,eTag:outcome.eTag},async()=>{
+ if(started||closed)throw unavailable();
  started=true;
  const adapter=deps.adapter||realAdapter(env,binding,{employeeUpn:upn});
  if(typeof adapter?.readDestinationMetadata!=='function'||typeof adapter?.verifyDestinationWorkbook!=='function')throw unavailable();
@@ -69,6 +70,11 @@ export async function finalizeReviewedWorkbookReceipt(env,binding,deps={}){
  const verified=await adapter.verifyDestinationWorkbook({...item,recordJson,generation:binding.generation,publicationRevision:binding.publicationRevision});
  if(verified?.verified!==true||verified.verificationDigest!==outcome.verificationDigest)throw unavailable();
  const after=await read(binding);if(!sameSource(before,after))throw unavailable();
+ // An adapter that returned or rejected without awaiting this callback has
+ // already released its asserted fence. Never start a database completion
+ // after that point. An in-flight database call remains ambiguous and must
+ // be reconciled; only a real fence can protect it until it settles.
+ if(closed)throw unavailable();
  const evidence={verified:true,attemptId:binding.attemptId,flowRunId:binding.flowRunId,generation:binding.generation,
   workbookId:outcome.workbookId,eTag:outcome.eTag,verificationDigest:outcome.verificationDigest};
  const complete=deps.complete||((value,result)=>completeDirectReceipt(env,value,result));
@@ -77,6 +83,7 @@ export async function finalizeReviewedWorkbookReceipt(env,binding,deps={}){
  finished=true;
  return result;
  });
+ } finally { closed=true; }
  // A broken fence adapter must not manufacture a success response or swallow
  // an error from the verification callback. This is a contract check, not
  // proof that an adapter actually excludes provider writes.
