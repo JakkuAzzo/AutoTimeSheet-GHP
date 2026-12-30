@@ -46,7 +46,7 @@ export async function verifyPrivateGraphWorkbookAccess(expected,policy,options={
  const before=await io.permissions(expected.itemId);verifyPrivateCandidatePermissionListing(policy,before,expected);
  const permissionSnapshotHash=await digest(canonicalPermissions(before));
  const proofContext={driveId:options.driveId,itemId:expected.itemId,eTag:expected.eTag,parentId:expected.parentId,fileName:expected.fileName,
-  adminGroupId:policy.adminGroupId,siteOwnerGroupId:policy.siteOwnerGroupId,adminUsers:policy.adminUsers,
+  adminGroupId:policy.adminGroupId,siteOwnerGroupId:policy.siteOwnerGroupId,siteOwnerSharePointGroupId:policy.siteOwnerSharePointGroupId,siteOwnerSharePointGroupResourceId:policy.siteOwnerSharePointGroupResourceId,adminUsers:policy.adminUsers,
   employeeId:policy.employeeId,employeeUpn:upn,stagingWriterId:policy.stagingWriterId,permissionSnapshotHash,permissions:before};
  const effectiveAccessDigest=await requireProviderProof(policy.verifyEffectiveAccess,'Employee effective access',proofContext);
  const writerExclusionDigest=await requireProviderProof(policy.verifyStagingWriterExclusion,'Staging writer exclusion',proofContext);
@@ -70,6 +70,7 @@ export async function verifyPrivateGraphWorkbookReadback(expected,policy,options
     !Number.isSafeInteger(final?.size)||final.size!==verified.contentBytes)throw new Error('Workbook changed during permission verification');
  const tuple=['gmt-timesheet-private-readback-v2',verified.verificationDigest,permissionSnapshotHash,effectiveAccessDigest,writerExclusionDigest,
   String(policy.adminGroupId).toLowerCase(),String(policy.employeeId).toLowerCase(),upn,String(policy.siteOwnerGroupId).toLowerCase(),String(policy.stagingWriterId).toLowerCase(),
+  String(policy.siteOwnerSharePointGroupId||''),String(policy.siteOwnerSharePointGroupResourceId||''),
   (Array.isArray(policy.adminUsers)?policy.adminUsers:[]).map(user=>[String(user.id).toLowerCase(),String(user.upn).trim().toLowerCase()]).sort((a,b)=>a[0].localeCompare(b[0]))];
  return {...verified,permissionSnapshotHash,verificationDigest:await digest(JSON.stringify(tuple)),effectiveAccess:'verified',stagingWriterExclusion:'verified',effectiveAccessProofDigest:effectiveAccessDigest,stagingWriterExclusionProofDigest:writerExclusionDigest};
 }

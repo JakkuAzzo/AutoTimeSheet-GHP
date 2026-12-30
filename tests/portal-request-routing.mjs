@@ -36,14 +36,16 @@ const chromePath = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome
 let browser;
 
 async function submittedForm(page, selector) {
+  const count = await page.evaluate(() => window.__submittedForms.length);
   await page.locator(selector).click();
-  await page.waitForFunction((count) => window.__submittedForms.length >= count, await page.evaluate(() => window.__submittedForms.length), { timeout: 5000 });
+  await page.waitForFunction((before) => window.__submittedForms.length > before, count, { timeout: 5000 });
   return page.evaluate(() => window.__submittedForms.at(-1));
 }
 
 try {
   browser = await chromium.launch({ headless: true, ...(existsSync(chromePath) ? { executablePath: chromePath } : {}) });
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  await page.route('**/*', route => new URL(route.request().url()).hostname==='127.0.0.1' ? route.continue() : route.abort());
   await page.route('**/portal-api.js?*', route => route.fulfill({ contentType:'application/javascript', body:'/* Use the synthetic API installed by the test. */' }));
   await page.addInitScript(() => localStorage.setItem('gmt.portal.profile.v1', JSON.stringify({ name: 'Unlicensed Engineer', username: 'unlicensed.engineer@gmt-services.co.uk' })));
   await page.addInitScript(() => localStorage.setItem('gmt_portal_tasks_v1', JSON.stringify([{ id: 'other-user-task', title: 'Other account private task', status: 'Approved' }])));
@@ -53,9 +55,9 @@ try {
     window.__updatedRecords = [];
     window.GMTPortalApi = {
       enabled: () => true,
-      portalTaskStaff: async () => ({ staff:[{ name:'Unlicensed Engineer', upn:'unlicensed.engineer@gmt-services.co.uk' }] }),
-      portalTasks: async () => ({ tasks:[] }),
-      saveRecord: async (record) => { window.__savedRecords.push(record); },
+      taskStaff: async () => ({ staff:[{ name:'Unlicensed Engineer', upn:'unlicensed.engineer@gmt-services.co.uk' }] }),
+      history: async kind => ({ records: [], meta: {history_pagination:{has_more:false}} }),
+      saveRecord: async (record) => { window.__savedRecords.push(record); return {ok:true,record_id:record.recordId}; },
       updateRecord: async (recordId, record) => { window.__updatedRecords.push({ recordId, ...record }); }
     };
     HTMLFormElement.prototype.submit = function submitStub() {
@@ -69,39 +71,30 @@ try {
 
   await page.goto(`http://127.0.0.1:${port}/tasks/`, { waitUntil: 'load' });
   assert.equal(await page.locator('#task-board').innerText().then((text) => text.includes('Other account private task')), false, 'browser-local task requests are not merged into the signed-in account view');
-  await page.getByText('No tasks are available for this account.').waitFor();
-  await page.evaluate(() => {
-    window.GMTPortalApi = {
-      enabled: () => true,
-      portalTaskStaff: async () => ({ staff:[{ name:'Unlicensed Engineer', upn:'unlicensed.engineer@gmt-services.co.uk' }] }),
-      portalTasks: async () => ({ tasks:[] }),
-      saveRecord: async (record) => { window.__savedRecords.push(record); },
-      updateRecord: async (recordId, record) => { window.__updatedRecords.push({ recordId, ...record }); }
-    };
-  });
+  await page.locator('#task-board').getByText('No task requests are available.').waitFor();
   assert.equal(await page.locator('#task-assignee').inputValue(), 'unlicensed.engineer@gmt-services.co.uk');
   await page.locator('#task-title').fill('Inspect workshop pump');
   await page.locator('#task-job-ref').fill('GMT-TASK-001');
   await page.locator('#task-due').fill('2026-07-20');
-  const task = await submittedForm(page, '#task-form button[type="submit"]');
-  assert.equal(task.action, 'https://formsubmit.co/7aa066a9c2d177d1c0702281ab88d0fe');
-  assert.equal(task.subject, '[GMT][TASK][REQUEST] Inspect workshop pump');
-  assert.equal(task.fields.gmt_type, 'task');
-  assert.equal(task.fields._cc, 'acc.gmtelect@outlook.com', 'calendar recipients are not added to task requests');
-  assert.equal(task.fields.gmt_action, 'create_request');
-  assert.equal(task.fields.gmt_status, 'Active');
-  assert.equal(task.fields.gmt_employee, 'Unlicensed Engineer');
-  assert.equal(task.fields.gmt_requester_upn, 'unlicensed.engineer@gmt-services.co.uk');
-  assert.equal(task.fields.gmt_schema_version, '1');
-  assert.equal(task.fields.gmt_year, '2026');
-  assert.equal(task.fields.gmt_month, '07');
-  assert.ok(task.fields.gmt_record_id);
-  assert.equal(task.fields.gmt_submitted_at, task.fields.submitted_at);
-  assert.equal(task.fields.task_id, task.fields.gmt_record_id, 'D1 and FormSubmit task requests use the same stable record ID');
-  assert.equal(await page.evaluate(() => window.__savedRecords[0].recordId), task.fields.gmt_record_id);
-  assert.equal(await page.evaluate(() => window.__savedRecords[0].status), 'Active', 'new tasks are active in protected history');
-  assert.equal(await page.evaluate(() => window.__savedRecords[0].payload.assigneeUpn), 'unlicensed.engineer@gmt-services.co.uk');
-  assert.equal(await page.evaluate(() => window.__savedRecords[0].submittedAt), task.fields.gmt_submitted_at);
+  await page.locator('#task-form button[type="submit"]').click();
+  await page.locator('#task-form-status').getByText('Task saved in the portal. Microsoft 365 sync has not yet been confirmed.').waitFor({timeout:5000});
+  const saved = await page.evaluate(() => window.__savedRecords);
+  assert.equal(saved.length, 1);
+  const [task] = saved;
+  assert.match(task.recordId, /^task-.+/);
+  assert.equal(task.kind,'tasks');
+  assert.equal(task.action,'create_request');
+  assert.equal(task.status,'Active');
+  assert.equal(task.employeeName,'Unlicensed Engineer');
+  assert.equal(task.employeeEmail,'unlicensed.engineer@gmt-services.co.uk');
+  assert.equal(task.recordDate,'2026-07-20');
+  assert.equal(task.payload.due,task.recordDate);
+  assert.equal(task.payload.assigneeUpn,task.employeeEmail);
+  assert.equal(task.payload.taskVisibility,'all_staff');
+  assert.equal(task.payload.title,'Inspect workshop pump');
+  assert.equal(task.payload.jobReference,'GMT-TASK-001');
+  assert.equal(new Date(task.submittedAt).toISOString(),task.submittedAt);
+  assert.equal(await page.evaluate(() => window.__submittedForms.length),0,'task persistence must not post a form to calendar recipients');
   assert.equal(await page.evaluate(() => window.__updatedRecords.length), 0, 'request submission does not rewrite D1 status based on a hidden form submit');
   assert.equal(await page.locator('[data-task-move], [data-task-delete]').count(), 0, 'the static portal must not expose local task status controls');
   assert.equal(await page.locator('[data-task-status]').count(), 0, 'the task board must not offer browser-side status transitions');
@@ -189,7 +182,7 @@ try {
   assert.equal(await page.locator('[data-calendar-delete]').count(), 0, 'a saved cancellation is reflected without deleting the request record');
   assert.equal(await page.locator('#calendar-list').innerText().then((text) => text.includes('Cancelled')), true);
   assert.equal(await page.locator('#calendar-list').innerText().then((text) => text.includes('Microsoft 365 processing is not confirmed')), true);
-  console.log(JSON.stringify({ task: { action: task.action, subject: task.subject }, calendar: { action: calendar.action, subject: calendar.subject } }, null, 2));
+  console.log(JSON.stringify({ task: { action: task.action, title: task.payload.title }, calendar: { action: calendar.action, subject: calendar.subject } }, null, 2));
 } finally {
   await browser?.close();
   await new Promise((resolveClose) => server.close(resolveClose));
