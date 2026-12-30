@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {finalizeReviewedWorkbookReceipt} from '../cloudflare-worker/src/timesheet-reviewed-receipt-finalizer.js';
+import {finalizeReviewedWorkbookReceipt,readCompletedReviewedWorkbookReceipt} from '../cloudflare-worker/src/timesheet-reviewed-receipt-finalizer.js';
 
 const binding={attemptId:'11111111-1111-4111-8111-111111111111',subjectOid:'22222222-2222-4222-8222-222222222222',payMonth:'2026-12',generation:'a'.repeat(64),publicationRevision:1,flowRunId:'run-1'};
 const json=JSON.stringify({recordId:'record-1',payMonth:binding.payMonth,employeeUpn:'worker@example.test',employeeName:'Employee'});
@@ -70,4 +70,28 @@ test('without a provider fence no workbook read or receipt completion occurs',as
  const h=harness();delete h.deps.withProviderFence;
  await assert.rejects(finalizeReviewedWorkbookReceipt(env,binding,h.deps),conflict);
  assert.ok(!h.calls.includes('metadata'));assert.ok(!h.calls.includes('readback'));assert.ok(!h.calls.includes('complete'));
+});
+
+
+test('lost-response lookup returns only the exact immutable completed attempt without provider calls',async()=>{
+ const {DatabaseSync}=await import('node:sqlite');const db=new DatabaseSync(':memory:');
+ db.exec(`CREATE TABLE timesheet_publication_attempts(attempt_id TEXT,record_id TEXT,subject_oid TEXT,pay_month TEXT,revision INTEGER,generation TEXT);
+ CREATE TABLE timesheet_publication_run_bindings(attempt_id TEXT,flow_run_id TEXT);
+ CREATE TABLE timesheet_provider_write_reservations(attempt_id TEXT,flow_run_id TEXT,generation TEXT,destination_item_id TEXT);
+ CREATE TABLE timesheet_provider_write_outcomes(attempt_id TEXT,published_etag TEXT,verification_digest TEXT);
+ CREATE TABLE timesheet_direct_receipt_evidence(attempt_id TEXT,record_id TEXT,flow_run_id TEXT,generation TEXT,workbook_id TEXT,published_etag TEXT,verification_digest TEXT);
+ CREATE TABLE timesheet_direct_completions(attempt_id TEXT,completed_at TEXT);`);
+ db.prepare('INSERT INTO timesheet_publication_attempts VALUES(?,?,?,?,?,?)').run(binding.attemptId,source.recordId,binding.subjectOid,binding.payMonth,binding.publicationRevision,binding.generation);
+ db.prepare('INSERT INTO timesheet_publication_run_bindings VALUES(?,?)').run(binding.attemptId,binding.flowRunId);
+ db.prepare('INSERT INTO timesheet_provider_write_reservations VALUES(?,?,?,?)').run(binding.attemptId,binding.flowRunId,binding.generation,outcome.workbookId);
+ db.prepare('INSERT INTO timesheet_provider_write_outcomes VALUES(?,?,?)').run(binding.attemptId,outcome.eTag,outcome.verificationDigest);
+ db.prepare('INSERT INTO timesheet_direct_receipt_evidence VALUES(?,?,?,?,?,?,?)').run(binding.attemptId,source.recordId,binding.flowRunId,binding.generation,outcome.workbookId,outcome.eTag,outcome.verificationDigest);
+ db.prepare('INSERT INTO timesheet_direct_completions VALUES(?,?)').run(binding.attemptId,'2026-12-30T18:00:00.000Z');
+ const d1={prepare(sql){return {bind(...args){return {first:async()=>db.prepare(sql).get(...args)};}};}};
+ const got=await readCompletedReviewedWorkbookReceipt({DB:d1},binding);
+ assert.equal(got.status,'completed-historical');assert.equal(got.currentWorkbookVerified,false);assert.equal(got.workbookId,'book');
+ assert.equal(await readCompletedReviewedWorkbookReceipt({DB:d1},{...binding,flowRunId:'different'}),null);
+ assert.equal(await readCompletedReviewedWorkbookReceipt({DB:d1},{...binding,generation:'c'.repeat(64)}),null);
+ db.prepare('UPDATE timesheet_provider_write_outcomes SET published_etag=?').run('changed');
+ assert.equal(await readCompletedReviewedWorkbookReceipt({DB:d1},binding),null);db.close();
 });

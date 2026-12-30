@@ -73,3 +73,33 @@ export async function finalizeReviewedWorkbookReceipt(env,binding,deps={}){
  return {completed:true,recordId:before.recordId,generation:binding.generation,workbookId:outcome.workbookId};
  });
 }
+
+// Historical, read-only reconciliation. The caller must authenticate and
+// authorize the exact run. This does not assert the workbook is still current
+// and never releases a queue item or performs another provider write.
+export async function readCompletedReviewedWorkbookReceipt(env,binding){
+ if(!env?.DB||!UUID.test(String(binding?.attemptId||''))||!UUID.test(String(binding?.subjectOid||''))||
+  !/^\d{4}-(0[1-9]|1[0-2])$/.test(binding?.payMonth||'')||!SHA.test(binding?.generation||'')||
+  !Number.isSafeInteger(binding?.publicationRevision)||binding.publicationRevision<1||
+  typeof binding?.flowRunId!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,239}$/.test(binding.flowRunId))throw unavailable();
+ const row=await env.DB.prepare(`SELECT evidence.record_id AS recordId,evidence.workbook_id AS workbookId,
+  evidence.published_etag AS eTag,evidence.verification_digest AS verificationDigest,done.completed_at AS completedAt
+  FROM timesheet_direct_completions done
+  JOIN timesheet_direct_receipt_evidence evidence ON evidence.attempt_id=done.attempt_id
+  JOIN timesheet_publication_attempts attempt ON attempt.attempt_id=evidence.attempt_id AND attempt.record_id=evidence.record_id AND attempt.generation=evidence.generation
+  JOIN timesheet_publication_run_bindings run ON run.attempt_id=attempt.attempt_id AND run.flow_run_id=evidence.flow_run_id
+  JOIN timesheet_provider_write_reservations reservation ON reservation.attempt_id=attempt.attempt_id AND reservation.flow_run_id=run.flow_run_id
+   AND reservation.generation=attempt.generation AND reservation.destination_item_id=evidence.workbook_id
+  JOIN timesheet_provider_write_outcomes outcome ON outcome.attempt_id=reservation.attempt_id
+   AND outcome.published_etag=evidence.published_etag AND outcome.verification_digest=evidence.verification_digest
+  WHERE attempt.attempt_id=? AND attempt.subject_oid=? AND attempt.pay_month=? AND attempt.revision=?
+   AND attempt.generation=? AND run.flow_run_id=?`).bind(binding.attemptId.toLowerCase(),binding.subjectOid.toLowerCase(),binding.payMonth,
+    binding.publicationRevision,binding.generation,binding.flowRunId).first();
+ if(!row)return null;
+ if(typeof row.recordId!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,239}$/.test(row.recordId)||!ID.test(String(row.workbookId||''))||
+  !etag(row.eTag)||!SHA.test(row.verificationDigest||'')||typeof row.completedAt!=='string'||
+  !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(row.completedAt)||!Number.isFinite(Date.parse(row.completedAt))||
+  new Date(row.completedAt).toISOString()!==row.completedAt)throw unavailable();
+ return {status:'completed-historical',recordId:row.recordId,workbookId:row.workbookId,eTag:row.eTag,
+  generation:binding.generation,completedAt:row.completedAt,currentWorkbookVerified:false};
+}
