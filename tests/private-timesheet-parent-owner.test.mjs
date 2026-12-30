@@ -1,6 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {verifyPrivateTimesheetParent,ensurePrivateTimesheetFolder,verifyPrivateTimesheetWorkbook,verifyPrivateCandidatePermissionListing} from '../cloudflare-worker/src/private-timesheet-access.js';
+import {verifyPrivateTimesheetOriginal} from '../cloudflare-worker/src/private-timesheet-originals.js';
+import {createHash} from 'node:crypto';
 
 const admin='11111111-1111-4111-8111-111111111111',owner='22222222-2222-4222-8222-222222222222';
 const context={adminGroupId:admin,siteOwnerGroupId:owner,siteOwnerSharePointGroupId:'3',siteOwnerSharePointGroupResourceId:'site_group_resource_3'};
@@ -50,4 +52,16 @@ test('workbook readback requires the pinned group plus the original employee and
   assert.doesNotThrow(()=>verifyPrivateCandidatePermissionListing(policy,grants,{}));
   assert.throws(()=>verifyPrivateCandidatePermissionListing({...policy,siteOwnerSharePointGroupId:''},grants,{}),/could not be verified/);
   assert.throws(()=>verifyPrivateCandidatePermissionListing(policy,[...grants,{roles:['write'],grantedToV2:{user:{id:writer}}}],{}),/could not be verified/);
+});
+test('private original readback preserves owner and attachment checks',async()=>{
+  const bytes=new TextEncoder().encode('source'),hash=createHash('sha256').update(bytes).digest('hex');
+  const proof={itemId:'item',vaultId:'vault',sourceSha256:hash,fileName:hash+'.txt',eTag:'v1',reviewState:'pending'};
+  const config={...context,parentId:'parent',vaultId:'vault'};
+  const item={id:'item',name:proof.fileName,file:{},parentReference:{id:'vault'},eTag:'v1',size:bytes.length};
+  let grants=[adminGrant(),ownerGrant(),siteOwnerGrant()];
+  const io={permissions:async()=>grants,metadata:async id=>id==='vault'?{id:'vault',folder:{},parentReference:{id:'parent'}}:item,
+    findChild:async()=>item,read:async()=>bytes};
+  assert.equal((await verifyPrivateTimesheetOriginal(config,proof,io)).sourceSha256,hash);
+  grants=[...grants,{roles:['read'],link:{scope:'organization'}}];
+  await assert.rejects(verifyPrivateTimesheetOriginal(config,proof,io),/could not be verified/);
 });

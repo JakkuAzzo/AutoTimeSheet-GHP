@@ -8349,14 +8349,16 @@ async function privateTimesheetOriginalUploadEndpoint(request,env,identity,inten
     if(!authorisedIntent || parent!==String(env.PRIVATE_TIMESHEET_SOURCE_VAULT_ID||'') || !await reservePrivateOriginalCreate(env.DB,authorisedIntent,parent,name))throw Object.assign(new Error('This original has an earlier filing attempt that needs reconciliation.'),{status:409});
     return graph.createExclusive(parent,name,content);
   },bind:proof=>bindPrivateOriginalProof(env.DB,proof,authorisedPayload)};
-  await filePrivateTimesheetOriginal({parentId:env.PRIVATE_TIMESHEET_SOURCE_PARENT_ID,vaultId:env.PRIVATE_TIMESHEET_SOURCE_VAULT_ID,adminGroupId:env.PRIVATE_TIMESHEET_ADMIN_GROUP_ID,siteOwnerGroupId:env.PRIVATE_TIMESHEET_SITE_OWNER_GROUP_ID},
+  await filePrivateTimesheetOriginal({parentId:env.PRIVATE_TIMESHEET_SOURCE_PARENT_ID,vaultId:env.PRIVATE_TIMESHEET_SOURCE_VAULT_ID,adminGroupId:env.PRIVATE_TIMESHEET_ADMIN_GROUP_ID,siteOwnerGroupId:env.PRIVATE_TIMESHEET_SITE_OWNER_GROUP_ID,
+    siteOwnerSharePointGroupId:env.PRIVATE_TIMESHEET_SHAREPOINT_OWNER_PRINCIPAL_ID,siteOwnerSharePointGroupResourceId:env.PRIVATE_TIMESHEET_SHAREPOINT_OWNER_RESOURCE_ID},
     {recordId:current.recordId,employeeOid:current.employeeOid,sourceSha256:current.sourceSha256,fileName:'original.'+extension,bytes},io);
   return json({reviewState:'pending'},201,origin);
 }
 
 function privateOriginalReviewProvider(env){
   if(env.PRIVATE_TIMESHEET_ORIGINALS_ENABLED!=='true'||env.PRIVATE_TIMESHEET_ORIGINAL_REVIEW_ENABLED!=='true'||env.PRIVATE_TIMESHEET_ORIGINAL_PERMISSION_VISIBILITY_VERIFIED!=='true')throw Object.assign(new Error('Private original review is not available'),{status:503});
-  const context={parentId:env.PRIVATE_TIMESHEET_SOURCE_PARENT_ID,vaultId:env.PRIVATE_TIMESHEET_SOURCE_VAULT_ID,adminGroupId:env.PRIVATE_TIMESHEET_ADMIN_GROUP_ID,siteOwnerGroupId:env.PRIVATE_TIMESHEET_SITE_OWNER_GROUP_ID};
+  const context={parentId:env.PRIVATE_TIMESHEET_SOURCE_PARENT_ID,vaultId:env.PRIVATE_TIMESHEET_SOURCE_VAULT_ID,adminGroupId:env.PRIVATE_TIMESHEET_ADMIN_GROUP_ID,siteOwnerGroupId:env.PRIVATE_TIMESHEET_SITE_OWNER_GROUP_ID,
+    siteOwnerSharePointGroupId:env.PRIVATE_TIMESHEET_SHAREPOINT_OWNER_PRINCIPAL_ID,siteOwnerSharePointGroupResourceId:env.PRIVATE_TIMESHEET_SHAREPOINT_OWNER_RESOURCE_ID};
   const io=createPrivateOriginalGraphIo({siteHost:String(env.SHAREPOINT_SITE_ID||'').split(',')[0],graphRequest:(path,init)=>privateOriginalRequest(env,path,init),uploadRequest:(url,init)=>fetch(url,init)});
   return {context,io};
 }
