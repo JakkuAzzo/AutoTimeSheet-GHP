@@ -487,7 +487,7 @@
     var availableNotifications = (Array.isArray(records) ? records : []).filter(function (record) {
       var payload = payloadFor(record);
       var kind = notificationKind(record, payload);
-      return kind !== "Timesheet" && kind !== "Clock / break";
+      return kind !== "Timesheet" && kind !== "Clock / break" && (!window.GMTNotificationPreferences || window.GMTNotificationPreferences.allows(kind));
     }).slice().sort(function (left, right) {
       function pendingRequest(record) {
         var kind = notificationKind(record, payloadFor(record));
@@ -685,6 +685,7 @@
       return;
     }
     try {
+      await Promise.resolve(window.GMT_PORTAL_PROFILE_READY);
       var access = typeof window.GMTPortalApi.access === 'function' ? await window.GMTPortalApi.access().catch(function () { return null; }) : null;
       if (generation !== notificationLoadGeneration) return;
       var usersLink = document.querySelector('[data-admin-users-link]');

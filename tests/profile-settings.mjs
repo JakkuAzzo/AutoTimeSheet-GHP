@@ -27,7 +27,9 @@ const env = {
                 storedRow = {
                   display_name: bindings[2],
                   notification_email: bindings[3],
-                  updated_at: bindings[4]
+                  updated_at: bindings[4],
+                  phone: bindings[5],
+                  notification_preferences: bindings[6]
                 };
               }
               return { success: true };
@@ -43,6 +45,8 @@ assert.deepEqual(profileView(identity), {
   name: 'Microsoft Name',
   username: identity.upn,
   notificationEmail: '',
+  phone: '',
+  notificationPreferences: { timesheetCopies: true, tasks: true, calendar: true, jobCards: true, estimates: true, enquiries: true, invoices: true, timesheetChanges: true },
   updatedAt: '',
   source: 'identity-default'
 });
