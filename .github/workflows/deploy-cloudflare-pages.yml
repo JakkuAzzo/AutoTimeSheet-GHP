@@ -46,7 +46,7 @@ jobs:
         run: npm run test:pages:public-root
 
       - name: Verify account summaries and preferences
-        run: node tests/account-hub.mjs && node tests/account-preferences-signins.mjs
+        run: node tests/account-hub.mjs && node tests/account-preferences-signins.mjs && node tests/account-signins-auth.mjs
 
       - name: Verify dashboard widget composition
         run: node --test tests/dashboard-widgets.test.mjs tests/page-widgets.test.mjs
